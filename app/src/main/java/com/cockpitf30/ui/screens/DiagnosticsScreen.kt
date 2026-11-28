@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cockpitf30.service.VehicleService
 import com.cockpitf30.system.AppSettings
-import com.cockpitf30.system.SourceMode
 import com.cockpitf30.ui.components.FocusTile
 import com.cockpitf30.ui.components.InitialFocus
 import com.cockpitf30.ui.components.TopBar
@@ -75,9 +74,7 @@ fun DiagnosticsScreen() {
     var showAllKeys by remember { mutableStateOf(false) }
     var showSensors by remember { mutableStateOf(false) }
     var askSpeed by remember { mutableStateOf(settings.canAskSpeed) }
-    var mode by remember { mutableStateOf(settings.sourceMode) }
     // El puerto serie no daba nada en esta radio: ya no se ofrece (si alguien lo tenía elegido, se ve marcado igual).
-    val modes = remember { SourceMode.entries.filter { it != SourceMode.SERIAL || settings.sourceMode == SourceMode.SERIAL } }
 
     // Lo de la radio va al principio: el informe completo pasa de 150 KB y al compartir se recorta.
     fun report() = buildReport(context, status, input) + radioReport(radioValues, radioChanges, vehicle, context)
@@ -106,7 +103,13 @@ fun DiagnosticsScreen() {
                     DiagStat("Versión", installedVersion(context), Cockpit.BlueLight)
                     DiagStat("Fuente", status.sourceName, if (status.connected) Cockpit.Ok else Cockpit.Alert)
                     DiagStat("GPS", gps.first, if (gps.second) Cockpit.Ok else Cockpit.Alert)
-                    DiagStat("Claves radio", "${radioValues.size}", Color(0xFF7FD3FF))
+                    // Cobertura de la SIM (antes «Claves radio», que solo servía para investigar).
+                    val cell = remember(now / 5_000) { com.cockpitf30.system.Connectivity.snapshot(context).cell }
+                    DiagStat(
+                        "Cobertura " + (cell.tech ?: "SIM"),
+                        if (!cell.simReady) "Sin SIM" else "${cell.level}/4" + (cell.dbm?.let { " · $it dBm" } ?: ""),
+                        when { !cell.simReady || cell.level <= 1 -> Cockpit.Alert; cell.level == 2 -> Color(0xFFFFC94D); else -> Cockpit.Ok },
+                    )
                 }
             }
             item {
@@ -136,45 +139,6 @@ fun DiagnosticsScreen() {
                     Info("Huella de arranque (arranca con cada llave y mira si cambia algún byte):")
                     com.cockpitf30.system.DriverId.starts(context).ifEmpty { listOf("Aún ninguna: se guarda 20 s después de arrancar, si llegan tramas de la caja.") }
                         .forEach { Info(it) }
-                }
-            }
-            item {
-                // Google Maps baja la FM con la «mezcla de navegación» de la propia radio (no pasa por la app).
-                val carValues by com.cockpitf30.vehicle.source.RadioCarData.values.collectAsStateWithLifecycle()
-                var mix by remember { mutableStateOf<String?>(null) }
-                var reads by remember { mutableStateOf(0) }
-                LaunchedEffect(reads) {
-                    mix = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val car = com.cockpitf30.vehicle.source.VendorCar.connect(context).getOrThrow()
-                            listOf("gps_app", "gps_mix_level", "gps_sound_mode").joinToString(" · ") { k -> "$k = ${car.getString("data.set.$k") ?: "∅"}" }
-                        }.getOrElse { "no se puede leer ($it)" }
-                    }
-                }
-                DiagCard("Mezcla del navegador (FM con Google Maps)") {
-                    Info("Ajustes de la radio: ${mix ?: "leyendo…"}", Cockpit.TextDim)
-                    val gpsSound = carValues.entries.filter { "gps_sound" in it.key || "gps_mix" in it.key }.joinToString(" · ") { "${it.key} = ${it.value}" }
-                    Info("En vivo: ${gpsSound.ifBlank { "state.main.gps_sound no aparece" }}", Cockpit.TextDim)
-                    Info("Con esta pantalla abierta, deja que Google Maps dé una indicación: si «gps_sound» no cambia, la radio no se entera de que habla el navegador y por eso no baja la FM.", Cockpit.TextDim)
-                    val navScope = androidx.compose.runtime.rememberCoroutineScope()
-                    val navLog by com.cockpitf30.radio.NavDuck.log.collectAsStateWithLifecycle()
-                    val guiding by com.cockpitf30.radio.NavDuck.guidance.collectAsStateWithLifecycle()
-                    Info("App: ${com.cockpitf30.radio.NavDuck.claimNote}", Cockpit.TextDim)
-                    Info("Indicación sonando ahora: ${if (guiding) "sí" else "no"} · ${com.cockpitf30.radio.NavDuck.detectNote}", Cockpit.TextDim)
-                    navLog.take(6).forEach { Info(it, Cockpit.TextDim) }
-                    ChipRow(listOf("Volver a leer", "Usar Google Maps como navegador"), -1) {
-                        if (it == 1) navScope.launch {
-                            withContext(Dispatchers.IO) { com.cockpitf30.radio.NavDuck.claim(context, force = true) }
-                            reads++
-                        } else reads++
-                    }
-                }
-            }
-            item {
-                val radio by com.cockpitf30.radio.Radio.state.collectAsStateWithLifecycle()
-                DiagCard("Radio FM (sintonizador)") {
-                    Info("Sintonizador: " + when (radio.tunerAvailable) { true -> "accesible"; false -> "no accesible"; null -> "comprobando" } + " · " + radio.tunerInfo, Cockpit.TextDim)
-                    radio.error?.let { Info(it, Cockpit.Alert) }
                 }
             }
             item {
@@ -252,7 +216,6 @@ fun DiagnosticsScreen() {
             }
             item {
                 DiagCard("Datos del coche (la propia radio)") {
-                    if (status.sourceName != "Radio (CAN)") Info("La fuente activa es «${status.sourceName}». Elige «Radio CAN» o «Auto» en Fuente de datos para leer el coche.", Cockpit.Alert)
                     Info("Leído: ${vehicleSummary(vehicle)}")
                     if (com.cockpitf30.vehicle.source.CanBoxData.summary().isEmpty()) Info("Caja CAN: todavía no ha llegado ninguna trama", Cockpit.TextDim)
                     else Info("Caja CAN: ${canBoxSummary(radioValues)}")
@@ -273,15 +236,6 @@ fun DiagnosticsScreen() {
                         Info("Últimos cambios:", Cockpit.TextDim)
                         if (radioChanges.isEmpty()) Info("Sin cambios todavía", Cockpit.TextDim)
                         radioChanges.take(40).forEach { Mono(it) }
-                    }
-                }
-            }
-            item {
-                DiagCard("Fuente de datos") {
-                    ChipRow(modes.map { it.label }, modes.indexOf(mode)) {
-                        mode = modes[it]
-                        settings.sourceMode = mode
-                        VehicleService.restart(context)
                     }
                 }
             }
@@ -466,11 +420,6 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     appendLine("== Llave")
     appendLine("Tramas: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()} · se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "?"}")
     com.cockpitf30.system.DriverId.starts(context).forEach { appendLine(it) }
-    appendLine()
-    appendLine("== Sintonizador FM")
-    com.cockpitf30.radio.FactoryTuner.lastProbe?.let { appendLine("Comprobación: ${it.reason}") }
-    appendLine("(últimas órdenes:)")
-    com.cockpitf30.radio.FactoryTuner.trace.value.forEach(::appendLine)
     appendLine()
     appendLine("== Datos del coche (radio)")
     appendLine(vehicleSummary(vehicle))

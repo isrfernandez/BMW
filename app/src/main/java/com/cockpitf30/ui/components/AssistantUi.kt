@@ -182,7 +182,7 @@ fun BoxScope.AssistantOverlay() {
     // Al terminar de hablar no se quita de golpe: se deja unos segundos para acabar de leerla.
     val lingering = rememberLingering(s) && !s.reply.isNullOrBlank()
     AnimatedVisibility(
-        s.active || (lingering && s.phase != AssistantPhase.PAUSED),
+        s.active || s.speaking || (lingering && s.phase != AssistantPhase.PAUSED),
         Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
         enter = fadeIn() + slideInVertically { it / 2 },
         exit = fadeOut() + slideOutVertically { it / 2 },
@@ -195,7 +195,7 @@ fun BoxScope.AssistantOverlay() {
             Box(Modifier.size(width = 150.dp, height = 64.dp)) { VoiceWave(CardTheme.ASSIST, s, Modifier.fillMaxSize()) }
             Column(Modifier.weight(1f)) {
                 val heard = s.heard
-                val showReply = lingering && heard.isNullOrBlank()
+                val showReply = (lingering || s.speaking) && heard.isNullOrBlank()
                 if (s.phase == AssistantPhase.LISTENING && showReply) {
                     Text(s.reply.orEmpty(), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(if (s.paused) "En pausa · di «sigue» para continuar" else "Puedes seguir sin decir «Hola Athoox»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)

@@ -17,10 +17,8 @@ import com.cockpitf30.system.SourceMode
 import com.cockpitf30.ui.MainActivity
 import com.cockpitf30.vehicle.VehicleRepository
 import com.cockpitf30.vehicle.trip.TripComputer
-import com.cockpitf30.vehicle.source.CarPropertySource
 import com.cockpitf30.vehicle.source.DemoSource
 import com.cockpitf30.vehicle.source.RadioCarSource
-import com.cockpitf30.vehicle.source.SerialSource
 import com.cockpitf30.vehicle.source.VehicleDataSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,16 +104,10 @@ class VehicleService : LifecycleService() {
         sourceScope = null
     }
 
+    /** Los datos del coche llegan por la propia radio (caja CAN); «Demo» solo para el recorrido de prueba. */
     private fun createSource(settings: AppSettings): VehicleDataSource = when (settings.sourceMode) {
         SourceMode.DEMO -> DemoSource()
-        SourceMode.CAR_PROPERTY -> CarPropertySource(this)
-        SourceMode.RADIO -> RadioCarSource(this)
-        SourceMode.SERIAL -> SerialSource(settings.serialPath, settings.baudRate)
-        SourceMode.AUTO -> when {
-            CarPropertySource.isAvailable(this) -> CarPropertySource(this)
-            RadioCarSource.isAvailable(this) -> RadioCarSource(this)
-            else -> SerialSource(settings.serialPath, settings.baudRate)
-        }
+        else -> RadioCarSource(this)
     }
 
     private fun buildNotification(): Notification {

@@ -774,17 +774,10 @@ private fun RadioSettings(onOpen: (Screen) -> Unit) {
     val settings = remember { AppSettings(ctx) }
     val radio by Radio.state.collectAsStateWithLifecycle()
     SettingGroup("Sonido") {
-        val fm = radio.tunerAvailable == true
-        ChoiceRow(
-            "Fuente",
-            if (fm) "FM usa la antena del coche (sin datos). Internet usa datos móviles."
-            else "Esta radio no tiene sintonizador FM accesible: solo Internet.",
-            RadioSource.entries.map { it.label }, RadioSource.entries.indexOf(radio.source),
-        ) { Radio.selectSource(RadioSource.entries[it]) }
         StepperRow("Volumen de la radio", "Independiente del volumen general.", "${radio.volume} %",
             onMinus = { Radio.changeVolume(-5) }, onPlus = { Radio.changeVolume(5) })
         var autoPlay by remember { mutableStateOf(settings.radioAutoPlay) }
-        ToggleRow("Poner la última emisora al arrancar", "Vuelve a sonar la última que escuchaste, FM o Internet, salvo que ya suene otra música.", autoPlay) {
+        ToggleRow("Poner la última emisora al arrancar", "Vuelve a sonar la última que escuchaste, salvo que ya suene otra música.", autoPlay) {
             autoPlay = it; settings.radioAutoPlay = it
         }
         var duck by remember { mutableStateOf(settings.radioDuckAssistant) }
@@ -792,7 +785,7 @@ private fun RadioSettings(onOpen: (Screen) -> Unit) {
             duck = it; settings.radioDuckAssistant = it
         }
         var duckNav by remember { mutableStateOf(settings.radioDuckNav) }
-        ToggleRow("Bajar la radio con las indicaciones de Google Maps", "Deja Maps como navegador de la radio y baja la FM mientras habla.", duckNav) {
+        ToggleRow("Bajar la radio con las indicaciones de Google Maps", "Baja la radio por Internet mientras Maps da una indicación.", duckNav) {
             duckNav = it; settings.radioDuckNav = it
             if (it) Thread({ com.cockpitf30.radio.NavDuck.claim(ctx) }, "navegador-radio").start()
         }

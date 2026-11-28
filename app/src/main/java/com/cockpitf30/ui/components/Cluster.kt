@@ -844,7 +844,9 @@ private fun DrawScope.drawCar(
 /** Rótulo corto para la ficha (cabe en 150 dp). */
 private fun serviceCaption(item: com.cockpitf30.vehicle.ServiceItem): String = when (item) {
     com.cockpitf30.vehicle.ServiceItem.OIL -> "ACEITE"
+    com.cockpitf30.vehicle.ServiceItem.FUEL_FILTER -> "FILTRO"
     com.cockpitf30.vehicle.ServiceItem.TYRES -> "RUEDAS"
+    com.cockpitf30.vehicle.ServiceItem.TYRE_REPLACE -> "NEUMÁT."
     com.cockpitf30.vehicle.ServiceItem.ITV -> "ITV"
 }
 

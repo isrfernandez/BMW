@@ -354,7 +354,7 @@ class AppSettings(context: Context) {
         item.everyKm?.let { prefs.getInt("service_" + item.name.lowercase() + "_every_km", it) }
 
     fun setServiceEveryKm(item: com.cockpitf30.vehicle.ServiceItem, km: Int) {
-        prefs.edit().putInt("service_" + item.name.lowercase() + "_every_km", km.coerceIn(1_000, 60_000)).apply()
+        prefs.edit().putInt("service_" + item.name.lowercase() + "_every_km", km.coerceIn(1_000, 120_000)).apply()
     }
 
     /** Fecha de la próxima ITV (día de la época), o null. */

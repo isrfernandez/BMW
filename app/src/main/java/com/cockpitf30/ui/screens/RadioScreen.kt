@@ -70,9 +70,8 @@ fun sourceColor(s: RadioSource): Color = if (s == RadioSource.FM) Color(0xFF3DDC
 @Composable
 fun RadioScreen() {
     val st by Radio.state.collectAsStateWithLifecycle()
-    var tab by remember { mutableStateOf(st.source) }
-    LaunchedEffect(st.source) { tab = st.source }
-    LaunchedEffect(tab) { if (tab == RadioSource.INTERNET && st.stations.isEmpty()) Radio.loadStations() }
+    // Solo radio por Internet (la unidad no tiene FM accesible).
+    LaunchedEffect(Unit) { if (st.stations.isEmpty()) Radio.loadStations() }
     val first = remember { FocusRequester() }
     InitialFocus(first)
 
@@ -82,17 +81,8 @@ fun RadioScreen() {
             Row(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 NowPlaying(st, Modifier.width(600.dp).fillMaxHeight(), first)
                 Column(Modifier.weight(1f).fillMaxHeight().glassPanel(16.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SourceTab("FM · antena", RadioSource.FM, tab == RadioSource.FM, enabled = st.tunerAvailable == true) { tab = RadioSource.FM }
-                        SourceTab("Internet", RadioSource.INTERNET, tab == RadioSource.INTERNET, enabled = true) { tab = RadioSource.INTERNET }
-                        Box(Modifier.weight(1f)) {
-                            st.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFC94D), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        }
-                    }
-                    when {
-                        tab == RadioSource.FM -> FmList(st)
-                        else -> InternetList(st)
-                    }
+                    st.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFC94D), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    InternetList(st)
                 }
             }
         }
@@ -112,15 +102,6 @@ private fun SourceBadge(st: RadioState) {
     }
 }
 
-@Composable
-private fun SourceTab(label: String, source: RadioSource, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    FocusTile(onClick = { if (enabled) onClick() else Radio.selectSource(source) }, selected = selected) {
-        Text(
-            label, Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium,
-            color = when { !enabled -> Cockpit.TextDim; selected -> sourceColor(source); else -> Cockpit.Text },
-        )
-    }
-}
 
 @Composable
 private fun NowPlaying(st: RadioState, modifier: Modifier, first: FocusRequester) {
@@ -202,51 +183,7 @@ private fun quality(s: StreamStation): String = listOfNotNull(
     s.codec.takeIf { it.isNotBlank() }, s.bitrate.takeIf { it > 0 }?.let { "$it kbps" }, s.mbPerHour?.let { "~$it MB/h" },
 ).joinToString(" · ")
 
-@Composable
-private fun FmList(st: RadioState) {
-    if (st.tunerAvailable != true) {
-        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (st.tunerAvailable == null) "Comprobando el sintonizador…" else "Sin sintonizador FM accesible", style = MaterialTheme.typography.headlineSmall)
-            Text(st.tunerInfo, style = MaterialTheme.typography.bodyLarge, color = Cockpit.TextDim)
-            Text(
-                "Esta pantalla usa entonces la radio por Internet. La FM sigue en el iDrive original del coche (botón Vehículo).",
-                style = MaterialTheme.typography.bodyLarge, color = Cockpit.TextDim,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallButton("Volver a comprobar") { Radio.recheckTuner() }
-                SmallButton("Usar Internet") { Radio.selectSource(RadioSource.INTERNET) }
-            }
-        }
-        return
-    }
-    val list = (st.fmFavorites + st.fmFound.filter { f -> st.fmFavorites.none { it.freq == f.freq } })
-    if (list.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Todavía no hay emisoras", style = MaterialTheme.typography.headlineSmall)
-            Text("Pulsa «Explorar» para que la radio recorra la banda, o sintoniza con «Buscar» y guarda las que te gusten.", style = MaterialTheme.typography.bodyLarge, color = Cockpit.TextDim)
-            Text(st.tunerInfo, style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
-        }
-        return
-    }
-    LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(list, key = { it.freq }) { f -> FmTile(f, st) }
-    }
-}
 
-@Composable
-private fun FmTile(f: FmStation, st: RadioState) {
-    val on = st.source == RadioSource.FM && st.playing && st.fmFreq == f.freq
-    val fav = st.fmFavorites.any { it.freq == f.freq }
-    FocusTile(onClick = { Radio.playFm(f.freq) }, onLongClick = { Radio.toggleFmFavorite(f.freq) }, selected = on, modifier = Modifier.height(96.dp)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(RadioLogic.formatFm(f.freq), style = numeric(32, FontWeight.Medium), color = if (on) sourceColor(RadioSource.FM) else Cockpit.Text)
-                if (fav) Text("  ★", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC94D))
-            }
-            Text(f.name.ifBlank { "FM" }, style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
 
 @Composable
 private fun InternetList(st: RadioState) {

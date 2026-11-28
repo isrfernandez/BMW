@@ -160,8 +160,11 @@ fun MaintenanceScreen() {
                     }
                 }
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    statuses.forEach { st ->
-                        ServiceCard(st, Modifier.weight(1f).fillMaxHeight(), settings, odo) { changed() }
+                    // Neumáticos: revisión y sustitución en la misma ficha.
+                    statuses.filter { it.item != ServiceItem.TYRE_REPLACE }.forEach { st ->
+                        val replace = statuses.firstOrNull { it.item == ServiceItem.TYRE_REPLACE }
+                        if (st.item == ServiceItem.TYRES && replace != null) TyresCard(st, replace, Modifier.weight(1f).fillMaxHeight(), settings, odo) { changed() }
+                        else ServiceCard(st, Modifier.weight(1f).fillMaxHeight(), settings, odo) { changed() }
                     }
                 }
             }
@@ -218,6 +221,35 @@ private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSett
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SmallButton("Hecho hoy") {
+                    settings.setServiceRecord(st.item, ServiceRecord(odo, System.currentTimeMillis())); onChange()
+                }
+                if (settings.serviceRecord(st.item) != null) SmallButton("Borrar") { settings.setServiceRecord(st.item, null); onChange() }
+            }
+        }
+    }
+}
+
+/** Neumáticos: revisión (presión, desgaste, rotación) arriba y sustitución abajo. */
+@Composable
+private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onChange: () -> Unit) {
+    val worst = if (replace.level == ServiceLevel.DUE || (replace.level == ServiceLevel.SOON && check.level != ServiceLevel.DUE)) replace else check
+    val color = serviceColor(worst.level)
+    Column(modifier.glassPanel(16.dp, color).padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PanelTitle(check.item.label, accent = color, trailing = {
+            Text(
+                when (worst.level) { ServiceLevel.OK -> "AL DÍA"; ServiceLevel.SOON -> "PRONTO"; ServiceLevel.DUE -> "VENCIDO"; ServiceLevel.UNKNOWN -> "SIN DATOS" },
+                style = MaterialTheme.typography.labelLarge, color = color,
+            )
+        })
+        listOf(check to "Revisión", replace to "Sustitución").forEach { (st, title) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = serviceColor(st.level), modifier = Modifier.weight(1f))
+                Text(st.text, style = numeric(20, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
+            Text(st.item.hint, style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SmallButton(if (st.item == ServiceItem.TYRE_REPLACE) "Cambiados hoy" else "Revisados hoy") {
                     settings.setServiceRecord(st.item, ServiceRecord(odo, System.currentTimeMillis())); onChange()
                 }
                 if (settings.serviceRecord(st.item) != null) SmallButton("Borrar") { settings.setServiceRecord(st.item, null); onChange() }

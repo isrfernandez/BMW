@@ -141,18 +141,12 @@ object Radio {
             NavDuck.guidance.collect { g -> navGuidance = g && settings().radioDuckNav; applyVolume() }
         }
         scope.launch {
-            val p = withContext(Dispatchers.IO) { runCatching { FactoryTuner.probe(app) }.getOrNull() }
-            val available = p?.available == true
-            val preferred = runCatching { RadioSource.valueOf(s.radioSource ?: "") }.getOrNull()
-            _state.update {
-                it.copy(
-                    tunerAvailable = available,
-                    tunerInfo = p?.reason ?: "No se pudo comprobar el sintonizador",
-                    // Sin sintonizador, siempre Internet; con él, lo último que se usó (FM por defecto).
-                    source = if (!available) RadioSource.INTERNET else preferred ?: RadioSource.FM,
-                )
-            }
-            autoPlay(available)
+            // Solo Internet: esta unidad no tiene sintonizador FM accesible (comprobado en el coche),
+            // así que ya no se pregunta a la radio por él.
+            _state.update { it.copy(tunerAvailable = false, tunerInfo = "Solo radio por Internet", source = RadioSource.INTERNET) }
+            if (s.radioSource == RadioSource.FM.name) s.radioSource = RadioSource.INTERNET.name
+            if (s.radioLastPlayed == RadioSource.FM.name) s.radioLastPlayed = RadioSource.INTERNET.name
+            autoPlay(false)
         }
     }
 
@@ -191,13 +185,6 @@ object Radio {
                     if (_state.value.playing) return
                 }
             }
-        }
-    }
-
-    fun recheckTuner() {
-        scope.launch {
-            val p = withContext(Dispatchers.IO) { runCatching { FactoryTuner.probe(app) }.getOrNull() }
-            _state.update { it.copy(tunerAvailable = p?.available == true, tunerInfo = p?.reason ?: "No se pudo comprobar") }
         }
     }
 

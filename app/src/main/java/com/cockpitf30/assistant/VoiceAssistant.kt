@@ -98,6 +98,8 @@ data class AssistantState(
      * leerla). Mientras responde ([AssistantPhase.ANSWERING]) se ve siempre.
      */
     val replyUntil: Long = 0,
+    /** Su voz está diciendo (o a punto de decir) la respuesta: el texto se ve aunque cambie la fase. */
+    val speaking: Boolean = false,
     /** Volumen del micrófono, 0..1, para la animación. */
     val level: Float = 0f,
     /** Descarga del modelo, 0..1. */
@@ -365,7 +367,8 @@ object VoiceAssistant {
 
     private fun startAudio(quiet: Boolean = false) {
         audioJob?.cancel()
-        if (!quiet) set(AssistantPhase.LOADING)
+        // Al arrancar puede estar ya diciendo el briefing: no se pisa (se quitaba el texto antes de hablar).
+        if (!quiet && _state.value.phase != AssistantPhase.ANSWERING) set(AssistantPhase.LOADING)
         audioJob = scope.launch(Dispatchers.IO) {
             try {
                 val m = model ?: run {
@@ -2058,6 +2061,7 @@ object VoiceAssistant {
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     ttsLastError = null
+                    if (chunkIndex(utteranceId) == 0) markSpeechStarted()
                     chunkIndex(utteranceId)?.let { i -> speechOffsets.getOrNull(i)?.let { spokenPos = maxOf(spokenPos, it) } }
                 }
                 // Palabra que está diciendo: para saber dónde seguir tras «pausa» y no confundir su voz con una orden.
@@ -2370,10 +2374,10 @@ object VoiceAssistant {
         listenAfterReply = listenAfter
         spokenPos = 0
         replyId = REPLY_ID + (++replySeq)
-        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false) }
+        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0) }
         SpeechPulse.speaking(true)
         unmuteJob?.cancel()
-        stopSpeaking()
+        stopSpeaking(newSpeech = true)
         echoRef.newSpeech()
         synthRate.clear()
         // Por frases: empieza a sonar antes (no espera a preparar todo el texto, que con poca
@@ -2532,6 +2536,7 @@ object VoiceAssistant {
                     player = track
                     SpeechPulse.robotTrack(track, rate)
                 }
+                if (i == 0) markSpeechStarted()
                 // Mientras suena este trozo, todo él cuenta como «ya dicho» (para no tomar su eco por una orden).
                 spokenPos = speechOffsets.getOrNull(i + 1) ?: (_state.value.reply?.length ?: 0)
                 val tr = track
@@ -2612,7 +2617,8 @@ object VoiceAssistant {
         player = null
     }
 
-    private fun stopSpeaking() {
+    private fun stopSpeaking(newSpeech: Boolean = false) {
+        if (!newSpeech) _state.update { it.copy(speaking = false) }
         tts?.stop()
         robotJob?.cancel()
         robotJob = null
@@ -2652,7 +2658,7 @@ object VoiceAssistant {
         if (action == VoiceCommands.Barge.STOP) hush("«$text» mientras hablaba")
         when (action) {
             null -> wake()
-            VoiceCommands.Barge.STOP -> _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false, paused = false, replyUntil = 0) }
+            VoiceCommands.Barge.STOP -> _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false, paused = false, replyUntil = 0, speaking = false) }
             VoiceCommands.Barge.PAUSE -> listenFollowUp(PAUSE_MS, paused = rest != null)
             else -> listenFollowUp(maxOf(HOLD_MS, followMs()), paused = false)
         }
@@ -2730,8 +2736,19 @@ object VoiceAssistant {
         return reply.substring(cut + 1).trim().takeIf { it.length > 2 }
     }
 
+    /**
+     * Empieza a sonar de verdad (el motor o la nube pueden tardar): el texto se queda al menos
+     * [MIN_SHOWN_MS] desde aquí, aunque la frase sea corta o acabe antes.
+     */
+    private fun markSpeechStarted() {
+        val now = System.currentTimeMillis()
+        _state.update { it.copy(replyUntil = maxOf(it.replyUntil, now + MIN_SHOWN_MS)) }
+    }
+    private const val MIN_SHOWN_MS = 6_000L
+
     private fun doneSpeaking(why: String = "?") {
         SpeechPulse.speaking(false)
+        _state.update { it.copy(speaking = false) }
         if (_state.value.phase == AssistantPhase.ANSWERING) {
             val took = System.currentTimeMillis() - speechStartedAt
             lastSpeechEnd = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) +
@@ -2745,7 +2762,7 @@ object VoiceAssistant {
         if (_state.value.phase != AssistantPhase.ANSWERING) return
         // El texto se queda un poco más para acabar de leerlo.
         val now = System.currentTimeMillis()
-        _state.update { it.copy(replyUntil = readUntil(it.reply, it.replyAt, now)) }
+        _state.update { it.copy(replyUntil = maxOf(it.replyUntil, readUntil(it.reply, it.replyAt, now))) }
         resetRecognizer = true
         val follow = listenAfterReply
         listenAfterReply = 0
