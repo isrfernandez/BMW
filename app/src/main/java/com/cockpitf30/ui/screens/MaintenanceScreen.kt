@@ -24,6 +24,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.text.input.ImeAction
@@ -101,6 +106,9 @@ fun MaintenanceScreen() {
     val first = remember { FocusRequester() }
     InitialFocus(first)
     fun changed() { version++ }
+    // Ficha cuyos plazos se están cambiando (ventana con sliders).
+    var editing by remember { mutableStateOf<ServiceItem?>(null) }
+    editing?.let { item -> PlazoDialog(item, settings, onDismiss = { editing = null }) { changed() } }
 
     TriangleBackground(Modifier.fillMaxSize()) {
         // Todo cabe en cualquier pantalla: las fichas se reparten en columnas según el ancho
@@ -133,16 +141,18 @@ fun MaintenanceScreen() {
                     if (!wide) OdometerPanel(odo, inline = false, first) { changed() }
                     val replace = statuses.firstOrNull { it.item == ServiceItem.TYRE_REPLACE }
                     val cards = statuses.filter { it.item != ServiceItem.TYRE_REPLACE }
-                    cards.chunked(cols).forEach { row ->
+                    // key(version): todo se vuelve a dibujar tras cada cambio (si no, Compose se salta
+                    // las piezas cuyos parámetros no cambian y los valores nuevos no se veían).
+                    androidx.compose.runtime.key(version) { cards.chunked(cols).forEach { row ->
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
                             row.forEach { st ->
                                 val m = Modifier.weight(1f).fillMaxHeight()
-                                if (st.item == ServiceItem.TYRES && replace != null) TyresCard(st, replace, m, settings, odo) { changed() }
-                                else ServiceCard(st, m, settings, odo) { changed() }
+                                if (st.item == ServiceItem.TYRES && replace != null) TyresCard(st, replace, m, settings, odo, { editing = ServiceItem.TYRES }) { changed() }
+                                else ServiceCard(st, m, settings, odo, { editing = st.item }) { changed() }
                             }
                             repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -202,17 +212,21 @@ private fun levelText(level: ServiceLevel) = when (level) {
     ServiceLevel.OK -> "AL DÍA"; ServiceLevel.SOON -> "PRONTO"; ServiceLevel.DUE -> "VENCIDO"; ServiceLevel.UNKNOWN -> "SIN DATOS"
 }
 
-/** Cabecera de ficha: barra de color, nombre (hasta dos líneas, nunca cortado) y estado. */
+/** Cabecera de ficha: nombre, estado y «›». Si [onClick], se toca para abrir los plazos. */
 @Composable
-private fun CardTitle(label: String, level: ServiceLevel) {
+private fun CardTitle(label: String, level: ServiceLevel, onClick: (() -> Unit)?) {
     val color = serviceColor(level)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(4.dp).height(18.dp).background(color, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.width(8.dp))
-        Text(label.uppercase(), style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(6.dp))
-        Text(levelText(level), style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
+    val row: @Composable () -> Unit = {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(4.dp).height(18.dp).background(color, RoundedCornerShape(2.dp)))
+            Spacer(Modifier.width(8.dp))
+            Text(label.uppercase(), style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
+            Text(levelText(level), style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
+            if (onClick != null) Text("  ›", style = MaterialTheme.typography.titleMedium, color = Cockpit.BlueLight, maxLines = 1, softWrap = false)
+        }
     }
+    if (onClick != null) FocusTile(onClick = onClick, modifier = Modifier.fillMaxWidth()) { row() } else row()
 }
 
 /** Lo que queda en dos líneas: «Quedan 10.000 km» y debajo «o 1 año y 4 meses». */
@@ -223,30 +237,6 @@ private fun Remaining(st: ServiceStatus, big: Int) {
     if (st.level == ServiceLevel.UNKNOWN) { Text(st.text, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim); return }
     Text(main, style = numeric(big, FontWeight.Medium))
     if (rest != null) Text("o $rest", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
-}
-
-/** Intervalo editable: km y duración, cada uno en su línea con − / +. */
-@Composable
-private fun IntervalRows(item: ServiceItem, settings: AppSettings, kmStep: Int, moStep: Int, onChange: () -> Unit) {
-    settings.serviceEveryKm(item)?.let { every ->
-        StepRow("${thousands(every.toLong())} km") { up -> settings.setServiceEveryKm(item, every + if (up) kmStep else -kmStep); onChange() }
-    }
-    settings.serviceEveryMonths(item)?.let { months ->
-        StepRow(Maintenance.months(months)) { up -> settings.setServiceEveryMonths(item, months + if (up) moStep else -moStep); onChange() }
-    }
-}
-
-/** «Cada 25.000 km o 2 años»: se toca para cambiarlo (se abren los − / +) y otra vez para cerrar. */
-@Composable
-private fun IntervalChip(item: ServiceItem, settings: AppSettings, open: Boolean, onToggle: () -> Unit) {
-    val km = settings.serviceEveryKm(item)?.let { "${thousands(it.toLong())} km" }
-    val mo = settings.serviceEveryMonths(item)?.let { Maintenance.months(it) }
-    FocusTile(onClick = onToggle, selected = open, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Cada " + listOfNotNull(km, mo).joinToString(" o "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            Text(if (open) "Listo" else "›", style = MaterialTheme.typography.titleMedium, color = Cockpit.BlueLight, maxLines = 1, softWrap = false)
-        }
-    }
 }
 
 @Composable
@@ -276,24 +266,17 @@ private fun DoneRow(item: ServiceItem, verb: String, button: String, settings: A
     }
 }
 
-/** Al abrir «Cada …»: los − / + del plazo y «Borrar registro». */
-@Composable
-private fun EditArea(item: ServiceItem, settings: AppSettings, kmStep: Int, moStep: Int, onChange: () -> Unit) {
-    IntervalRows(item, settings, kmStep, moStep, onChange)
-    if (settings.serviceRecord(item) != null) Row { SmallButton("Borrar registro") { settings.setServiceRecord(item, null); onChange() } }
-}
-
 private val CARD_PAD = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
 
 @Composable
-private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onChange: () -> Unit) {
+private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onPlazos: () -> Unit, onChange: () -> Unit) {
     val color = serviceColor(st.level)
-    var open by remember { mutableStateOf(false) }
+    val itv = st.item == ServiceItem.ITV
     Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        CardTitle(st.item.label, st.level)
+        CardTitle(st.item.label, st.level, null)
         Remaining(st, 24)
         ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
-        if (st.item == ServiceItem.ITV) {
+        if (itv) {
             val date = settings.itvDate
             Text(date?.let { "Próxima: ${it.format(DATE)}" } ?: "Sin fecha", style = MaterialTheme.typography.bodyMedium)
             StepRow("Mover 1 mes") { up ->
@@ -304,8 +287,12 @@ private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSett
             Spacer(Modifier.weight(1f))
             Row { SmallButton("Pasada hoy") { settings.itvDate = LocalDate.now().plusYears(settings.itvYears.toLong()); onChange() } }
         } else {
-            IntervalChip(st.item, settings, open) { open = !open }
-            if (open) EditArea(st.item, settings, 1_000, 1, onChange)
+            FocusTile(onClick = onPlazos, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(everyText(st.item, settings), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Text("›", style = MaterialTheme.typography.titleMedium, color = Cockpit.BlueLight)
+                }
+            }
             Spacer(Modifier.weight(1f))
             DoneRow(st.item, "El", "Hecho hoy", settings, odo, onChange)
         }
@@ -314,16 +301,14 @@ private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSett
 
 /** Neumáticos: la revisión de siempre (presión, desgaste, rotación) y, debajo, la sustitución; dos barras. */
 @Composable
-private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onChange: () -> Unit) {
+private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onPlazos: () -> Unit, onChange: () -> Unit) {
     val worst = if (replace.level == ServiceLevel.DUE || (replace.level == ServiceLevel.SOON && check.level != ServiceLevel.DUE)) replace else check
     val color = serviceColor(worst.level)
-    Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        CardTitle(check.item.label, worst.level)
+    Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        CardTitle(check.item.label, worst.level, onPlazos)
         listOf(check, replace).forEachIndexed { i, st ->
             val replacing = st.item == ServiceItem.TYRE_REPLACE
-            var open by remember { mutableStateOf(false) }
             if (i > 0) Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Cockpit.Ink.copy(alpha = 0.12f)))
-            // Nombre (la revisión recuerda qué incluye) y, debajo, lo que queda.
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(if (replacing) "Sustitución" else "Revisión", style = MaterialTheme.typography.titleSmall, color = serviceColor(st.level))
                 if (!replacing) Text("  presión, desgaste, rotación", style = MaterialTheme.typography.labelSmall, color = Cockpit.TextDim, modifier = Modifier.weight(1f))
@@ -333,12 +318,74 @@ private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Mo
                 style = numeric(16, FontWeight.Medium),
             )
             ServiceBar(st, Modifier.fillMaxWidth().height(10.dp))
-            // Sustitución en pasos de 5.000 km y 6 meses; revisión de 1.000 km y 1 mes.
-            IntervalChip(st.item, settings, open) { open = !open }
-            if (open) EditArea(st.item, settings, if (replacing) 5_000 else 1_000, if (replacing) 6 else 1, onChange)
             DoneRow(st.item, "El", if (replacing) "Cambiados hoy" else "Revisados hoy", settings, odo, onChange)
         }
     }
+}
+
+/** «Cada 25.000 km o 2 años». */
+private fun everyText(item: ServiceItem, settings: AppSettings): String =
+    "Cada " + listOfNotNull(settings.serviceEveryKm(item)?.let { "${thousands(it.toLong())} km" }, settings.serviceEveryMonths(item)?.let { Maintenance.months(it) }).joinToString(" o ")
+
+/** Límites de los sliders por tarea: km (mín, máx, paso) y meses (mín, máx, paso). */
+private data class Ranges(val km: IntProgression, val months: IntProgression)
+
+private fun ranges(item: ServiceItem) = when (item) {
+    ServiceItem.OIL -> Ranges(5_000..40_000 step 1_000, 6..48 step 1)
+    ServiceItem.FUEL_FILTER -> Ranges(20_000..120_000 step 5_000, 12..96 step 6)
+    ServiceItem.TYRES -> Ranges(2_000..30_000 step 1_000, 1..24 step 1)
+    ServiceItem.TYRE_REPLACE -> Ranges(20_000..120_000 step 5_000, 12..120 step 6)
+    ServiceItem.ITV -> Ranges(0..0, 0..0)
+}
+
+/** Ventana de plazos: para cada tarea, un slider de km y otro de tiempo, y «Borrar registro». */
+@Composable
+private fun PlazoDialog(item: ServiceItem, settings: AppSettings, onDismiss: () -> Unit, onChange: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { PlazoContent(item, settings, onDismiss, onChange) }
+}
+
+@Composable
+internal fun PlazoContent(item: ServiceItem, settings: AppSettings, onDismiss: () -> Unit, onChange: () -> Unit) {
+    val items = if (item == ServiceItem.TYRES) listOf(ServiceItem.TYRES, ServiceItem.TYRE_REPLACE) else listOf(item)
+    run {
+        Column(
+            Modifier.widthIn(max = if (items.size > 1) 900.dp else 560.dp).fillMaxWidth(0.92f).background(Cockpit.SurfaceHigh, RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("PLAZOS · ${item.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim)
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                items.forEach { it ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val r = ranges(it)
+                        if (items.size > 1) Text(if (it == ServiceItem.TYRE_REPLACE) "Sustitución" else "Revisión", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                        var km by remember { mutableIntStateOf(settings.serviceEveryKm(it) ?: r.km.first) }
+                        var mo by remember { mutableIntStateOf(settings.serviceEveryMonths(it) ?: r.months.first) }
+                        SliderRow("Cada ${thousands(km.toLong())} km", km, r.km) { v -> km = v; settings.setServiceEveryKm(it, v); onChange() }
+                        SliderRow("o cada ${Maintenance.months(mo)}", mo, r.months) { v -> mo = v; settings.setServiceEveryMonths(it, v); onChange() }
+                        var has by remember { mutableStateOf(settings.serviceRecord(it) != null) }
+                        if (has) Row { SmallButton("Borrar registro") { settings.setServiceRecord(it, null); has = false; onChange() } }
+                    }
+                }
+            }
+            Row(Modifier.padding(top = 8.dp)) { SmallButton("Listo", onDismiss) }
+        }
+    }
+}
+
+/** Texto con el valor y slider a todo el ancho (también con el mando: izquierda / derecha). */
+@Composable
+private fun SliderRow(text: String, value: Int, range: IntProgression, onValue: (Int) -> Unit) {
+    val count = (range.last - range.first) / range.step
+    Text(text, style = MaterialTheme.typography.bodyLarge)
+    Slider(
+        value = value.coerceIn(range.first, range.last).toFloat(),
+        onValueChange = { v -> val snapped = range.first + ((v - range.first) / range.step).roundToInt() * range.step; if (snapped != value) onValue(snapped) },
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        steps = (count - 1).coerceAtLeast(0),
+        colors = SliderDefaults.colors(thumbColor = Cockpit.BlueLight, activeTrackColor = Cockpit.BlueLight, inactiveTrackColor = Cockpit.Ink.copy(alpha = 0.15f), activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 private fun thousands(v: Long) = "%,d".format(es, v).replace(',', '.')
