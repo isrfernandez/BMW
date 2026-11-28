@@ -114,9 +114,15 @@ object Maintenance {
 
     private fun km(v: Int) = "%,d km".format(java.util.Locale("es", "ES"), v).replace(',', '.')
     private fun days(d: Int) = if (d == 1) "1 día" else "$d días"
-    private fun period(d: Int): String = when {
-        d < 45 -> days(d)
-        d < 365 -> "${(d / 30.44).roundToInt()} meses"
-        else -> "%.1f años".format(java.util.Locale("es", "ES"), d / 365.0).replace(",0 ", " ")
+    /** Lo que queda en días, meses o «1 año y 4 meses» (nunca «1,3 años»). */
+    fun period(d: Int): String = if (d < 45) days(d) else months((d / 30.44).roundToInt())
+
+    /** 6 → «6 meses», 12 → «1 año», 16 → «1 año y 4 meses», 24 → «2 años». */
+    fun months(m: Int): String {
+        if (m < 12) return if (m == 1) "1 mes" else "$m meses"
+        val y = m / 12
+        val r = m % 12
+        val years = if (y == 1) "1 año" else "$y años"
+        return when (r) { 0 -> years; 1 -> "$years y 1 mes"; else -> "$years y $r meses" }
     }
 }
