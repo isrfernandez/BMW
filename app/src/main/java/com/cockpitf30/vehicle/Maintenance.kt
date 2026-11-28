@@ -50,6 +50,7 @@ object Maintenance {
         item: ServiceItem, record: ServiceRecord?, odometerKm: Long?, itvDate: LocalDate?, now: Long,
         zone: ZoneId = ZoneId.systemDefault(),
         everyKm: Int? = item.everyKm,
+        everyMonths: Int? = item.everyMonths,
     ): ServiceStatus {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         if (item == ServiceItem.ITV) {
@@ -69,12 +70,12 @@ object Maintenance {
             return ServiceStatus(item, ServiceLevel.UNKNOWN, 0f, null, null, "Marca «Hecho» la próxima vez que lo hagas")
         }
         val kmLeft = if (everyKm != null && record.doneAtKm != null && odometerKm != null) (record.doneAtKm + everyKm - odometerKm).toInt() else null
-        val daysLeft = if (item.everyMonths != null && record.doneAtMillis != null) {
+        val daysLeft = if (everyMonths != null && record.doneAtMillis != null) {
             val done = Instant.ofEpochMilli(record.doneAtMillis).atZone(zone).toLocalDate()
-            ChronoUnit.DAYS.between(today, done.plusMonths(item.everyMonths.toLong())).toInt()
+            ChronoUnit.DAYS.between(today, done.plusMonths(everyMonths.toLong())).toInt()
         } else null
         val usedKm = if (kmLeft != null) 1f - kmLeft.toFloat() / everyKm!! else 0f
-        val usedTime = if (daysLeft != null) 1f - daysLeft / (item.everyMonths!! * 30.44f) else 0f
+        val usedTime = if (daysLeft != null) 1f - daysLeft / (everyMonths!! * 30.44f) else 0f
         val used = maxOf(usedKm, usedTime).coerceIn(0f, 1.2f)
         val due = (kmLeft != null && kmLeft <= 0) || (daysLeft != null && daysLeft <= 0)
         val soon = (kmLeft != null && kmLeft <= SOON_KM) || (daysLeft != null && daysLeft <= SOON_DAYS)

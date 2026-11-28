@@ -145,7 +145,7 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
             // Radares cercanos (barrido) y el tiempo en ruta.
             Card("radar", "Radares", "", CardTheme.RADAR, { onOpen(Screen.ROUTE) }),
             Card("mode", "Modo", "", CardTheme.MODE, { com.cockpitf30.ui.theme.DriveModes.cycle(it) }),
-            // Radio: FM por la antena si la unidad tiene sintonizador; si no, por Internet.
+            // Radio por Internet.
             Card("radio", "Radio", "", CardTheme.RADIO, { onOpen(Screen.RADIO) }),
             // Sitios emblemáticos, dónde comer y dónde dormir, por cercanía y popularidad.
             Card("tourism", "Turismo", "Ver, comer y dormir", CardTheme.TOURISM, { onOpen(Screen.TOURISM) }),
@@ -344,11 +344,10 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
     }
 }
 
-/** Tarjeta de radio: fuente (antena o Internet), lo que suena y si está sonando. */
+/** Tarjeta de radio: lo que suena por Internet y si está sonando. */
 @Composable
 private fun RadioCardBody() {
     val st by com.cockpitf30.radio.Radio.state.collectAsStateWithLifecycle()
-    val fm = st.source == com.cockpitf30.radio.RadioSource.FM
     val c = sourceColor(st.source)
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -356,18 +355,11 @@ private fun RadioCardBody() {
             Text("  " + st.source.label.uppercase(), style = MaterialTheme.typography.labelMedium, color = c)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            if (fm) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(com.cockpitf30.radio.RadioLogic.formatFm(st.fmFreq), style = numeric(44, FontWeight.Medium))
-                    Text(" MHz", style = numeric(18), color = Cockpit.TextDim, modifier = Modifier.padding(bottom = 8.dp))
-                }
-            } else {
-                Text(st.station?.name ?: "Elige emisora", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            Text(st.station?.name ?: "Elige emisora", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Text("Radio", style = MaterialTheme.typography.headlineSmall)
         Text(
-            (if (st.playing) (if (fm) st.fmRds else st.nowPlaying) ?: "Sonando" else "Parada") + if (st.ducked) " · bajada" else "",
+            (if (st.playing) st.nowPlaying ?: "Sonando" else "Parada") + if (st.ducked) " · bajada" else "",
             style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

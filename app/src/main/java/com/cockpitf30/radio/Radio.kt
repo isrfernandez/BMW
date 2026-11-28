@@ -33,18 +33,9 @@ import kotlinx.coroutines.withContext
 
 /** Lo que enseña la pantalla de radio y la tarjeta del Inicio. */
 data class RadioState(
-    /** null = todavía no se ha comprobado si hay sintonizador. */
-    val tunerAvailable: Boolean? = null,
-    val tunerInfo: String = "Comprobando el sintonizador…",
     val source: RadioSource = RadioSource.INTERNET,
     val playing: Boolean = false,
     val buffering: Boolean = false,
-    /** FM: frecuencia en 10 kHz y nombre RDS. */
-    val fmFreq: Int = 9800,
-    val fmRds: String? = null,
-    val fmSeeking: Boolean = false,
-    val fmFound: List<FmStation> = emptyList(),
-    val fmFavorites: List<FmStation> = emptyList(),
     /** Internet. */
     val station: StreamStation? = null,
     val nowPlaying: String? = null,
@@ -61,8 +52,8 @@ data class RadioState(
 )
 
 /**
- * Radio: FM por el sintonizador de la propia unidad si lo tiene ([FactoryTuner]) y, si no (o si
- * se elige), emisoras por Internet con ExoPlayer en un servicio multimedia ([RadioService]).
+ * Radio por Internet con ExoPlayer en un servicio multimedia ([RadioService]). La unidad no tiene
+ * sintonizador FM accesible (comprobado en el coche), así que no hay FM.
  *
  * Volumen: la radio tiene su propio volumen base ([RadioState.volume]) y el que suena se calcula
  * siempre desde él ([RadioLogic.effectiveVolume]): bajada fuerte mientras el asistente escucha (para
@@ -79,7 +70,6 @@ object Radio {
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var player: ExoPlayer? = null
-    private var pollJob: Job? = null
     private var focus: AudioFocusRequest? = null
     private var started = false
     /** Lo que hace el asistente ahora (ver [RadioLogic.effectiveVolume]). */
@@ -103,7 +93,6 @@ object Radio {
         _state.update {
             it.copy(
                 favorites = RadioLogic.favoritesFromJson(s.radioFavorites),
-                fmFavorites = RadioLogic.fmFromJson(s.radioFmFavorites),
                 volume = s.radioVolume,
             )
         }
@@ -118,8 +107,6 @@ object Radio {
         _state.update {
             it.copy(
                 favorites = RadioLogic.favoritesFromJson(s.radioFavorites),
-                fmFavorites = RadioLogic.fmFromJson(s.radioFmFavorites),
-                fmFreq = s.radioFmFreq,
                 volume = s.radioVolume,
                 station = RadioLogic.favoritesFromJson(s.radioLastStation).firstOrNull(),
             )
@@ -141,12 +128,7 @@ object Radio {
             NavDuck.guidance.collect { g -> navGuidance = g && settings().radioDuckNav; applyVolume() }
         }
         scope.launch {
-            // Solo Internet: esta unidad no tiene sintonizador FM accesible (comprobado en el coche),
-            // así que ya no se pregunta a la radio por él.
-            _state.update { it.copy(tunerAvailable = false, tunerInfo = "Solo radio por Internet", source = RadioSource.INTERNET) }
-            if (s.radioSource == RadioSource.FM.name) s.radioSource = RadioSource.INTERNET.name
-            if (s.radioLastPlayed == RadioSource.FM.name) s.radioLastPlayed = RadioSource.INTERNET.name
-            autoPlay(false)
+            autoPlay()
         }
     }
 
@@ -156,10 +138,10 @@ object Radio {
      * (Bluetooth, Spotify…). Internet se reintenta unas veces: al encender la radio los datos
      * móviles tardan en llegar.
      */
-    private suspend fun autoPlay(tunerAvailable: Boolean) {
+    private suspend fun autoPlay() {
         val s = settings()
         if (!s.radioAutoPlay || _state.value.playing) return
-        val last = RadioLogic.autoPlaySource(s.radioLastPlayed, s.radioSource, _state.value.station != null, tunerAvailable) ?: return
+        val last = RadioLogic.autoPlaySource(s.radioLastPlayed, s.radioSource, _state.value.station != null) ?: return
         kotlinx.coroutines.withTimeoutOrNull(15_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } }
         // Después del barrido de agujas: arrancar la emisora a la vez daba tirones en la vista Athos.
         delay(3_500)
@@ -171,7 +153,6 @@ object Radio {
         }
         Log.i(TAG, "arranque: vuelvo a poner $last")
         when (last) {
-            RadioSource.FM -> playFm(s.radioFmFreq)
             RadioSource.INTERNET -> {
                 val station = _state.value.station ?: return
                 for (attempt in 1..5) {
@@ -190,131 +171,19 @@ object Radio {
 
     // ------------------------------------------------------------------ fuente
 
-    fun selectSource(source: RadioSource) {
-        if (source == RadioSource.FM && _state.value.tunerAvailable != true) {
-            _state.update { it.copy(error = "Esta radio no tiene sintonizador FM accesible: se usa Internet") }
-            return
-        }
-        val wasPlaying = _state.value.playing
-        stop()
-        settings().radioSource = source.name
-        _state.update { it.copy(source = source, error = null) }
-        if (wasPlaying) play()
-    }
-
     fun togglePlay() = if (_state.value.playing) stop() else play()
 
     fun play() {
-        when (_state.value.source) {
-            RadioSource.FM -> playFm(_state.value.fmFreq)
-            RadioSource.INTERNET -> _state.value.station?.let(::playStream)
-                ?: _state.update { it.copy(error = "Elige una emisora") }
-        }
+        _state.value.station?.let(::playStream) ?: _state.update { it.copy(error = "Elige una emisora") }
     }
 
     fun stop() {
         player?.let { it.stop(); it.clearMediaItems() }
-        if (_state.value.source == RadioSource.FM && _state.value.playing) {
-            scope.launch(Dispatchers.IO) { FactoryTuner.exit(app) }
-        }
-        pollJob?.cancel()
         abandonFocus()
         focusDucked = false
         focusWatchdog?.cancel()
         _state.update { it.copy(playing = false, buffering = false) }
         applyVolume()
-    }
-
-    // ------------------------------------------------------------------ FM
-
-    fun playFm(freq: Int) {
-        if (_state.value.tunerAvailable != true) {
-            _state.update { it.copy(error = "Sin sintonizador FM: usa una emisora de Internet") }
-            return
-        }
-        player?.let { it.stop(); it.clearMediaItems() }
-        // La FM no pasa por Android: no pedimos foco. Si lo tuviéramos (AUDIOFOCUS_GAIN), el servicio
-        // del coche lo perdería y se pasaría a "ninguna fuente", cortando la radio (ver FactoryTuner).
-        abandonFocus()
-        focusWatchdog?.cancel()
-        focusDucked = false
-        val wasFm = _state.value.source == RadioSource.FM && _state.value.playing
-        _state.update { it.copy(source = RadioSource.FM, playing = true, fmFreq = freq, fmRds = null, error = null) }
-        settings().radioFmFreq = freq
-        settings().radioSource = RadioSource.FM.name
-        settings().radioLastPlayed = RadioSource.FM.name
-        scope.launch(Dispatchers.IO) {
-            // Ya en FM solo cambia la frecuencia; si no, se entra antes en la fuente Radio.
-            val entered = (wasFm && FactoryTuner.currentSource(app) == FactoryTuner.APP_ID_RADIO) || FactoryTuner.enter(app)
-            val ok = FactoryTuner.tune(app, freq)
-            Log.i(TAG, "FM ${RadioLogic.formatFm(freq)}: fuente=$entered, tune=$ok")
-            if (!entered) {
-                val src = FactoryTuner.sourceName(FactoryTuner.currentSource(app))
-                _state.update { it.copy(error = "La radio no pasa a la fuente FM (sigue en $src): usa una emisora de Internet") }
-            } else if (!ok) _state.update { it.copy(error = "El sintonizador no aceptó la frecuencia") }
-            checkMcuAnswer()
-        }
-        startPolling()
-    }
-
-    /** A los pocos segundos de poner la FM, ¿ha contestado la MCU con una frecuencia? */
-    private suspend fun checkMcuAnswer() {
-        delay(4000)
-        if (!(_state.value.playing && _state.value.source == RadioSource.FM)) return
-        val st = withContext(Dispatchers.IO) { runCatching { FactoryTuner.status(app) }.getOrNull() } ?: return
-        val info = if (st.mcuAnswered) "Sintonizador respondiendo · fuente ${FactoryTuner.sourceName(st.source)}"
-        else "La MCU no da frecuencia (fuente ${FactoryTuner.sourceName(st.source)}): puede que esta radio no tenga sintonizador accesible"
-        _state.update { it.copy(tunerInfo = info, error = if (st.mcuAnswered) it.error else it.error ?: info) }
-    }
-
-
-    fun fmStep(dir: Int) {
-        val f = RadioLogic.stepFm(_state.value.fmFreq, dir)
-        _state.update { it.copy(fmFreq = f, fmRds = null) }
-        if (_state.value.playing) scope.launch(Dispatchers.IO) { FactoryTuner.tune(app, f) }
-        settings().radioFmFreq = f
-    }
-
-    fun fmSeek(dir: Int) {
-        if (!_state.value.playing) playFm(_state.value.fmFreq)
-        _state.update { it.copy(fmSeeking = true, fmRds = null) }
-        scope.launch(Dispatchers.IO) { if (dir > 0) FactoryTuner.seekNext(app) else FactoryTuner.seekPrev(app) }
-    }
-
-    /** Barrido completo: la radio guarda lo que encuentra y lo vamos leyendo. */
-    fun fmScan() {
-        if (!_state.value.playing) playFm(_state.value.fmFreq)
-        _state.update { it.copy(fmSeeking = true) }
-        scope.launch(Dispatchers.IO) { FactoryTuner.search(app) }
-    }
-
-    fun toggleFmFavorite(freq: Int = _state.value.fmFreq) {
-        val cur = _state.value.fmFavorites
-        val next = if (cur.any { it.freq == freq }) cur.filterNot { it.freq == freq }
-        else (cur + FmStation(freq, _state.value.fmRds.orEmpty().takeIf { freq == _state.value.fmFreq }.orEmpty())).sortedBy { it.freq }
-        settings().radioFmFavorites = RadioLogic.fmToJson(next)
-        _state.update { it.copy(fmFavorites = next) }
-    }
-
-    private fun startPolling() {
-        pollJob?.cancel()
-        pollJob = scope.launch {
-            while (isActive && _state.value.playing && _state.value.source == RadioSource.FM) {
-                val st = withContext(Dispatchers.IO) { runCatching { FactoryTuner.status(app) }.getOrNull() }
-                if (st != null) {
-                    _state.update {
-                        it.copy(
-                            fmFreq = st.freq ?: it.fmFreq,
-                            fmRds = st.rds ?: it.fmRds,
-                            fmSeeking = st.seeking,
-                            fmFound = st.found.ifEmpty { it.fmFound },
-                        )
-                    }
-                    st.freq?.let { f -> if (f != settings().radioFmFreq) settings().radioFmFreq = f }
-                }
-                delay(1000)
-            }
-        }
     }
 
     // ------------------------------------------------------------------ Internet
@@ -336,8 +205,6 @@ object Radio {
     }
 
     fun playStream(station: StreamStation) {
-        if (_state.value.source == RadioSource.FM && _state.value.playing) scope.launch(Dispatchers.IO) { FactoryTuner.exit(app) }
-        pollJob?.cancel()
         val p = ensurePlayer()
         if (requestFocus()) focusDucked = false
         val item = MediaItem.Builder()
@@ -368,13 +235,6 @@ object Radio {
     /** Siguiente / anterior dentro de favoritos (o del listado si no hay favoritos). */
     fun next(dir: Int) {
         val s = _state.value
-        if (s.source == RadioSource.FM) {
-            val list = s.fmFavorites.ifEmpty { s.fmFound }
-            if (list.isEmpty()) { fmSeek(dir); return }
-            val i = list.indexOfFirst { it.freq == s.fmFreq }
-            playFm(list[((if (i < 0) -1 else i) + dir).mod(list.size)].freq)
-            return
-        }
         val list = s.favorites.ifEmpty { s.stations }
         if (list.isEmpty()) return
         val i = list.indexOfFirst { it.id == s.station?.id }
@@ -387,25 +247,11 @@ object Radio {
         if (query.isNullOrBlank()) {
             play()
             return when {
-                s.source == RadioSource.FM -> "Pongo la radio, ${RadioLogic.formatFm(s.fmFreq)}"
                 s.station != null -> "Pongo ${s.station.name}"
                 else -> "Elige una emisora en la pantalla de radio"
             }
         }
-        // «sintoniza el 102.3», «pon la radio noventa y ocho coma tres»: solo si lo dicho es una frecuencia
-        // (si no, «cadena cien» se tomaría por el 100.0).
         val spoken = RadioLogic.digitize(query)
-        Regex("^(?:el |la )?(\\d{2,3})(?:[.,\\s]+(\\d{1,2}))?(?: (?:mhz|megahercios|fm))?$").find(spoken.trim())?.let { m ->
-            val mhz = m.groupValues[1].toInt()
-            val dec = m.groupValues[2].padEnd(2, '0').ifBlank { "00" }.toInt()
-            val f = mhz * 100 + dec
-            if (f in RadioLogic.FM_MIN..RadioLogic.FM_MAX && s.tunerAvailable == true) {
-                playFm(f); return "Sintonizo el ${RadioLogic.formatFm(f)}"
-            }
-        }
-        RadioLogic.matchName(query, s.fmFavorites + s.fmFound) { it.name }?.takeIf { s.tunerAvailable == true && it.name.isNotBlank() }?.let {
-            playFm(it.freq); return "Pongo ${it.name}"
-        }
         RadioLogic.matchName(query, s.favorites + s.stations) { it.name }?.let {
             playStream(it); return "Pongo ${it.name}"
         }

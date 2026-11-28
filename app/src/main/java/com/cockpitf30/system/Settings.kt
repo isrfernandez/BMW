@@ -4,11 +4,10 @@ import android.content.Context
 import com.cockpitf30.input.IDriveInput
 import com.cockpitf30.weather.Place
 
+/** De dónde salen los datos del coche: la propia radio (caja CAN); «Demo» solo en el recorrido de prueba. */
 enum class SourceMode(val label: String) {
     AUTO("Auto"),
     RADIO("Radio CAN"),
-    SERIAL("Serie"),
-    CAR_PROPERTY("CarProperty"),
     DEMO("Demo"),
 }
 
@@ -22,7 +21,7 @@ class AppSettings(context: Context) {
             // (que ahora usa los datos de la propia radio). Solo una vez.
             if (!prefs.getBoolean(KEY_MIGRATED_RADIO, false)) {
                 val e = prefs.edit().putBoolean(KEY_MIGRATED_RADIO, true)
-                if (prefs.getString(KEY_SOURCE, null) == SourceMode.SERIAL.name) e.putString(KEY_SOURCE, SourceMode.AUTO.name)
+                if (prefs.getString(KEY_SOURCE, null) == "SERIAL") e.putString(KEY_SOURCE, SourceMode.AUTO.name)
                 e.apply()
             }
             return runCatching { SourceMode.valueOf(prefs.getString(KEY_SOURCE, null)!!) }.getOrDefault(SourceMode.AUTO)
@@ -33,15 +32,6 @@ class AppSettings(context: Context) {
     var demoRestoreSource: String?
         get() = prefs.getString("demo_restore_source", null)
         set(value) = prefs.edit().putString("demo_restore_source", value).apply()
-
-    var serialPath: String
-        get() = prefs.getString(KEY_PATH, "/dev/ttyMT1")!!
-        set(value) = prefs.edit().putString(KEY_PATH, value).apply()
-
-    /** 38400 es el valor habitual de Raise, pero no está confirmado para esta placa. */
-    var baudRate: Int
-        get() = prefs.getInt(KEY_BAUD, 38400)
-        set(value) = prefs.edit().putInt(KEY_BAUD, value).apply()
 
     /** Teclas del iDrive aprendidas en Diagnóstico (ver IDriveInput.learned). */
     var knobKeys: Map<Int, Int>
@@ -349,6 +339,14 @@ class AppSettings(context: Context) {
         prefs.edit().putLong(k + "_km", r?.doneAtKm ?: -1L).putLong(k + "_at", r?.doneAtMillis ?: -1L).apply()
     }
 
+    /** Cada cuántos meses se hace [item] (el usuario puede cambiar el de fábrica). */
+    fun serviceEveryMonths(item: com.cockpitf30.vehicle.ServiceItem): Int? =
+        item.everyMonths?.let { prefs.getInt("service_" + item.name.lowercase() + "_every_months", it) }
+
+    fun setServiceEveryMonths(item: com.cockpitf30.vehicle.ServiceItem, months: Int) {
+        prefs.edit().putInt("service_" + item.name.lowercase() + "_every_months", months.coerceIn(1, 120)).apply()
+    }
+
     /** Cada cuántos km se hace [item] (el usuario puede cambiar el de fábrica). */
     fun serviceEveryKm(item: com.cockpitf30.vehicle.ServiceItem): Int? =
         item.everyKm?.let { prefs.getInt("service_" + item.name.lowercase() + "_every_km", it) }
@@ -432,19 +430,10 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit().putBoolean("ambient_light", value).apply()
 
     // ---- Radio
-    /** Última fuente elegida (FM o INTERNET). */
+    /** Última fuente elegida (INTERNET; «FM» de versiones antiguas se ignora). */
     var radioSource: String?
         get() = prefs.getString("radio_source", null)
         set(value) = prefs.edit().putString("radio_source", value).apply()
-
-    /** Última frecuencia FM (10 kHz). */
-    var radioFmFreq: Int
-        get() = prefs.getInt("radio_fm_freq", 9800)
-        set(value) = prefs.edit().putInt("radio_fm_freq", value).apply()
-
-    var radioFmFavorites: String?
-        get() = prefs.getString("radio_fm_favorites", null)
-        set(value) = prefs.edit().putString("radio_fm_favorites", value).apply()
 
     /** Favoritas de Internet (JSON). */
     var radioFavorites: String?
@@ -455,7 +444,7 @@ class AppSettings(context: Context) {
         get() = prefs.getString("radio_last_station", null)
         set(value) = prefs.edit().putString("radio_last_station", value).apply()
 
-    /** Fuente de la última emisora que sonó (FM o INTERNET); null = nunca sonó ninguna. */
+    /** Fuente de la última emisora que sonó (INTERNET; «FM» de versiones antiguas se ignora); null = nunca sonó ninguna. */
     var radioLastPlayed: String?
         get() = prefs.getString("radio_last_played", null)
         set(value) = prefs.edit().putString("radio_last_played", value).apply()
@@ -513,8 +502,6 @@ class AppSettings(context: Context) {
         const val KEY_ASKED_LOCATION = "asked_location"
         const val KEY_SOURCE = "source"
         const val KEY_MIGRATED_RADIO = "migrated_radio_0920"
-        const val KEY_PATH = "serial_path"
-        const val KEY_BAUD = "baud"
         const val KEY_ASKED_BATTERY = "asked_battery"
         const val KEY_KNOB_KEYS = "knob_keys"
     }

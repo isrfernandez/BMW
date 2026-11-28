@@ -50,7 +50,7 @@ object Profiles {
         KEY_NAME, "parking_email", "assistant_humor", "assistant_voice_name", "assistant_robot_voice", "assistant_voice_style",
         "assistant_tts", "assistant_volume", "assistant_follow_up", "assistant_follow_seconds", "assistant_recent_lines",
         "commands_with_google", "wake_sensitivity", "copilot_enabled", "copilot_minutes", "briefing",
-        "route_alerts", "radar_voice", "radio_favorites", "radio_fm_favorites", "radio_volume", "radio_last_station",
+        "route_alerts", "radar_voice", "radio_favorites", "radio_volume", "radio_last_station",
         "radio_auto_play", "card_order", "sidebar_order", "home_map", "drive_mode", "day_theme", "text_size",
         "auto_night", "night_headlights", "shift_indicator", "trip_summary", "start_sound", "athos_view_sound",
         "weather_recent_places",
@@ -233,7 +233,7 @@ object Profiles {
         val text = when (s("text_size")) { "NORMAL" -> "Normal"; "XLARGE" -> "Muy grande"; else -> "Grande" }
         val copilot = if (b("copilot_enabled", true)) "Cada ${i("copilot_minutes", com.cockpitf30.assistant.Copilot.DEFAULT_MINUTES)} min" else "Desactivado"
         val voice = if (b("assistant_robot_voice", true)) "Robot" else "Natural"
-        val radio = count("radio_favorites") + count("radio_fm_favorites")
+        val radio = count("radio_favorites")
         return listOf(
             "Humor" to "${i("assistant_humor", com.cockpitf30.assistant.Personality.DEFAULT_HUMOR)} %",
             "Copiloto" to copilot,

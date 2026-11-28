@@ -77,7 +77,7 @@ fun serviceColor(level: ServiceLevel): Color = when (level) {
 /** Estado de todas las tareas con los ajustes guardados. */
 fun serviceStatuses(settings: AppSettings, now: Long = System.currentTimeMillis()): List<ServiceStatus> {
     val odo = TripComputer.odometerKm()
-    return ServiceItem.entries.map { Maintenance.status(it, settings.serviceRecord(it), odo, settings.itvDate, now, everyKm = settings.serviceEveryKm(it)) }
+    return ServiceItem.entries.map { Maintenance.status(it, settings.serviceRecord(it), odo, settings.itvDate, now, everyKm = settings.serviceEveryKm(it), everyMonths = settings.serviceEveryMonths(it)) }
 }
 
 /**
@@ -200,6 +200,17 @@ private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSett
                     }
                 }
             }
+            settings.serviceEveryMonths(st.item)?.let { months ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("o cada ${monthsText(months)}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    FocusTile(onClick = { settings.setServiceEveryMonths(st.item, months - 1); onChange() }) {
+                        Text("−1 mes", Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+                    }
+                    FocusTile(onClick = { settings.setServiceEveryMonths(st.item, months + 1); onChange() }) {
+                        Text("+1 mes", Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
             val r = settings.serviceRecord(st.item)
             Text(
                 r?.let { listOfNotNull(it.doneAtMillis?.let { at -> "Hecho el " + java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(DATE) }, it.doneAtKm?.let { km -> "a los ${"%,d".format(es, km).replace(',', '.')} km" }).joinToString(" ") } ?: "Sin registrar",
@@ -247,7 +258,21 @@ private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Mo
                 Text(st.text, style = numeric(20, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
-            Text(st.item.hint, style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Intervalo: km y duración, cada uno con − / + (sustitución en pasos de 5.000 km y 1 año).
+            val big = st.item == ServiceItem.TYRE_REPLACE
+            val kmStep = if (big) 5_000 else 1_000
+            val moStep = if (big) 12 else 1
+            val every = settings.serviceEveryKm(st.item) ?: 0
+            val months = settings.serviceEveryMonths(st.item) ?: 0
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("%,d km".format(es, every).replace(',', '.'), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1.25f), maxLines = 1, softWrap = false)
+                MiniStep("−") { settings.setServiceEveryKm(st.item, every - kmStep); onChange() }
+                MiniStep("+") { settings.setServiceEveryKm(st.item, every + kmStep); onChange() }
+                Spacer(Modifier.width(4.dp))
+                Text(monthsText(months), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+                MiniStep("−") { settings.setServiceEveryMonths(st.item, months - moStep); onChange() }
+                MiniStep("+") { settings.setServiceEveryMonths(st.item, months + moStep); onChange() }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SmallButton(if (st.item == ServiceItem.TYRE_REPLACE) "Cambiados hoy" else "Revisados hoy") {
                     settings.setServiceRecord(st.item, ServiceRecord(odo, System.currentTimeMillis())); onChange()
@@ -256,6 +281,20 @@ private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Mo
             }
         }
     }
+}
+
+@Composable
+private fun MiniStep(label: String, onClick: () -> Unit) {
+    FocusTile(onClick = onClick) {
+        Text(label, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** 6 → «6 meses», 24 → «2 años», 18 → «18 meses». */
+private fun monthsText(m: Int): String = when {
+    m == 1 -> "1 mes"
+    m % 12 == 0 -> if (m == 12) "1 año" else "${m / 12} años"
+    else -> "$m meses"
 }
 
 @Composable

@@ -9,33 +9,6 @@ import org.junit.Test
 
 class RadioLogicTest {
     @Test
-    fun formatsFm() {
-        assertEquals("102.3", RadioLogic.formatFm(10230))
-        assertEquals("87.5", RadioLogic.formatFm(8750))
-        assertEquals("98.05", RadioLogic.formatFm(9805))
-    }
-
-    @Test
-    fun decodesVendorCompositeFrequency() {
-        // banda 0 (FM), índice 3, 102,3 MHz
-        assertEquals(0 to 10230, RadioLogic.decodeComposite((0 shl 24) or (3 shl 16) or 10230))
-        assertEquals(2 to 999, RadioLogic.decodeComposite((2 shl 24) or 999))
-    }
-
-    @Test
-    fun stepsWrapAroundTheBand() {
-        assertEquals(10240, RadioLogic.stepFm(10230, 1))
-        assertEquals(RadioLogic.FM_MIN, RadioLogic.stepFm(10800, 1))
-        assertEquals(RadioLogic.FM_MAX, RadioLogic.stepFm(8750, -1))
-    }
-
-    @Test
-    fun parsesVendorSavedList() {
-        val b = mapOf("count" to 3, "freq0" to 9050, "name0" to "RNE", "freq1" to 10230, "name1" to null, "freq2" to 120)
-        assertEquals(listOf(FmStation(9050, "RNE"), FmStation(10230, "")), RadioLogic.parseSavedList { b[it] })
-    }
-
-    @Test
     fun picksTheLeanestDecentVariantPerStation() {
         val json = """[
           {"stationuuid":"a","name":"Cadena SER","url_resolved":"http://ser/128.mp3","codec":"MP3","bitrate":128,"lastcheckok":1},
@@ -53,7 +26,6 @@ class RadioLogicTest {
     fun favoritesRoundTrip() {
         val s = listOf(StreamStation("1", "Onda Cero", "http://oc", "AAC", 48))
         assertEquals(s, RadioLogic.favoritesFromJson(RadioLogic.favoritesToJson(s)))
-        assertEquals(listOf(FmStation(9050, "RNE")), RadioLogic.fmFromJson(RadioLogic.fmToJson(listOf(FmStation(9050, "RNE")))))
     }
 
     @Test
@@ -123,14 +95,13 @@ class RadioLogicTest {
 
     @Test
     fun autoPlayResumesLastSource() {
-        assertEquals(RadioSource.FM, RadioLogic.autoPlaySource("FM", "INTERNET", hasStation = true, tunerAvailable = true))
-        assertEquals(RadioSource.INTERNET, RadioLogic.autoPlaySource("INTERNET", "FM", hasStation = true, tunerAvailable = true))
-        // Nunca sonó nada: no se pone nada.
-        assertNull(RadioLogic.autoPlaySource(null, null, hasStation = false, tunerAvailable = true))
-        // FM sin sintonizador o Internet sin emisora guardada: nada.
-        assertNull(RadioLogic.autoPlaySource("FM", null, hasStation = true, tunerAvailable = false))
-        assertNull(RadioLogic.autoPlaySource("INTERNET", null, hasStation = false, tunerAvailable = true))
+        assertEquals(RadioSource.INTERNET, RadioLogic.autoPlaySource("INTERNET", "FM", hasStation = true))
+        // Nunca sonó nada, o Internet sin emisora guardada: nada.
+        assertNull(RadioLogic.autoPlaySource(null, null, hasStation = false))
+        assertNull(RadioLogic.autoPlaySource("INTERNET", null, hasStation = false))
+        // Lo último fue FM (versiones antiguas): ya no hay FM, no se pone.
+        assertNull(RadioLogic.autoPlaySource("FM", null, hasStation = true))
         // Versiones anteriores: vale la última fuente elegida.
-        assertEquals(RadioSource.INTERNET, RadioLogic.autoPlaySource(null, "INTERNET", hasStation = true, tunerAvailable = false))
+        assertEquals(RadioSource.INTERNET, RadioLogic.autoPlaySource(null, "INTERNET", hasStation = true))
     }
 }

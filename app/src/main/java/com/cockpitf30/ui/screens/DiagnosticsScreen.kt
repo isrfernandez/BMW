@@ -71,9 +71,7 @@ fun DiagnosticsScreen() {
     val vehicle by VehicleRepository.state.collectAsStateWithLifecycle()
     val route by com.cockpitf30.nav.RouteTracker.state.collectAsStateWithLifecycle()
     val gpsRetries by com.cockpitf30.nav.RouteTracker.retries.collectAsStateWithLifecycle()
-    var showAllKeys by remember { mutableStateOf(false) }
     var showSensors by remember { mutableStateOf(false) }
-    var askSpeed by remember { mutableStateOf(settings.canAskSpeed) }
     // El puerto serie no daba nada en esta radio: ya no se ofrece (si alguien lo tenía elegido, se ve marcado igual).
 
     // Lo de la radio va al principio: el informe completo pasa de 150 KB y al compartir se recorta.
@@ -219,24 +217,6 @@ fun DiagnosticsScreen() {
                     Info("Leído: ${vehicleSummary(vehicle)}")
                     if (com.cockpitf30.vehicle.source.CanBoxData.summary().isEmpty()) Info("Caja CAN: todavía no ha llegado ninguna trama", Cockpit.TextDim)
                     else Info("Caja CAN: ${canBoxSummary(radioValues)}")
-                    ChipRow(
-                        listOf(
-                            "Pedir velocidad y rpm a la caja: ${if (askSpeed) "sí" else "no"}",
-                            if (showAllKeys) "Ocultar claves" else "Ver claves y cambios (${radioValues.size})",
-                        ),
-                        if (askSpeed) 0 else if (showAllKeys) 1 else -1,
-                    ) {
-                        if (it == 0) {
-                            askSpeed = !askSpeed
-                            settings.canAskSpeed = askSpeed
-                        } else showAllKeys = !showAllKeys
-                    }
-                    if (showAllKeys) {
-                        radioValues.toSortedMap().forEach { (k, v) -> Mono("$k = $v") }
-                        Info("Últimos cambios:", Cockpit.TextDim)
-                        if (radioChanges.isEmpty()) Info("Sin cambios todavía", Cockpit.TextDim)
-                        radioChanges.take(40).forEach { Mono(it) }
-                    }
                 }
             }
             item {
