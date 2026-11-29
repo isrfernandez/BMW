@@ -693,7 +693,10 @@ object VoiceAssistant {
         // «Hola Athos» es corto: la «a» de «a tos» sale casi siempre con poca confianza y antes, con
         // el mínimo de todas las palabras, se descartaba. Ahora en sensibilidad normal vale la media.
         val minConf = if (sensitivity == 0) confs.min() else confs.average()
-        val needed = when (sensitivity) { 0 -> 0.8; 1 -> 0.55; else -> 0.0 }
+        // Solo «Athoox» (una palabra, sin «hola»): se pide más confianza, que una palabra suelta
+        // se confunde antes con el ruido o con lo que habla otro.
+        val needed = if (VoiceCommands.saidHello(text)) when (sensitivity) { 0 -> 0.8; 1 -> 0.55; else -> 0.0 }
+        else when (sensitivity) { 0 -> 0.85; 1 -> 0.7; else -> 0.45 }
         val full = VoiceCommands.hasFullName(text)
         val ok = minConf >= needed && (sensitivity > 0 || full)
         _state.update { it.copy(lastText = "$text (confianza ${"%.2f".format(minConf)}${if (ok) "" else ", descartada"})") }
@@ -726,7 +729,8 @@ object VoiceAssistant {
             AssistantPhase.WAITING -> {
                 // Con resultados parciales se activaba sin decir «Hola Athos»: solo en sensibilidad alta.
                 if (settings().wakeSensitivity < 2) return
-                val rest = VoiceCommands.afterWakeWord(text) ?: return
+                // Por parciales, solo «hola Athoox»: el nombre suelto pasa por la confianza de la frase.
+                val rest = VoiceCommands.afterWakeWord(text, solo = false) ?: return
                 wake()
                 if (rest.isNotBlank()) _state.update { it.copy(heard = rest) }
             }
@@ -1136,9 +1140,12 @@ object VoiceAssistant {
         if (command == Command.Cancel || command == Command.Quiet || command == Command.No) hush("«$text»")
         lastActivityAt = now
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
+        val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
         var reply = perform(command, now)
         // Orden rápida: la confirmación corta y sin broma, para poder decir enseguida la siguiente.
-        if (quick && command is Command.Open) shortName(command.screen)?.let { reply = it }
+        // Al estilo TARS: «Entendido, Capi, pongo ajustes».
+        if (quick && command is Command.Open && !denied) shortName(command.screen)?.let { reply = Personality.ack(humor()) + ", pongo " + Personality.lowerFirst(it) }
+        else if (!denied && acknowledges(command)) reply = Personality.acknowledged(reply, humor())
         val repeatable = command is Command.Info || command is Command.WeatherDay
         if (repeatable && conversation.askedRecently(command, now) && kotlin.random.Random.nextDouble() < Personality.jokeChance(humor())) {
             reply = Personality.line("again") + " " + reply
@@ -1162,6 +1169,14 @@ object VoiceAssistant {
             asked -> maxOf(followMs(), ASKED_MS)
             else -> followMs()
         })
+    }
+
+    /** Órdenes que hacen algo (abrir, poner un modo, la radio…): llevan «Entendido, Capi» delante. */
+    private fun acknowledges(c: Command): Boolean = when (c) {
+        is Command.Open -> c.screen != Screen.MAINTENANCE && c.screen != Screen.TOURISM
+        is Command.Mode, is Command.Daylight, Command.Music, Command.Maps, Command.CloseMaps,
+        Command.RadioStop, is Command.RadioVolume, is Command.RadioNext -> true
+        else -> false
     }
 
     /** Lo que dice al abrir una pantalla con una orden rápida (null = la respuesta de siempre). */

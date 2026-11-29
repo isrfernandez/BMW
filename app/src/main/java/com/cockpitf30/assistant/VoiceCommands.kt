@@ -150,6 +150,8 @@ object VoiceCommands {
      * todo lo demás para que cualquier frase no acabe forzada a «hola Athos».
      */
     val WAKE_GRAMMAR: String = listOf(
+        // Desde 1.0.28 basta con el nombre: «Athoox, pon la radio».
+        "athos", "atos", "a tos", "atox", "hatos",
         "hola athos", "hola atos", "hola a tos", "ola atos", "ola a tos", "oye atos", "oye a tos",
         "hola actos", "hola altos", "hola a dos", "ola a dos", "hola datos", "hola gatos", "hola patos", "hola atox", "[unk]",
     ).joinToString(",", "[", "]") { "\"$it\"" }
@@ -260,11 +262,20 @@ object VoiceCommands {
     private val HELLO = setOf("hola", "ola", "hello", "oye")
 
     /**
-     * Si [text] contiene «hola Athos», devuelve lo que viene después (quizá vacío); si no, null.
-     * Se acepta un «hola» seguido, en las dos palabras siguientes, de alguna forma del nombre.
+     * Formas del nombre que valen solas, sin «hola» delante (desde 1.0.28 la activación es solo
+     * «Athoox»). Se dejan fuera las confusiones que son palabras normales («datos», «gatos»,
+     * «patos», «actos», «altos», «a dos»): dichas en una conversación despertarían al asistente.
      */
-    fun afterWakeWord(text: String): String? {
-        val words = normalize(text).split(' ').filter { it.isNotEmpty() }
+    private val SOLO_FORMS: Set<String> = setOf("athos", "atos", "hatos", "athus", "atus", "athoox", "athox", "atox", "atoks", "atoxs")
+
+    /**
+     * Si [text] empieza por «Athoox» (o lleva «hola Athoox»), devuelve lo que viene después (quizá
+     * vacío); si no, null. El nombre solo tiene que ser la primera palabra de la frase; con «hola»
+     * delante puede ir en cualquier sitio y valen también las confusiones del modelo pequeño.
+     * [solo] = false: solo con «hola» (activación por resultados parciales, más propensa a errores).
+     */
+    fun afterWakeWord(text: String, solo: Boolean = true): String? {
+        val words = normalize(text).split(' ').filter { it.isNotEmpty() && it != "unk" }
         for (i in words.indices) {
             if (words[i] !in HELLO) continue
             // «a tos» va en dos palabras: la forma más larga que encaje primero.
@@ -273,8 +284,13 @@ object VoiceCommands {
             } ?: continue
             return words.drop(i + 1 + n).joinToString(" ")
         }
-        return null
+        if (!solo || words.isEmpty()) return null
+        val n = (2 downTo 1).firstOrNull { n -> n <= words.size && words.take(n).joinToString("") in SOLO_FORMS } ?: return null
+        return words.drop(n).joinToString(" ")
     }
+
+    /** ¿Se activa con «hola» delante? (si no, ha sido solo el nombre y se pide algo más de confianza). */
+    fun saidHello(text: String): Boolean = normalize(text).split(' ').any { it in HELLO }
 
     /** ¿Está el nombre entero en la frase? (sensibilidad baja: solo «Athos/Atos», no las confusiones). */
     fun hasFullName(text: String): Boolean = normalize(text).let { t ->

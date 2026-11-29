@@ -20,6 +20,24 @@ class VoiceCommandsTest {
     }
 
     @Test
+    fun theNameAloneWakesIt() {
+        assertEquals("", VoiceCommands.afterWakeWord("Athoox"))
+        assertEquals("", VoiceCommands.afterWakeWord("atos"))
+        assertEquals("pon la radio", VoiceCommands.afterWakeWord("Athoox, pon la radio"))
+        assertEquals("ajustes", VoiceCommands.afterWakeWord("a tos ajustes"))
+        assertEquals("rendimiento", VoiceCommands.afterWakeWord("[unk] atox rendimiento"))
+        // Las confusiones que son palabras normales no despiertan solas…
+        assertNull(VoiceCommands.afterWakeWord("datos de viaje"))
+        assertNull(VoiceCommands.afterWakeWord("gatos"))
+        assertNull(VoiceCommands.afterWakeWord("altos"))
+        // …ni el nombre en mitad de una conversación.
+        assertNull(VoiceCommands.afterWakeWord("le dije a atos que viniera"))
+        // Por parciales, solo con «hola».
+        assertNull(VoiceCommands.afterWakeWord("athos", solo = false))
+        assertEquals("", VoiceCommands.afterWakeWord("hola athos", solo = false))
+    }
+
+    @Test
     fun wakeGrammarPhrasesAreAccepted() {
         Regex("\"([^\"]+)\"").findAll(VoiceCommands.WAKE_GRAMMAR).map { it.groupValues[1] }.filter { it != "[unk]" }.forEach {
             assertEquals(it, "", VoiceCommands.afterWakeWord(it))

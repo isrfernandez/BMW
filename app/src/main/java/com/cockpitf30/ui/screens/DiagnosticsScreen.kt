@@ -155,7 +155,7 @@ fun DiagnosticsScreen() {
                     Info(
                         when {
                             learning -> "Pulsa ahora el botón de voz del volante (15 s)…"
-                            code >= 0 -> "Botón de voz del volante aprendido: tecla %02X %02X de la caja CAN. Pulsarlo es como decir «Hola Athoox».".format(code shr 8, code and 0xFF)
+                            code >= 0 -> "Botón de voz del volante aprendido: tecla %02X %02X de la caja CAN. Pulsarlo es como decir «Athoox».".format(code shr 8, code and 0xFF)
                             else -> "Sin aprender. La radio no avisa del botón de voz, pero la caja CAN manda las teclas del volante: pulsa Aprender y luego el botón."
                         },
                         if (code >= 0 && !learning) Cockpit.BlueLight else Cockpit.Text,
