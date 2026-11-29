@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -346,6 +347,10 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // de cifras solo se repinta cuando la aguja cruza una marca, no en cada fotograma.
         val speedEngraved by remember { derivedStateOf { engravedMask(SPEED_FRACTIONS, speed) } }
         val rpmEngraved by remember { derivedStateOf { engravedMask(RPM_FRACTIONS, rpm) } }
+        // El tono del metal va por escalones (RPM_LOOK_STEPS): la capa de cifras lee el escalón, no la
+        // fracción, y así no se vuelve a dibujar (16 rótulos) en cada fotograma mientras sube la aguja.
+        val speedTone by remember { derivedStateOf(referentialEqualityPolicy()) { speedLook(speed) } }
+        val rpmTone by remember { derivedStateOf(referentialEqualityPolicy()) { rpmLook(rpm) } }
         // 1) Panel central: coche o mapa. Con el coche a la vista no se repinta nunca.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             tileVersion // se vuelve a dibujar cuando llega una tesela
@@ -395,14 +400,14 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
 
             // El 0 no se rotula (no cabe colgando bajo la última marca); su marca sí se dibuja.
             val sMask = speedEngraved
-            val sLook = speedLook(speed)
+            val sLook = speedTone
             // Arriba del todo (250 / 8) no se rotula nada: quedaba muy justo y nunca se llega ahí.
             SPEED_MARKS.forEachIndexed { i, v ->
                 if (i > 0 && i < SPEED_MARKS.lastIndex) drawMark(geo, measurer, "$v", SPEED_FRACTIONS[i], false, scaleStyle, SpeedLabel, sMask and (1 shl i) != 0, sLook)
             }
             // Como en la velocidad: la cifra que cubre el relleno pasa a oscuro, grabada en el metal.
             val rMask = rpmEngraved
-            val rLook = rpmLook(rpm)
+            val rLook = rpmTone
             (1..7).forEach { k ->
                 drawMark(geo, measurer, "$k", RPM_FRACTIONS[k], true, scaleStyle, RpmLabel, rMask and (1 shl k) != 0, rLook)
             }

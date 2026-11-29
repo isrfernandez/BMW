@@ -1,0 +1,18 @@
+# Perfil de referencia (Baseline Profile) de Athoox, escrito a mano.
+# ART compila por adelantado (AOT) lo que se lista aquí en vez de interpretarlo/JIT al arrancar.
+# Cubre lo que corre desde el primer fotograma: arranque, Inicio (cuadro, barras, mapa), barra
+# lateral, lectura del coche y asistente. Se instala con androidx.profileinstaller (APK sideload).
+HSPLcom/cockpitf30/CockpitApp;->**(**)**
+HSPLcom/cockpitf30/ui/MainActivity**;->**(**)**
+HSPLcom/cockpitf30/ui/components/**;->**(**)**
+HSPLcom/cockpitf30/ui/theme/**;->**(**)**
+HSPLcom/cockpitf30/ui/screens/HomeScreen**;->**(**)**
+HSPLcom/cockpitf30/vehicle/**;->**(**)**
+HSPLcom/cockpitf30/nav/RouteTracker**;->**(**)**
+HSPLcom/cockpitf30/nav/MapTiles**;->**(**)**
+HSPLcom/cockpitf30/service/**;->**(**)**
+HSPLcom/cockpitf30/assistant/VoiceAssistant**;->**(**)**
+HSPLcom/cockpitf30/assistant/SpeechPulse**;->**(**)**
+Lcom/cockpitf30/ui/components/**;
+Lcom/cockpitf30/ui/theme/**;
+Lcom/cockpitf30/vehicle/**;
