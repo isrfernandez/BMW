@@ -390,10 +390,15 @@ private fun LastDoneEditor(item: ServiceItem, settings: AppSettings, onChange: (
         has = true; onChange()
     }
     Text(if (has) "Último cambio" else "Último cambio · sin registrar", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, modifier = Modifier.padding(top = 4.dp))
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        DatePart(date.dayOfMonth.toString(), Modifier.weight(1f)) { up -> save(if (up) date.plusDays(1) else date.minusDays(1)) }
-        DatePart(date.format(DateTimeFormatter.ofPattern("MMM", es)).trimEnd('.'), Modifier.weight(1f)) { up -> save(if (up) date.plusMonths(1) else date.minusMonths(1)) }
-        DatePart(date.year.toString(), Modifier.weight(1f)) { up -> save(if (up) date.plusYears(1) else date.minusYears(1)) }
+    var picking by remember { mutableStateOf(false) }
+    FocusTile(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(date.format(DATE), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text("Calendario ›", style = MaterialTheme.typography.labelMedium, color = Cockpit.BlueLight, maxLines = 1, softWrap = false)
+        }
+    }
+    if (picking) Dialog(onDismissRequest = { picking = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CalendarContent(date, today) { d -> save(d); picking = false }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(km?.let { "a los ${thousands(it)} km" } ?: "km sin poner", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -403,13 +408,64 @@ private fun LastDoneEditor(item: ServiceItem, settings: AppSettings, onChange: (
     if (has) Row { SmallButton("Borrar registro") { settings.setServiceRecord(item, null); has = false; onChange() } }
 }
 
-/** «− 12 +»: una parte de la fecha con sus dos botones. */
+/**
+ * Calendario mensual compacto (cabe en los 480 dp de alto de la radio): flechas de año y de mes,
+ * los días en rejilla de lunes a domingo; los días futuros no se pueden elegir.
+ */
 @Composable
-private fun DatePart(value: String, modifier: Modifier, onStep: (up: Boolean) -> Unit) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        MiniStep("−", compact = true) { onStep(false) }
-        Text(value, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
-        MiniStep("+", compact = true) { onStep(true) }
+internal fun CalendarContent(selected: LocalDate, today: LocalDate, onPick: (LocalDate) -> Unit) {
+    var month by remember { mutableStateOf(java.time.YearMonth.from(selected)) }
+    val cell = 46.dp
+    Column(
+        Modifier.background(Cockpit.SurfaceHigh, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.width(cell * 7), verticalAlignment = Alignment.CenterVertically) {
+            MiniStep("«", compact = true) { month = month.minusYears(1) }
+            Spacer(Modifier.width(4.dp))
+            MiniStep("‹", compact = true) { month = month.minusMonths(1) }
+            Text(
+                month.format(DateTimeFormatter.ofPattern("LLLL yyyy", es)).replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f),
+            )
+            val canNext = month < java.time.YearMonth.from(today)
+            MiniStep("›", compact = true) { if (canNext) month = month.plusMonths(1) }
+            Spacer(Modifier.width(4.dp))
+            MiniStep("»", compact = true) { month = minOf(month.plusYears(1), java.time.YearMonth.from(today)) }
+        }
+        Row {
+            listOf("L", "M", "X", "J", "V", "S", "D").forEach {
+                Text(it, Modifier.width(cell), style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, textAlign = TextAlign.Center)
+            }
+        }
+        val first = month.atDay(1)
+        val lead = first.dayOfWeek.value - 1
+        val days = month.lengthOfMonth()
+        (0 until (lead + days + 6) / 7).forEach { week ->
+            Row {
+                (0 until 7).forEach { col ->
+                    val n = week * 7 + col - lead + 1
+                    Box(Modifier.size(cell, 36.dp), contentAlignment = Alignment.Center) {
+                        if (n in 1..days) {
+                            val d = month.atDay(n)
+                            val future = d.isAfter(today)
+                            val sel = d == selected
+                            if (future) Text("$n", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim.copy(alpha = 0.4f))
+                            else FocusTile(onClick = { onPick(d) }, selected = sel, modifier = Modifier.size(cell - 4.dp, 34.dp)) {
+                                Text(
+                                    "$n", Modifier.align(Alignment.Center),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (sel || d == today) FontWeight.Bold else FontWeight.Normal),
+                                    color = if (d == today && !sel) Cockpit.BlueLight else Cockpit.Text,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.width(cell * 7).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton("Hoy") { onPick(today) }
+        }
     }
 }
 
