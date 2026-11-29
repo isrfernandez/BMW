@@ -132,7 +132,10 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
     val weather by WeatherRepository.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val settings = remember { AppSettings(context) }
-    val cards = remember {
+    // Diagnóstico solo para el Capi (se vuelve a mirar al cambiar de conductor).
+    val profileVersion by com.cockpitf30.assistant.VoiceAssistant.profileVersion.collectAsStateWithLifecycle()
+    val capi = remember(profileVersion) { com.cockpitf30.system.Profiles.current(context).capi }
+    val cards = remember(capi) {
         listOf(
             // Antes "Música" (ya está en la barra lateral): ahora el asistente de voz «Hola Athos».
             Card("assistant", "Hola Athoox", "Asistente de voz", CardTheme.ASSIST, { VoiceAssistant.tap(it) }),
@@ -142,7 +145,7 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
             // Radares cercanos (barrido) y el tiempo en ruta.
             Card("radar", "Radares", "", CardTheme.RADAR, { onOpen(Screen.ROUTE) }),
             Card("mode", "Modo", "", CardTheme.MODE, { com.cockpitf30.ui.theme.DriveModes.cycle(it) }),
-            // Radio: FM por la antena si la unidad tiene sintonizador; si no, por Internet.
+            // Radio por Internet.
             Card("radio", "Radio", "", CardTheme.RADIO, { onOpen(Screen.RADIO) }),
             // Sitios emblemáticos, dónde comer y dónde dormir, por cercanía y popularidad.
             Card("tourism", "Turismo", "Ver, comer y dormir", CardTheme.TOURISM, { onOpen(Screen.TOURISM) }),
@@ -150,12 +153,14 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
             Card("weather", "Tiempo", "", CardTheme.WEATHER, { onOpen(Screen.WEATHER) }),
             Card("vehicle", "Vehículo", "iDrive original del coche", CardTheme.VEHICLE, { onOpen(Screen.VEHICLE) }),
             Card("phone", "Teléfono", "Marcador y contactos", CardTheme.PHONE, { onOpen(Screen.PHONE) }),
+            // Wi-Fi, Bluetooth, cobertura de la SIM y GPS sin salir de la app.
+            Card("connect", "Conexiones", "Wi-Fi, Bluetooth, 4G y GPS", CardTheme.CONNECT, { onOpen(Screen.CONNECTIONS) }, Alignment.BottomStart) { ConnectBody() },
             Card("service", "Mantenimiento", "Aceite, neumáticos e ITV", CardTheme.SERVICE, { onOpen(Screen.MAINTENANCE) }, Alignment.BottomStart) { ServiceBody() },
             Card("diag", "Diagnóstico", "Información técnica y depuración", CardTheme.DIAG, { onOpen(Screen.DIAGNOSTICS) }),
-        ).associateBy { it.id }
+        ).filter { it.id != "diag" || capi }.associateBy { it.id }
     }
     // Quien tenía guardado el orden con "nav" o "music" encuentra la gasolinera o el asistente en el mismo sitio.
-    var order by remember {
+    var order by remember(capi) {
         mutableStateOf(CardOrder.merge(settings.cardOrder.map { when (it) { "nav" -> "fuel"; "music" -> "assistant"; else -> it } }, cards.keys.toList()))
     }
     val fuel = rememberFuelView()
@@ -339,11 +344,10 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
     }
 }
 
-/** Tarjeta de radio: fuente (antena o Internet), lo que suena y si está sonando. */
+/** Tarjeta de radio: lo que suena por Internet y si está sonando. */
 @Composable
 private fun RadioCardBody() {
     val st by com.cockpitf30.radio.Radio.state.collectAsStateWithLifecycle()
-    val fm = st.source == com.cockpitf30.radio.RadioSource.FM
     val c = sourceColor(st.source)
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -351,18 +355,11 @@ private fun RadioCardBody() {
             Text("  " + st.source.label.uppercase(), style = MaterialTheme.typography.labelMedium, color = c)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            if (fm) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(com.cockpitf30.radio.RadioLogic.formatFm(st.fmFreq), style = numeric(44, FontWeight.Medium))
-                    Text(" MHz", style = numeric(18), color = Cockpit.TextDim, modifier = Modifier.padding(bottom = 8.dp))
-                }
-            } else {
-                Text(st.station?.name ?: "Elige emisora", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            Text(st.station?.name ?: "Elige emisora", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Text("Radio", style = MaterialTheme.typography.headlineSmall)
         Text(
-            (if (st.playing) (if (fm) st.fmRds else st.nowPlaying) ?: "Sonando" else "Parada") + if (st.ducked) " · bajada" else "",
+            (if (st.playing) st.nowPlaying ?: "Sonando" else "Parada") + if (st.ducked) " · bajada" else "",
             style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -466,6 +463,30 @@ private fun TripBody() {
     }
 }
 
+/** Wi-Fi y cobertura de la SIM de un vistazo (se mira cada 5 s mientras se ve la tarjeta). */
+@Composable
+private fun ConnectBody() {
+    val context = LocalContext.current
+    var snap by remember { mutableStateOf(com.cockpitf30.system.Connectivity.snapshot(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5000)
+            snap = com.cockpitf30.system.Connectivity.snapshot(context)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (snap.cell.simReady) {
+            com.cockpitf30.ui.screens.Bars(snap.cell.level, Modifier.size(width = 26.dp, height = 20.dp))
+            Text(snap.cell.tech ?: "SIM", style = MaterialTheme.typography.titleLarge, maxLines = 1)
+        }
+        if (snap.wifi.ssid != null) {
+            com.cockpitf30.ui.screens.Bars(snap.wifi.level, Modifier.size(width = 26.dp, height = 20.dp))
+            Text(snap.wifi.ssid!!, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.width(110.dp))
+        }
+        if (!snap.cell.simReady && snap.wifi.ssid == null) Text(if (snap.net.internet) "Internet" else "Sin Internet", style = MaterialTheme.typography.titleLarge, color = Cockpit.TextDim)
+    }
+}
+
 /** Lo más urgente del mantenimiento, con su color. */
 @Composable
 private fun ServiceBody() {
@@ -554,4 +575,4 @@ internal fun launch(context: Context, intent: Intent) {
     }
 }
 
-enum class Screen { HOME, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM }
+enum class Screen { HOME, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM, CONNECTIONS }

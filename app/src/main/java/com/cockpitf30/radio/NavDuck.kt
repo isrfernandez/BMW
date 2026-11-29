@@ -129,19 +129,11 @@ object NavDuck {
         if (playing) {
             releaseJob?.cancel()
             val st = Radio.state.value
-            if (s.radioDuckNav && st.playing && st.source == RadioSource.FM && !holding) {
-                holding = runCatching {
-                    app.getSystemService(AudioManager::class.java)?.requestAudioFocus(request!!) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-                }.getOrDefault(false)
-                note("indicación del navegador · FM ${if (holding) "bajada (foco transitorio)" else "foco denegado"}")
-            } else {
-                note("indicación del navegador" + when {
-                    !s.radioDuckNav -> " · bajar radio desactivado en Ajustes"
-                    !st.playing -> " · radio parada"
-                    st.source == RadioSource.INTERNET -> " · radio por Internet bajada"
-                    else -> ""
-                })
-            }
+            note("indicación del navegador" + when {
+                !s.radioDuckNav -> " · bajar radio desactivado en Ajustes"
+                !st.playing -> " · radio parada"
+                else -> " · radio bajada"
+            })
             // Si la radio ha olvidado el navegador (lo borra al fallar), se vuelve a poner.
             if (s.radioDuckNav && System.currentTimeMillis() - lastClaimCheck > 60_000) {
                 lastClaimCheck = System.currentTimeMillis()
