@@ -51,4 +51,14 @@ class MaintenanceTest {
         val ok = Maintenance.status(ServiceItem.OIL, ServiceRecord(100_000, daysAgo(10)), 101_000, null, now, zone)
         assertNull(Maintenance.spoken(listOf(ok)))
     }
+
+    @Test fun periodInYearsAndMonths() {
+        assertEquals("8 meses", Maintenance.months(8))
+        assertEquals("1 año", Maintenance.months(12))
+        assertEquals("1 año y 1 mes", Maintenance.months(13))
+        assertEquals("1 año y 4 meses", Maintenance.months(16))
+        assertEquals("2 años", Maintenance.months(24))
+        assertEquals("1 año y 4 meses", Maintenance.period(487))
+        assertEquals("20 días", Maintenance.period(20))
+    }
 }

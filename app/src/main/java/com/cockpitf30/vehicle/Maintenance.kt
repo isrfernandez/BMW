@@ -17,7 +17,9 @@ enum class ServiceItem(
     val hint: String,
 ) {
     OIL("Aceite y filtro", "el cambio de aceite", 25_000, 24, "BMW Longlife recomienda 25.000 km o 2 años"),
+    FUEL_FILTER("Filtro de combustible", "el cambio del filtro de gasóleo", 60_000, 48, "En el diésel, normalmente cada 60.000 km o 4 años"),
     TYRES("Neumáticos", "la revisión de neumáticos", 10_000, 6, "Presión, desgaste y rotación; también cada 6 meses"),
+    TYRE_REPLACE("Sustitución", "el cambio de neumáticos", 60_000, 60, "Normalmente 60.000 km o 5 años"),
     ITV("ITV", "la ITV", null, null, "Fecha de la próxima inspección"),
 }
 
@@ -48,6 +50,7 @@ object Maintenance {
         item: ServiceItem, record: ServiceRecord?, odometerKm: Long?, itvDate: LocalDate?, now: Long,
         zone: ZoneId = ZoneId.systemDefault(),
         everyKm: Int? = item.everyKm,
+        everyMonths: Int? = item.everyMonths,
     ): ServiceStatus {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         if (item == ServiceItem.ITV) {
@@ -67,12 +70,12 @@ object Maintenance {
             return ServiceStatus(item, ServiceLevel.UNKNOWN, 0f, null, null, "Marca «Hecho» la próxima vez que lo hagas")
         }
         val kmLeft = if (everyKm != null && record.doneAtKm != null && odometerKm != null) (record.doneAtKm + everyKm - odometerKm).toInt() else null
-        val daysLeft = if (item.everyMonths != null && record.doneAtMillis != null) {
+        val daysLeft = if (everyMonths != null && record.doneAtMillis != null) {
             val done = Instant.ofEpochMilli(record.doneAtMillis).atZone(zone).toLocalDate()
-            ChronoUnit.DAYS.between(today, done.plusMonths(item.everyMonths.toLong())).toInt()
+            ChronoUnit.DAYS.between(today, done.plusMonths(everyMonths.toLong())).toInt()
         } else null
         val usedKm = if (kmLeft != null) 1f - kmLeft.toFloat() / everyKm!! else 0f
-        val usedTime = if (daysLeft != null) 1f - daysLeft / (item.everyMonths!! * 30.44f) else 0f
+        val usedTime = if (daysLeft != null) 1f - daysLeft / (everyMonths!! * 30.44f) else 0f
         val used = maxOf(usedKm, usedTime).coerceIn(0f, 1.2f)
         val due = (kmLeft != null && kmLeft <= 0) || (daysLeft != null && daysLeft <= 0)
         val soon = (kmLeft != null && kmLeft <= SOON_KM) || (daysLeft != null && daysLeft <= SOON_DAYS)
@@ -111,9 +114,15 @@ object Maintenance {
 
     private fun km(v: Int) = "%,d km".format(java.util.Locale("es", "ES"), v).replace(',', '.')
     private fun days(d: Int) = if (d == 1) "1 día" else "$d días"
-    private fun period(d: Int): String = when {
-        d < 45 -> days(d)
-        d < 365 -> "${(d / 30.44).roundToInt()} meses"
-        else -> "%.1f años".format(java.util.Locale("es", "ES"), d / 365.0).replace(",0 ", " ")
+    /** Lo que queda en días, meses o «1 año y 4 meses» (nunca «1,3 años»). */
+    fun period(d: Int): String = if (d < 45) days(d) else months((d / 30.44).roundToInt())
+
+    /** 6 → «6 meses», 12 → «1 año», 16 → «1 año y 4 meses», 24 → «2 años». */
+    fun months(m: Int): String {
+        if (m < 12) return if (m == 1) "1 mes" else "$m meses"
+        val y = m / 12
+        val r = m % 12
+        val years = if (y == 1) "1 año" else "$y años"
+        return when (r) { 0 -> years; 1 -> "$years y 1 mes"; else -> "$years y $r meses" }
     }
 }

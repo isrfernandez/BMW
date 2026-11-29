@@ -15,11 +15,11 @@ android {
         // Las unidades TopWay/ZQ suelen venir con Android 10–13.
         minSdk = 26
         targetSdk = 34
-        versionCode = 134
-        versionName = "0.9.124"
-        // Vosk trae su librería nativa para cada arquitectura (~9 MB cada una): la radio es ARM y el
-        // emulador del PC x86_64; la de x86 de 32 bits no hace falta.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        versionCode = 161
+        versionName = "1.0.26"
+        // Vosk trae su librería nativa para cada arquitectura (~9 MB cada una): la radio y la tablet
+        // son ARM. La de x86_64 (emulador del PC) solo va en la de depuración (ver buildTypes).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Misma clave de depuración en el PC y en la nube: así cualquier APK de depuración se
@@ -50,6 +50,9 @@ android {
         // código, quita recursos que no se usan). Lo que se usa por reflexión (clases de la radio,
         // Vosk/JNA) está protegido en proguard-rules.pro. Va firmada con la clave propia del repo
         // (keystore/release.keystore): la misma en el PC y en la nube.
+        debug {
+            ndk { abiFilters += "x86_64" }
+        }
         release {
             signingConfig = signingConfigs.findByName("cockpit") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
@@ -88,6 +91,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Código QR de la ubicación del coche aparcado (solo el núcleo, sin cámara).
+    implementation("com.google.zxing:core:3.5.3")
     // Reconocimiento de voz sin conexión para «Hola BMW» (el modelo en español se descarga aparte).
     implementation("com.alphacephei:vosk-android:0.3.47")
     implementation("net.java.dev.jna:jna:5.13.0@aar")

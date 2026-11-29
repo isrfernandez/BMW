@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.cockpitf30.radio.FmStation
 import com.cockpitf30.radio.Radio
 import com.cockpitf30.radio.RadioLogic
 import com.cockpitf30.radio.RadioSource
@@ -60,19 +59,18 @@ import com.cockpitf30.ui.components.glassPanel
 import com.cockpitf30.ui.theme.Cockpit
 import com.cockpitf30.ui.theme.numeric
 
-/** Verde para la antena (0 MB), azul para Internet (gasta datos). */
-fun sourceColor(s: RadioSource): Color = if (s == RadioSource.FM) Color(0xFF3DDC97) else Color(0xFF4FA3FF)
+/** Color de la radio (por Internet). */
+@Suppress("UNUSED_PARAMETER")
+fun sourceColor(s: RadioSource): Color = Color(0xFF4FA3FF)
 
 /**
- * Radio: a la izquierda lo que suena (con la fuente bien visible), a la derecha las emisoras de la
- * fuente elegida. FM solo si la unidad tiene sintonizador accesible; si no, Internet.
+ * Radio por Internet: a la izquierda lo que suena, a la derecha las emisoras.
  */
 @Composable
 fun RadioScreen() {
     val st by Radio.state.collectAsStateWithLifecycle()
-    var tab by remember { mutableStateOf(st.source) }
-    LaunchedEffect(st.source) { tab = st.source }
-    LaunchedEffect(tab) { if (tab == RadioSource.INTERNET && st.stations.isEmpty()) Radio.loadStations() }
+    // Solo radio por Internet (la unidad no tiene FM accesible).
+    LaunchedEffect(Unit) { if (st.stations.isEmpty()) Radio.loadStations() }
     val first = remember { FocusRequester() }
     InitialFocus(first)
 
@@ -82,17 +80,8 @@ fun RadioScreen() {
             Row(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 NowPlaying(st, Modifier.width(600.dp).fillMaxHeight(), first)
                 Column(Modifier.weight(1f).fillMaxHeight().glassPanel(16.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SourceTab("FM · antena", RadioSource.FM, tab == RadioSource.FM, enabled = st.tunerAvailable == true) { tab = RadioSource.FM }
-                        SourceTab("Internet", RadioSource.INTERNET, tab == RadioSource.INTERNET, enabled = true) { tab = RadioSource.INTERNET }
-                        Box(Modifier.weight(1f)) {
-                            st.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFC94D), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        }
-                    }
-                    when {
-                        tab == RadioSource.FM -> FmList(st)
-                        else -> InternetList(st)
-                    }
+                    st.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFC94D), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    InternetList(st)
                 }
             }
         }
@@ -106,31 +95,21 @@ private fun SourceBadge(st: RadioState) {
         st.duckReason?.let { Text("$it · radio bajada", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim) }
         Box(Modifier.size(10.dp).background(if (st.playing) c else Cockpit.TextDim, RoundedCornerShape(5.dp)))
         Text(
-            "Fuente: " + st.source.label + if (st.source == RadioSource.FM) " · 0 MB" else (st.station?.mbPerHour?.let { " · ~$it MB/h" } ?: ""),
+            "Fuente: " + st.source.label + (st.station?.mbPerHour?.let { " · ~$it MB/h" } ?: ""),
             style = MaterialTheme.typography.titleMedium, color = c,
         )
     }
 }
 
-@Composable
-private fun SourceTab(label: String, source: RadioSource, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    FocusTile(onClick = { if (enabled) onClick() else Radio.selectSource(source) }, selected = selected) {
-        Text(
-            label, Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium,
-            color = when { !enabled -> Cockpit.TextDim; selected -> sourceColor(source); else -> Cockpit.Text },
-        )
-    }
-}
 
 @Composable
 private fun NowPlaying(st: RadioState, modifier: Modifier, first: FocusRequester) {
     val c = sourceColor(st.source)
     Column(modifier.glassPanel(16.dp, c).padding(horizontal = 28.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PanelTitle(if (st.source == RadioSource.FM) "FM POR ANTENA · SIN DATOS" else "RADIO POR INTERNET", accent = c, trailing = {
+        PanelTitle("RADIO POR INTERNET", accent = c, trailing = {
             Text(
                 when {
                     st.buffering -> "  · conectando…"
-                    st.fmSeeking && st.source == RadioSource.FM -> "  · buscando…"
                     st.playing -> "  · sonando"
                     else -> "  · parada"
                 },
@@ -139,14 +118,7 @@ private fun NowPlaying(st: RadioState, modifier: Modifier, first: FocusRequester
         })
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
             Column {
-                if (st.source == RadioSource.FM) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(RadioLogic.formatFm(st.fmFreq), style = numeric(110, FontWeight.Medium), maxLines = 1)
-                        Text(" MHz", style = numeric(30), color = Cockpit.TextDim, modifier = Modifier.padding(bottom = 22.dp))
-                    }
-                    Text(st.fmRds ?: st.fmFavorites.firstOrNull { it.freq == st.fmFreq }?.name?.ifBlank { null } ?: "FM", style = MaterialTheme.typography.headlineSmall, color = Cockpit.TextDim, maxLines = 1)
-                    FmDial(st.fmFreq, c, Modifier.fillMaxWidth().height(44.dp).padding(top = 10.dp))
-                } else {
+                run {
                     Text(st.station?.name ?: "Elige una emisora", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 52.sp, lineHeight = 58.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(st.nowPlaying ?: st.station?.let { quality(it) } ?: "Emisoras de Radio-Browser", style = MaterialTheme.typography.titleMedium, color = Cockpit.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -156,21 +128,12 @@ private fun NowPlaying(st: RadioState, modifier: Modifier, first: FocusRequester
             IconButton({ prevIcon(it) }) { Radio.next(-1) }
             IconButton({ if (st.playing) pauseIcon(it) else playIcon(it) }, big = true, modifier = Modifier.focusRequester(first)) { Radio.togglePlay() }
             IconButton({ nextIcon(it) }) { Radio.next(1) }
-            val fav = if (st.source == RadioSource.FM) st.fmFavorites.any { it.freq == st.fmFreq } else st.favorites.any { it.id == st.station?.id }
-            FocusTile(onClick = { if (st.source == RadioSource.FM) Radio.toggleFmFavorite() else st.station?.let(Radio::toggleFavorite) }, selected = fav) {
+            val fav = st.favorites.any { it.id == st.station?.id }
+            FocusTile(onClick = { st.station?.let(Radio::toggleFavorite) }, selected = fav) {
                 Text(if (fav) "★ Favorita" else "☆ Guardar", Modifier.padding(horizontal = 18.dp, vertical = 20.dp), style = MaterialTheme.typography.titleMedium, color = if (fav) Color(0xFFFFC94D) else Cockpit.Text)
             }
         }
         VolumeRow(st)
-        if (st.source == RadioSource.FM) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SmallButton("−0.1") { Radio.fmStep(-1) }
-                SmallButton("+0.1") { Radio.fmStep(1) }
-                SmallButton("◂ Buscar") { Radio.fmSeek(-1) }
-                SmallButton("Buscar ▸") { Radio.fmSeek(1) }
-                SmallButton("Explorar") { Radio.fmScan() }
-            }
-        }
     }
 }
 
@@ -190,9 +153,6 @@ private fun VolumeRow(st: RadioState) {
                 drawRoundRect(Cockpit.Track, cornerRadius = r)
                 drawRoundRect(c, size = androidx.compose.ui.geometry.Size(size.width * st.volume / 100f, size.height), cornerRadius = r)
             }
-            if (st.source == RadioSource.FM) {
-                Text("En FM el volumen lo lleva la radio del coche", style = MaterialTheme.typography.labelSmall, color = Cockpit.TextDim, maxLines = 1)
-            }
         }
         SmallButton("+") { Radio.changeVolume(5) }
     }
@@ -202,51 +162,7 @@ private fun quality(s: StreamStation): String = listOfNotNull(
     s.codec.takeIf { it.isNotBlank() }, s.bitrate.takeIf { it > 0 }?.let { "$it kbps" }, s.mbPerHour?.let { "~$it MB/h" },
 ).joinToString(" · ")
 
-@Composable
-private fun FmList(st: RadioState) {
-    if (st.tunerAvailable != true) {
-        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (st.tunerAvailable == null) "Comprobando el sintonizador…" else "Sin sintonizador FM accesible", style = MaterialTheme.typography.headlineSmall)
-            Text(st.tunerInfo, style = MaterialTheme.typography.bodyLarge, color = Cockpit.TextDim)
-            Text(
-                "Esta pantalla usa entonces la radio por Internet. La FM sigue en el iDrive original del coche (botón Vehículo).",
-                style = MaterialTheme.typography.bodyLarge, color = Cockpit.TextDim,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallButton("Volver a comprobar") { Radio.recheckTuner() }
-                SmallButton("Usar Internet") { Radio.selectSource(RadioSource.INTERNET) }
-            }
-        }
-        return
-    }
-    val list = (st.fmFavorites + st.fmFound.filter { f -> st.fmFavorites.none { it.freq == f.freq } })
-    if (list.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Todavía no hay emisoras", style = MaterialTheme.typography.headlineSmall)
-            Text("Pulsa «Explorar» para que la radio recorra la banda, o sintoniza con «Buscar» y guarda las que te gusten.", style = MaterialTheme.typography.bodyLarge, color = Cockpit.TextDim)
-            Text(st.tunerInfo, style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
-        }
-        return
-    }
-    LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(list, key = { it.freq }) { f -> FmTile(f, st) }
-    }
-}
 
-@Composable
-private fun FmTile(f: FmStation, st: RadioState) {
-    val on = st.source == RadioSource.FM && st.playing && st.fmFreq == f.freq
-    val fav = st.fmFavorites.any { it.freq == f.freq }
-    FocusTile(onClick = { Radio.playFm(f.freq) }, onLongClick = { Radio.toggleFmFavorite(f.freq) }, selected = on, modifier = Modifier.height(96.dp)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(RadioLogic.formatFm(f.freq), style = numeric(32, FontWeight.Medium), color = if (on) sourceColor(RadioSource.FM) else Cockpit.Text)
-                if (fav) Text("  ★", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC94D))
-            }
-            Text(f.name.ifBlank { "FM" }, style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
 
 @Composable
 private fun InternetList(st: RadioState) {
@@ -333,19 +249,3 @@ private fun DrawScope.prevIcon(c: Color) {
     drawRect(c, Offset(0f, 0f), androidx.compose.ui.geometry.Size(w * 0.1f, h))
 }
 
-/** Escala del dial FM (87,5–108) con la aguja en la frecuencia actual. */
-@Composable
-private fun FmDial(freq: Int, accent: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val span = (RadioLogic.FM_MAX - RadioLogic.FM_MIN).toFloat()
-        var f = 8800
-        while (f <= RadioLogic.FM_MAX) {
-            val x = (f - RadioLogic.FM_MIN) / span * size.width
-            val major = f % 200 == 0
-            drawLine(Cockpit.TextDim.copy(alpha = if (major) 0.8f else 0.4f), Offset(x, if (major) size.height * 0.2f else size.height * 0.5f), Offset(x, size.height), strokeWidth = if (major) 2.dp.toPx() else 1.dp.toPx())
-            f += 50
-        }
-        val x = (freq - RadioLogic.FM_MIN) / span * size.width
-        drawLine(accent, Offset(x, 0f), Offset(x, size.height), strokeWidth = 4.dp.toPx())
-    }
-}

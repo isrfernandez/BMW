@@ -6,8 +6,6 @@ import java.util.Locale
 
 /** De dónde sale lo que suena. */
 enum class RadioSource(val label: String) {
-    /** Sintonizador FM de la propia radio (antena del coche, 0 MB). */
-    FM("FM · antena"),
     /** Emisora por Internet (datos móviles). */
     INTERNET("Internet"),
 }
@@ -43,25 +41,17 @@ data class StreamStation(
 /** Lo que está haciendo el asistente, para bajar la radio. */
 enum class AssistantActivity { IDLE, LISTENING, SPEAKING }
 
-/** Emisora FM guardada. [freq] en unidades de 10 kHz, como el sintonizador (10230 = 102,3 MHz). */
-data class FmStation(val freq: Int, val name: String = "")
-
 object RadioLogic {
-    const val FM_MIN = 8750
-    const val FM_MAX = 10800
     const val DEFAULT_VOLUME = 70
 
     /**
      * Qué volver a poner al arrancar: la fuente de la última emisora que sonó. Las instalaciones
      * anteriores a 0.9.110 no la guardaban: se toma la última fuente elegida, y si era Internet
-     * solo si hay emisora guardada. FM sin sintonizador accesible no se pone.
+     * solo si hay emisora guardada. Lo que fuera FM (versiones antiguas) ya no se pone.
      */
-    fun autoPlaySource(lastPlayed: String?, lastSource: String?, hasStation: Boolean, tunerAvailable: Boolean): RadioSource? {
+    fun autoPlaySource(lastPlayed: String?, lastSource: String?, hasStation: Boolean): RadioSource? {
         val src = runCatching { RadioSource.valueOf(lastPlayed ?: lastSource ?: return null) }.getOrNull() ?: return null
-        return when (src) {
-            RadioSource.FM -> src.takeIf { tunerAvailable }
-            RadioSource.INTERNET -> src.takeIf { hasStation }
-        }
+        return src.takeIf { hasStation }
     }
 
     /** Fracción del volumen base mientras el asistente escucha: casi nada, para que no oiga la radio. */
@@ -91,40 +81,6 @@ object RadioLogic {
         assistant == AssistantActivity.SPEAKING -> "Habla el asistente"
         navDucked -> "Indicación del navegador"
         else -> null
-    }
-
-    /** 10230 -> "102.3" (o "102.35" si no cae en 100 kHz). */
-    fun formatFm(freq: Int): String {
-        val mhz = freq / 100
-        val rest = freq % 100
-        return if (rest % 10 == 0) "%d.%d".format(Locale.ROOT, mhz, rest / 10) else "%d.%02d".format(Locale.ROOT, mhz, rest)
-    }
-
-    /**
-     * La frecuencia "compuesta" del sintonizador del fabricante: byte alto = banda (0 FM, 1 OIRT,
-     * 2 AM), siguiente = índice de memoria, 16 bits bajos = frecuencia.
-     */
-    fun decodeComposite(v: Int): Pair<Int, Int> = ((v ushr 24) and 0xFF) to (v and 0xFFFF)
-
-    /** Pasos de 50 kHz en Europa; se acota a la banda FM. */
-    fun stepFm(freq: Int, steps: Int, step: Int = 10): Int {
-        val f = freq + steps * step
-        return when {
-            f > FM_MAX -> FM_MIN
-            f < FM_MIN -> FM_MAX
-            else -> f
-        }
-    }
-
-    /** Lista del fabricante en Bundle: count, freq0, name0, freq1, … (la sacamos como mapa plano). */
-    fun parseSavedList(get: (String) -> Any?): List<FmStation> {
-        val count = (get("count") as? Int) ?: return emptyList()
-        return (0 until count.coerceAtMost(100)).mapNotNull { i ->
-            val f = (get("freq$i") as? Int) ?: return@mapNotNull null
-            // En la lista algunas placas guardan la frecuencia compuesta: nos quedamos con los 16 bits bajos.
-            val freq = f and 0xFFFF
-            if (freq !in FM_MIN..FM_MAX) null else FmStation(freq, (get("name$i") as? String)?.trim().orEmpty())
-        }
     }
 
     /**
@@ -173,13 +129,6 @@ object RadioLogic {
     fun favoritesFromJson(json: String?): List<StreamStation> = runCatching {
         val a = JSONArray(json ?: return emptyList())
         (0 until a.length()).map { StreamStation.fromJson(a.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
-
-    fun fmToJson(list: List<FmStation>): String = JSONArray().apply { list.forEach { put(JSONObject().put("f", it.freq).put("n", it.name)) } }.toString()
-
-    fun fmFromJson(json: String?): List<FmStation> = runCatching {
-        val a = JSONArray(json ?: return emptyList())
-        (0 until a.length()).map { a.getJSONObject(it).let { o -> FmStation(o.getInt("f"), o.optString("n")) } }
     }.getOrDefault(emptyList())
 
     /**

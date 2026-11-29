@@ -333,7 +333,7 @@ internal fun MiniCockpitBar(
 private fun bubbleText(s: AssistantState, now: Long): String? = when (s.phase) {
     AssistantPhase.LISTENING -> s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else "Te escucho…"
     AssistantPhase.ANSWERING -> s.reply
-    else -> s.reply?.takeIf { now - s.replyAt < REPLY_MS || now < s.replyUntil }
+    else -> s.reply?.takeIf { s.speaking || now - s.replyAt < REPLY_MS || now < s.replyUntil }
 }
 
 @Composable
