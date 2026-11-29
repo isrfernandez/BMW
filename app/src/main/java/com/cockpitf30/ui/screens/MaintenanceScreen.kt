@@ -244,7 +244,7 @@ private fun StepRow(text: String, onStep: (up: Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         MiniStep("−") { onStep(false) }
-        MiniStep("+") { onStep(true) }
+        MiniStep("+", compact = true) { onStep(true) }
     }
 }
 
@@ -353,7 +353,7 @@ internal fun PlazoContent(item: ServiceItem, settings: AppSettings, onDismiss: (
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("PLAZOS · ${item.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim)
+            Text("PLAZOS Y ÚLTIMO CAMBIO · ${item.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim)
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 items.forEach { it ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -363,13 +363,53 @@ internal fun PlazoContent(item: ServiceItem, settings: AppSettings, onDismiss: (
                         var mo by remember { mutableIntStateOf(settings.serviceEveryMonths(it) ?: r.months.first) }
                         SliderRow("Cada ${thousands(km.toLong())} km", km, r.km) { v -> km = v; settings.setServiceEveryKm(it, v); onChange() }
                         SliderRow("o cada ${Maintenance.months(mo)}", mo, r.months) { v -> mo = v; settings.setServiceEveryMonths(it, v); onChange() }
-                        var has by remember { mutableStateOf(settings.serviceRecord(it) != null) }
-                        if (has) Row { SmallButton("Borrar registro") { settings.setServiceRecord(it, null); has = false; onChange() } }
+                        LastDoneEditor(it, settings, onChange)
                     }
                 }
             }
             Row(Modifier.padding(top = 8.dp)) { SmallButton("Listo", onDismiss) }
         }
+    }
+}
+
+/**
+ * Fecha y km de la última vez (si se hizo antes de tener la app o se olvidó marcar «Hecho hoy»):
+ * día, mes y año con − / +, km de 1.000 en 1.000, y «Borrar registro».
+ */
+@Composable
+private fun LastDoneEditor(item: ServiceItem, settings: AppSettings, onChange: () -> Unit) {
+    val zone = java.time.ZoneId.systemDefault()
+    val today = LocalDate.now()
+    val rec = settings.serviceRecord(item)
+    var has by remember { mutableStateOf(rec != null) }
+    var date by remember { mutableStateOf(rec?.doneAtMillis?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: today) }
+    var km by remember { mutableStateOf(rec?.doneAtKm ?: TripComputer.odometerKm()) }
+    fun save(d: LocalDate = date, k: Long? = km) {
+        date = d.coerceAtMost(today); km = k?.coerceAtLeast(0)
+        settings.setServiceRecord(item, ServiceRecord(km, date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()))
+        has = true; onChange()
+    }
+    Text(if (has) "Último cambio" else "Último cambio · sin registrar", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, modifier = Modifier.padding(top = 4.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        DatePart(date.dayOfMonth.toString(), Modifier.weight(1f)) { up -> save(if (up) date.plusDays(1) else date.minusDays(1)) }
+        DatePart(date.format(DateTimeFormatter.ofPattern("MMM", es)).trimEnd('.'), Modifier.weight(1f)) { up -> save(if (up) date.plusMonths(1) else date.minusMonths(1)) }
+        DatePart(date.year.toString(), Modifier.weight(1f)) { up -> save(if (up) date.plusYears(1) else date.minusYears(1)) }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(km?.let { "a los ${thousands(it)} km" } ?: "km sin poner", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        MiniStep("−1.000", compact = true) { save(k = (km ?: 0) - 1_000) }
+        MiniStep("+1.000", compact = true) { save(k = (km ?: 0) + 1_000) }
+    }
+    if (has) Row { SmallButton("Borrar registro") { settings.setServiceRecord(item, null); has = false; onChange() } }
+}
+
+/** «− 12 +»: una parte de la fecha con sus dos botones. */
+@Composable
+private fun DatePart(value: String, modifier: Modifier, onStep: (up: Boolean) -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        MiniStep("−", compact = true) { onStep(false) }
+        Text(value, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+        MiniStep("+", compact = true) { onStep(true) }
     }
 }
 
@@ -391,9 +431,9 @@ private fun SliderRow(text: String, value: Int, range: IntProgression, onValue: 
 private fun thousands(v: Long) = "%,d".format(es, v).replace(',', '.')
 
 @Composable
-private fun MiniStep(label: String, onClick: () -> Unit) {
+private fun MiniStep(label: String, compact: Boolean = false, onClick: () -> Unit) {
     FocusTile(onClick = onClick) {
-        Text(label, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
+        Text(label, Modifier.padding(horizontal = if (compact) 10.dp else 14.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
     }
 }
 
