@@ -708,14 +708,11 @@ private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
 
 /**
  * Vídeo de la vista Athoox: res/raw/athoox_core.mp4, la franja del cristal y sus órbitas del vídeo
- * de la presentación (sin el rótulo) a 1920×480, H.264 Main con la calidad de la presentación. Tiene su propio reproductor: se
+ * de la presentación (sin el rótulo) a 1920×480, H.264 Main con la calidad de la presentación, 3 veces más lento (13,8 s, con fotogramas intermedios). Tiene su propio reproductor: se
  * prepara detrás de la presentación (primer fotograma listo, parado) y arranca al acabar, con la
  * pantalla en negro. Cubre el panel, recortado a su forma y desplazado con la página igual que
  * las lecturas que se pintan encima. Solo corre mientras se ve y con la app delante.
  */
-/** Quieto entre vuelta y vuelta del vídeo de la vista Athoox. */
-private const val CORE_PAUSE_MS = 3_000L
-
 @Composable
 private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> Float) {
     val splashDone by Startup.splashDone.collectAsState()
@@ -790,8 +787,6 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
                 onView = { texture[0] = it },
                 onFirstFrame = { firstFrame.value = true },
-                // Entre vuelta y vuelta el cristal se queda quieto unos segundos (lo pidió el usuario).
-                pauseMs = CORE_PAUSE_MS,
             )
         }
     }

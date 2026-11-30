@@ -163,6 +163,9 @@ internal const val RING_Y = 0.52f
  * a su tamaño original, 1920×480, H.264 Main ~2,8 Mb/s como la presentación. En 1.0.13 se bajó a
  * 1152×288 Baseline a 1 Mb/s para aligerar, pero se veía peor y a tirones; la presentación, con la
  * calidad completa, va fluida en la radio, y esta franja tiene un tercio menos de píxeles que ella.
+ * Desde 1.0.34 va 3 veces más lenta (13,8 s por vuelta) sin perder fluidez: los fotogramas
+ * intermedios se generan por interpolación de movimiento (ffmpeg minterpolate, mci) sobre tres
+ * vueltas seguidas, quedándose con la del medio para que el final siga enlazando con el principio.
  */
 internal const val CORE_ASPECT = 1920f / 480f
 /** Centro del cristal en athoox_core.mp4 (fracciones): el de [CRYSTAL_FOCUS] pasado a la franja. */
