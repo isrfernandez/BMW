@@ -22,7 +22,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
 /**
@@ -121,7 +120,9 @@ object WeatherRepository {
             suspendCancellableCoroutine { cont ->
                 val signal = androidx.core.os.CancellationSignal()
                 cont.invokeOnCancellation { signal.cancel() }
-                LocationManagerCompat.getCurrentLocation(lm, provider, signal, Executors.newSingleThreadExecutor()) { loc ->
+                // Ejecutor del hilo principal: solo reanuda la corrutina. Antes se creaba un hilo nuevo en cada
+                // petición que nunca se cerraba (se iban acumulando hilos parados).
+                LocationManagerCompat.getCurrentLocation(lm, provider, signal, androidx.core.content.ContextCompat.getMainExecutor(context)) { loc ->
                     if (cont.isActive) cont.resume(loc)
                 }
             }

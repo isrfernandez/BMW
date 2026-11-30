@@ -69,4 +69,22 @@ class PersonalityTest {
         assertEquals(Command.Chat("fact"), VoiceCommands.parse("dime un dato curioso"))
         assertEquals(Command.Chat("fact"), VoiceCommands.parse("cuéntame algo"))
     }
+
+    @Test
+    fun acknowledgesByNameLikeTars() {
+        val r = Random(3)
+        val a = Personality.acknowledged("Abro los ajustes", 75, "Capi", r)
+        assertTrue(a, a.endsWith(", Capi, abro los ajustes"))
+        assertTrue(Personality.ack(10, null, r) in setOf("Entendido", "Hecho"))
+        assertEquals("Entendido, te paso al iDrive original", "Entendido, " + Personality.lowerFirst("Te paso al iDrive original"))
+        assertEquals("iDrive", Personality.lowerFirst("iDrive"))
+        assertEquals("BMW", Personality.lowerFirst("BMW"))
+    }
+
+    @Test
+    fun alertsAreAddressedToTheDriver() {
+        assertEquals("Capi, radar a 500 metros", Personality.addressed("Radar a 500 metros", "Capi"))
+        assertEquals("Radar a 500 metros", Personality.addressed("Radar a 500 metros", null))
+        assertEquals("Capi, ya llegas", Personality.addressed("Capi, ya llegas", "Capi"))
+    }
 }

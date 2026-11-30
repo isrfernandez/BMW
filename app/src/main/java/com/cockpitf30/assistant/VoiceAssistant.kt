@@ -693,7 +693,10 @@ object VoiceAssistant {
         // «Hola Athos» es corto: la «a» de «a tos» sale casi siempre con poca confianza y antes, con
         // el mínimo de todas las palabras, se descartaba. Ahora en sensibilidad normal vale la media.
         val minConf = if (sensitivity == 0) confs.min() else confs.average()
-        val needed = when (sensitivity) { 0 -> 0.8; 1 -> 0.55; else -> 0.0 }
+        // Solo «Athoox» (una palabra, sin «hola»): se pide más confianza, que una palabra suelta
+        // se confunde antes con el ruido o con lo que habla otro.
+        val needed = if (VoiceCommands.saidHello(text)) when (sensitivity) { 0 -> 0.8; 1 -> 0.55; else -> 0.0 }
+        else when (sensitivity) { 0 -> 0.85; 1 -> 0.6; else -> 0.4 }
         val full = VoiceCommands.hasFullName(text)
         val ok = minConf >= needed && (sensitivity > 0 || full)
         _state.update { it.copy(lastText = "$text (confianza ${"%.2f".format(minConf)}${if (ok) "" else ", descartada"})") }
@@ -726,7 +729,8 @@ object VoiceAssistant {
             AssistantPhase.WAITING -> {
                 // Con resultados parciales se activaba sin decir «Hola Athos»: solo en sensibilidad alta.
                 if (settings().wakeSensitivity < 2) return
-                val rest = VoiceCommands.afterWakeWord(text) ?: return
+                // Por parciales, solo «hola Athoox»: el nombre suelto pasa por la confianza de la frase.
+                val rest = VoiceCommands.afterWakeWord(text, solo = false) ?: return
                 wake()
                 if (rest.isNotBlank()) _state.update { it.copy(heard = rest) }
             }
@@ -961,6 +965,10 @@ object VoiceAssistant {
         val session = ++googleSession
         var started = false
         var ready = false
+        // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda 1-2 s en
+        // abrirse): antes contaba desde que se pedía y quedaban 3-4 s para contestar.
+        var readyAt = System.currentTimeMillis()
+        fun left() = readyAt + timeoutMs - System.currentTimeMillis()
         fun live() = google === r && googleSession == session
         fun finish(text: String?, error: Int?) {
             if (!live()) return
@@ -982,6 +990,13 @@ object VoiceAssistant {
                     logState("seguida: Google error $error, sigo con Vosk")
                     listenFollowUp(timeoutMs.coerceAtLeast(4_000L), paused = false)
                 }
+                // Google ha oído algo pero no lo ha entendido (ruido, su propio eco…): antes se cortaba
+                // la conversación ahí, a los dos o tres turnos. Ahora se sigue escuchando con Vosk el
+                // tiempo que quedaba (mínimo 4 s).
+                followUp && error != null && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && left() > 1_500 -> {
+                    logState("seguida: Google error $error, sigo con Vosk ${left() / 1000} s")
+                    listenFollowUp(left().coerceAtLeast(4_000L), paused = false)
+                }
                 followUp -> logState("seguida: fin (${error?.let { "Google $it" } ?: "sin nada"})")
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == null ->
                     _state.update { it.copy(reply = "No te he oído", replyAt = System.currentTimeMillis(), replyUntil = System.currentTimeMillis() + 3_000) }
@@ -995,6 +1010,7 @@ object VoiceAssistant {
         fun onReady() {
             if (ready || !live()) return
             ready = true
+            readyAt = System.currentTimeMillis()
             logState("Google listo en ${System.currentTimeMillis() - googleAskedAt} ms")
             if (followUp) cue() else beep()
         }
@@ -1066,6 +1082,9 @@ object VoiceAssistant {
         }
         // Si nadie habla en el tiempo de escucha, se cierra (Google a veces espera mucho más).
         scope.launch {
+            // Desde que graba (como mucho se esperan 3 s a que se abra).
+            var w = 0L
+            while (!ready && w < 3_000 && live()) { delay(100); w += 100 }
             delay(timeoutMs + 1_000)
             if (live() && !started) finish(null, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         }
@@ -1105,6 +1124,9 @@ object VoiceAssistant {
 
     // ---------------------------------------------------------------- órdenes y respuestas
 
+    /** Frases sueltas ignoradas seguidas en la escucha seguida (eco, ruido). */
+    private var ignoredInFollowUp = 0
+
     private fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
         val wasAuto = autoResume
         autoResume = false
@@ -1128,17 +1150,31 @@ object VoiceAssistant {
             // Sin «Hola Athos» y sin sentido: será la radio o alguien hablando. No se contesta.
             // Si se había callado por esa voz, sigue donde iba.
             if (wasAuto) { echoRef.falseAlarm(); pausedText?.let { rest -> pausedText = null; logState("no era una orden: sigo"); say(rest); return } }
+            // Un trozo de su propio eco o un ruido no acaba la conversación: se sigue escuchando
+            // (hasta dos veces seguidas, para que la radio o una charla no la tengan abierta siempre).
+            // Antes se cerraba aquí y la charla se cortaba a los dos o tres turnos.
+            if (inFollowUp && listen && ignoredInFollowUp < 2 && audioJob?.isActive == true) {
+                ignoredInFollowUp++
+                logState("seguida: «${text.take(30)}» ignorado, sigo escuchando")
+                listenFollowUp(followMs().coerceAtLeast(4_000L), paused = false)
+                return
+            }
+            ignoredInFollowUp = 0
             _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false, paused = false) }
             return
         }
+        ignoredInFollowUp = 0
         if (wasAuto) echoRef.trueAlarm()
         _state.update { it.copy(heard = text, followUp = false, paused = false) }
         if (command == Command.Cancel || command == Command.Quiet || command == Command.No) hush("«$text»")
         lastActivityAt = now
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
+        val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
         var reply = perform(command, now)
         // Orden rápida: la confirmación corta y sin broma, para poder decir enseguida la siguiente.
-        if (quick && command is Command.Open) shortName(command.screen)?.let { reply = it }
+        // Al estilo TARS: «Entendido, Capi, pongo ajustes».
+        if (quick && command is Command.Open && !denied) shortName(command.screen)?.let { reply = Personality.ack(humor()) + ", pongo " + Personality.lowerFirst(it) }
+        else if (!denied && acknowledges(command)) reply = Personality.acknowledged(reply, humor())
         val repeatable = command is Command.Info || command is Command.WeatherDay
         if (repeatable && conversation.askedRecently(command, now) && kotlin.random.Random.nextDouble() < Personality.jokeChance(humor())) {
             reply = Personality.line("again") + " " + reply
@@ -1162,6 +1198,14 @@ object VoiceAssistant {
             asked -> maxOf(followMs(), ASKED_MS)
             else -> followMs()
         })
+    }
+
+    /** Órdenes que hacen algo (abrir, poner un modo, la radio…): llevan «Entendido, Capi» delante. */
+    private fun acknowledges(c: Command): Boolean = when (c) {
+        is Command.Open -> c.screen != Screen.MAINTENANCE && c.screen != Screen.TOURISM
+        is Command.Mode, is Command.Daylight, Command.Music, Command.Maps, Command.CloseMaps,
+        Command.RadioStop, is Command.RadioVolume, is Command.RadioNext -> true
+        else -> false
     }
 
     /** Lo que dice al abrir una pantalla con una orden rápida (null = la respuesta de siempre). */

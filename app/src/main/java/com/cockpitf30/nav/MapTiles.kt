@@ -89,12 +89,14 @@ object MapTiles {
 
     fun init(context: Context) {
         if (dir != null) return
-        dir = File(context.cacheDir, "tiles").apply {
-            mkdirs()
+        val d = File(context.cacheDir, "tiles").apply { mkdirs() }
+        dir = d
+        // Listar miles de teselas no se hace en el arranque de la app (hilo principal): en segundo plano.
+        scope.launch {
             // Teselas de la 0.9.4 de CARTO (llevaban la marca "API KEY REQUIRED"): fuera.
-            listFiles()?.filter { f -> TileProvider.entries.none { f.name.startsWith(it.name.lowercase() + "-") } }?.forEach { it.delete() }
+            d.listFiles()?.filter { f -> TileProvider.entries.none { f.name.startsWith(it.name.lowercase() + "-") } }?.forEach { it.delete() }
+            trimDisk()
         }
-        scope.launch { trimDisk() }
     }
 
     /** La tesela si ya está en memoria; si no, la pide (disco o red) y devuelve null de momento. */

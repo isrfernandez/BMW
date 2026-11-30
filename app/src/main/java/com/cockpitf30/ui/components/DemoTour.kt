@@ -105,7 +105,7 @@ object DemoTour {
 
     val steps: List<Step> = listOf(
         Step(Screen.HOME, "Inicio · vista Athoox", "Demo por Madrid: de Atocha por el Prado y la Castellana hasta Plaza de Castilla. El cuadro tiene tres vistas: Athoox, coche y mapa.", 6, clusterPage = -1),
-        Step(Screen.HOME, "Asistente Athoox", "«Hola Athoox, ¿cuánta autonomía me queda?»: contesta por voz y el triángulo late con su voz.", 11, clusterPage = -1) {
+        Step(Screen.HOME, "Asistente Athoox", "«Athoox, ¿cuánta autonomía me queda?»: contesta por voz y el triángulo late con su voz.", 11, clusterPage = -1) {
             delay(400)
             VoiceAssistant.demoAsk(ASK_RANGE)
         },
@@ -129,7 +129,7 @@ object DemoTour {
                 SidebarMove.cancel?.invoke()
             }
         },
-        Step(Screen.HOME, "Gasolineras por voz", "«Hola Athoox, busca la gasolinera más cercana»: abre los precios del Ministerio y te dice la mejor.", 10) {
+        Step(Screen.HOME, "Gasolineras por voz", "«Athoox, busca la gasolinera más cercana»: abre los precios del Ministerio y te dice la mejor.", 10) {
             delay(300)
             VoiceAssistant.demoAsk(ASK_FUEL)
             // Si el asistente no abre la pantalla (p. ej. sin voz instalada), se abre igual.
@@ -178,7 +178,7 @@ object DemoTour {
             }
         },
         Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 6),
-        Step(Screen.PHONE, "Teléfono", "Agenda y llamadas; también por voz: «Hola Athoox, llama a…».", 4),
+        Step(Screen.PHONE, "Teléfono", "Agenda y llamadas; también por voz: «Athoox, llama a…».", 4),
         Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 5),
         Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 5),
         Step(Screen.APPS, "Apps", "Todas las apps de la radio, en grupos y en el orden que quieras.", 5),

@@ -158,8 +158,16 @@ internal class AthosText(
 /** Altura del centro del anillo (y del triángulo) en el panel, como fracción del alto. */
 internal const val RING_Y = 0.52f
 
-/** athoox_core.mp4 (1152×288 desde 1.0.13, antes 1440×360: un 36 % menos que decodificar): la franja [CRYSTAL_REGION] de athos_intro.mp4, que es lo que se ve en la vista Athoox. */
-internal const val CORE_ASPECT = 1152f / 288f
+/**
+ * athoox_core.mp4: la franja [CRYSTAL_REGION] de athos_intro.mp4 (lo que se ve en la vista Athoox)
+ * a su tamaño original, 1920×480, H.264 Main ~2,8 Mb/s como la presentación. En 1.0.13 se bajó a
+ * 1152×288 Baseline a 1 Mb/s para aligerar, pero se veía peor y a tirones; la presentación, con la
+ * calidad completa, va fluida en la radio, y esta franja tiene un tercio menos de píxeles que ella.
+ * Desde 1.0.34 va 3 veces más lenta (13,8 s por vuelta) sin perder fluidez: los fotogramas
+ * intermedios se generan por interpolación de movimiento (ffmpeg minterpolate, mci) sobre tres
+ * vueltas seguidas, quedándose con la del medio para que el final siga enlazando con el principio.
+ */
+internal const val CORE_ASPECT = 1920f / 480f
 /** Centro del cristal en athoox_core.mp4 (fracciones): el de [CRYSTAL_FOCUS] pasado a la franja. */
 internal val CORE_FOCUS = Offset(0.505f, (0.3633f * 720f - 12f) / 480f)
 

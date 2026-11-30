@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -101,6 +102,9 @@ import com.cockpitf30.vehicle.VehicleState
 import com.cockpitf30.vehicle.GearEstimator
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val Cyan: Color get() = when (DriveModes.current) {
     DriveMode.NORMAL -> Color(0xFF29B6F6)
@@ -223,9 +227,16 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
     }
 
     // Fase de las animaciones de luz (destello de las barras, onda del GPS, barrido del mapa).
-    val phase by rememberInfiniteTransition(label = "light").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "phase",
-    )
+    // A 30 fotogramas por segundo, no a 60: es un brillo lento (3,2 s por vuelta) y no se nota,
+    // pero con la GPU de la radio (PowerVR GE8320) cada fotograma redibuja la pantalla entera.
+    val phaseState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) androidx.compose.animation.core.withInfiniteAnimationFrameMillis { t ->
+            if (t - last >= 33L) { last = t; phaseState.floatValue = (t % 3200L) / 3200f }
+        }
+    }
+    val phase by phaseState
 
     // Zona central deslizante: −1 = Athos, 0 = coche, 1 = mapa. Al arrancar la app se ve la vista
     // Athos, después el coche y luego el mapa; más tarde el Inicio abre ya en el mapa (p. ej. al
@@ -346,6 +357,10 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // de cifras solo se repinta cuando la aguja cruza una marca, no en cada fotograma.
         val speedEngraved by remember { derivedStateOf { engravedMask(SPEED_FRACTIONS, speed) } }
         val rpmEngraved by remember { derivedStateOf { engravedMask(RPM_FRACTIONS, rpm) } }
+        // El tono del metal va por escalones (RPM_LOOK_STEPS): la capa de cifras lee el escalón, no la
+        // fracción, y así no se vuelve a dibujar (16 rótulos) en cada fotograma mientras sube la aguja.
+        val speedTone by remember { derivedStateOf(referentialEqualityPolicy()) { speedLook(speed) } }
+        val rpmTone by remember { derivedStateOf(referentialEqualityPolicy()) { rpmLook(rpm) } }
         // 1) Panel central: coche o mapa. Con el coche a la vista no se repinta nunca.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             tileVersion // se vuelve a dibujar cuando llega una tesela
@@ -395,14 +410,14 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
 
             // El 0 no se rotula (no cabe colgando bajo la última marca); su marca sí se dibuja.
             val sMask = speedEngraved
-            val sLook = speedLook(speed)
+            val sLook = speedTone
             // Arriba del todo (250 / 8) no se rotula nada: quedaba muy justo y nunca se llega ahí.
             SPEED_MARKS.forEachIndexed { i, v ->
                 if (i > 0 && i < SPEED_MARKS.lastIndex) drawMark(geo, measurer, "$v", SPEED_FRACTIONS[i], false, scaleStyle, SpeedLabel, sMask and (1 shl i) != 0, sLook)
             }
             // Como en la velocidad: la cifra que cubre el relleno pasa a oscuro, grabada en el metal.
             val rMask = rpmEngraved
-            val rLook = rpmLook(rpm)
+            val rLook = rpmTone
             (1..7).forEach { k ->
                 drawMark(geo, measurer, "$k", RPM_FRACTIONS[k], true, scaleStyle, RpmLabel, rMask and (1 shl k) != 0, rLook)
             }
@@ -696,7 +711,7 @@ private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
 
 /**
  * Vídeo de la vista Athoox: res/raw/athoox_core.mp4, la franja del cristal y sus órbitas del vídeo
- * de la presentación (sin el rótulo) a 1152×288 (antes 1440×360), H.264 Baseline a 1 Mb/s. Tiene su propio reproductor: se
+ * de la presentación (sin el rótulo) a 1920×480, H.264 Main con la calidad de la presentación, 3 veces más lento (13,8 s, con fotogramas intermedios). Tiene su propio reproductor: se
  * prepara detrás de la presentación (primer fotograma listo, parado) y arranca al acabar, con la
  * pantalla en negro. Cubre el panel, recortado a su forma y desplazado con la página igual que
  * las lecturas que se pintan encima. Solo corre mientras se ve y con la app delante.
@@ -720,36 +735,47 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     // El fundido del negro al Inicio espera a que el vídeo esté pintado aquí (también tras «Ver la intro»).
     val firstFrame = remember { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(firstFrame.value, replaying) { if (firstFrame.value && !replaying) Startup.clusterVideo.value = true }
+    // Brillo del centro y rayos de energía al hablar (1.0.35): nivel de la voz ya suavizado y el
+    // reloj de fotogramas. Solo se leen al dibujar, así que no recomponen nada.
+    val glow = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val glowClock = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     LaunchedEffect(visible, resumed) {
         val tv = texture[0]
-        if (!visible || !resumed || tv == null) { tv?.setLayerPaint(null); return@LaunchedEffect }
+        if (!visible || !resumed || tv == null) { tv?.setLayerPaint(null); glow.floatValue = 0f; return@LaunchedEffect }
         val paint = android.graphics.Paint()
         val cm = android.graphics.ColorMatrix()
         var shown = 0f
+        var peak = 0.25f
         try {
             while (true) {
                 val speaking = com.cockpitf30.assistant.VoiceAssistant.state.value.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
                 // Callado y ya apagado: se mira 5 veces por segundo, sin pedir fotogramas.
-                if (!speaking && shown < 0.02f) { delay(200); continue }
-                androidx.compose.runtime.withFrameMillis { }
-                val lvl = if (speaking) com.cockpitf30.assistant.SpeechPulse.level(System.currentTimeMillis()) else 0f
+                if (!speaking && shown < 0.02f) { glow.floatValue = 0f; delay(200); continue }
+                glowClock.longValue = androidx.compose.runtime.withFrameMillis { it }
+                val raw = if (speaking) com.cockpitf30.assistant.SpeechPulse.level(System.currentTimeMillis()) else 0f
+                // Ganancia automática: cada voz suena distinta de fuerte (la de la nube, la TARS…);
+                // se compara con el pico reciente para que el destello se vea con cualquiera.
+                peak = maxOf(raw, peak * 0.995f, 0.25f)
+                val lvl = (raw / peak).coerceIn(0f, 1f)
                 // Sube rápido con cada sílaba y cae algo más despacio, como un destello.
                 val next = if (lvl > shown) shown + (lvl - shown) * 0.22f else shown + (lvl - shown) * 0.07f
+                glow.floatValue = if (next < 0.02f) 0f else next
                 if (kotlin.math.abs(next - shown) < 0.01f && !(next < 0.02f && shown >= 0.02f)) continue
                 shown = next
                 if (shown < 0.02f) { tv.setLayerPaint(null); continue }
-                // Más suave que en 0.9.117-0.9.118 (el usuario lo vio demasiado intenso).
-                val k = 1f + 0.30f * shown
+                // 1.0.33: más visible que en 0.9.119-1.0.32 (el usuario ya casi no lo notaba), sin
+                // llegar a lo de 0.9.117-0.9.118, que vio demasiado intenso.
+                val k = 1f + 0.55f * shown
                 cm.set(floatArrayOf(
-                    k, 0f, 0f, 0f, 4f * shown,
-                    0f, k, 0f, 0f, 12f * shown,
-                    0f, 0f, k * 1.05f, 0f, 24f * shown,
+                    k, 0f, 0f, 0f, 8f * shown,
+                    0f, k, 0f, 0f, 22f * shown,
+                    0f, 0f, k * 1.08f, 0f, 44f * shown,
                     0f, 0f, 0f, 1f, 0f,
                 ))
                 paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
                 tv.setLayerPaint(paint)
             }
-        } finally { tv.setLayerPaint(null) }
+        } finally { tv.setLayerPaint(null); glow.floatValue = 0f }
     }
     Box(
         Modifier.fillMaxSize().drawWithContent {
@@ -770,7 +796,51 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 onView = { texture[0] = it },
                 onFirstFrame = { firstFrame.value = true },
             )
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val a = glow.floatValue
+                if (a < 0.02f) return@Canvas
+                drawEnergy(Offset(size.width * 0.5f, size.height * RING_Y), size.height * 0.45f, a, glowClock.longValue)
+            }
         }
+    }
+}
+
+/**
+ * Destello de Athoox al hablar, sobre el cristal: un núcleo de luz que late con la voz y rayos de
+ * energía quebrados que salen del centro. Los rayos cambian de forma cada ~90 ms (como chispas);
+ * cuántos y cuán largos, según el nivel [a] (0..1). Todo con mezcla aditiva.
+ */
+private fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
+    // Núcleo: blanco en el centro, azul alrededor, y se apaga hacia fuera.
+    val core = r * (0.35f + 0.45f * a)
+    drawCircle(
+        Brush.radialGradient(
+            0f to Color.White.copy(alpha = 0.85f * a),
+            0.25f to Color(0xFFBFE6FF).copy(alpha = 0.6f * a),
+            0.6f to Color(0xFF59B8FF).copy(alpha = 0.28f * a),
+            1f to Color.Transparent,
+            center = c, radius = core,
+        ),
+        core, c, blendMode = BlendMode.Plus,
+    )
+    // Rayos: semilla nueva cada 90 ms; cada uno, una línea quebrada en 6 tramos hacia fuera.
+    val rnd = java.util.Random(now / 90)
+    val n = 3 + (a * 6).toInt()
+    val path = Path()
+    repeat(n) {
+        val ang = rnd.nextFloat() * 2f * PI.toFloat()
+        val len = r * (0.45f + 0.75f * a) * (0.6f + 0.4f * rnd.nextFloat())
+        val dx = cos(ang); val dy = sin(ang)
+        path.reset()
+        path.moveTo(c.x + dx * core * 0.15f, c.y + dy * core * 0.15f)
+        for (i in 1..6) {
+            val t = i / 6f
+            val off = (rnd.nextFloat() - 0.5f) * len * 0.22f * (1f - t * 0.4f)
+            path.lineTo(c.x + dx * len * t - dy * off, c.y + dy * len * t + dx * off)
+        }
+        val glowW = 7.dp.toPx() * (0.6f + 0.6f * a)
+        drawPath(path, Color(0xFF59B8FF).copy(alpha = 0.35f * a), style = Stroke(glowW, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
+        drawPath(path, Color.White.copy(alpha = 0.9f * a), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
     }
 }
 

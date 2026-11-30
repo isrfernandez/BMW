@@ -82,8 +82,9 @@ object SpeedCameras {
     fun start(context: Context, scope: CoroutineScope) {
         if (job != null) return
         val ctx = context.applicationContext
-        loadCache(ctx)
         job = scope.launch {
+            // Leer y descifrar el JSON guardado fuera del hilo principal (antes, en onCreate del servicio).
+            loadCache(ctx)
             while (isActive) {
                 val route = RouteTracker.state.value
                 val pos = route.position

@@ -368,7 +368,12 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     // Radares: el aviso hablado lo pone CockpitApp (sigue aunque la pantalla de la app no esté).
     // Avisos en ruta (peligros, descanso, turismo, combustible): los dice el asistente.
     DisposableEffect(Unit) {
-        val deliver: (com.cockpitf30.nav.RouteAlert) -> Boolean = { VoiceAssistant.announceIfFree(it.speech) }
+        // Los avisos van dirigidos al conductor, al estilo TARS: «Capi, curva cerrada a la derecha…».
+        // Turismo y dónde comer son sugerencias largas: esos, sin nombre delante.
+        val deliver: (com.cockpitf30.nav.RouteAlert) -> Boolean = { a ->
+            val casual = a.category == com.cockpitf30.nav.AlertCategory.TOURISM || a.category == com.cockpitf30.nav.AlertCategory.FOOD
+            VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech))
+        }
         com.cockpitf30.nav.RouteAlerts.deliver = deliver
         onDispose { if (com.cockpitf30.nav.RouteAlerts.deliver === deliver) com.cockpitf30.nav.RouteAlerts.deliver = null }
     }

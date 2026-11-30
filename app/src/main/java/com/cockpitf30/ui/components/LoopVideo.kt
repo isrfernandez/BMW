@@ -51,29 +51,46 @@ internal object SharedLoop {
     private class Entry(val player: ExoPlayer) {
         val wants = HashMap<Any, Boolean>()
         val owners = HashSet<Any>()
+        /** Parado unos segundos entre vuelta y vuelta (ver [pauseMs] en [LoopVideo]). */
+        var holding = false
+        val endHold = Runnable { holding = false; update() }
         val releaseIdle = Runnable { if (owners.isEmpty()) release() }
-        fun release() { player.release(); entries.values.remove(this) }
+        fun update() { player.playWhenReady = !holding && wants.values.any { it } }
+        fun release() { main.removeCallbacks(endHold); player.release(); entries.values.remove(this) }
     }
     private val entries = HashMap<Int, Entry>()
     private val main = Handler(Looper.getMainLooper())
 
-    private fun entry(ctx: Context, @RawRes id: Int): Entry = entries.getOrPut(id) {
+    private fun entry(ctx: Context, @RawRes id: Int, pauseMs: Long): Entry = entries.getOrPut(id) {
         Entry(
             ExoPlayer.Builder(ctx.applicationContext)
                 // Vídeo local de 1–2 MB: basta con poco búfer (menos memoria y arranca antes).
                 .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_500, 5_000, 250, 250).build())
                 .build().apply {
-                    repeatMode = Player.REPEAT_MODE_ONE
+                    repeatMode = if (pauseMs > 0) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                     volume = 0f
                     playWhenReady = false
                     setMediaItem(MediaItem.fromUri(RawResourceDataSource.buildRawResourceUri(id)))
                     prepare()
                 },
-        )
+        ).also { e ->
+            // Con pausa: al acabar vuelve al fotograma 0 (enlaza con el último, así que no se nota
+            // el salto), se queda quieto [pauseMs] y sigue.
+            if (pauseMs > 0) e.player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state != Player.STATE_ENDED) return
+                    e.holding = true
+                    e.update()
+                    e.player.seekTo(0)
+                    main.removeCallbacks(e.endHold)
+                    main.postDelayed(e.endHold, pauseMs)
+                }
+            })
+        }
     }
 
-    fun join(ctx: Context, @RawRes id: Int, owner: Any): ExoPlayer {
-        val e = entry(ctx, id)
+    fun join(ctx: Context, @RawRes id: Int, owner: Any, pauseMs: Long = 0): ExoPlayer {
+        val e = entry(ctx, id, pauseMs)
         e.owners += owner
         main.removeCallbacks(e.releaseIdle)
         return e.player
@@ -88,7 +105,7 @@ internal object SharedLoop {
             is TextureView -> player.clearVideoTextureView(view)
             is android.view.SurfaceView -> player.clearVideoSurfaceView(view)
         }
-        player.playWhenReady = e.wants.values.any { it }
+        e.update()
         if (e.owners.isEmpty()) main.postDelayed(e.releaseIdle, IDLE_RELEASE_MS)
     }
 
@@ -103,7 +120,7 @@ internal object SharedLoop {
     fun play(player: ExoPlayer, owner: Any, want: Boolean) {
         val e = of(player) ?: return
         e.wants[owner] = want
-        player.playWhenReady = e.wants.values.any { it }
+        e.update()
     }
 
     private const val IDLE_RELEASE_MS = 20_000L
@@ -122,6 +139,8 @@ internal object SharedLoop {
  * [surface] = true: en un SurfaceView (solo pantalla completa, sin recortes ni fundidos sobre él):
  * sus fotogramas van directos a la pantalla y no esperan al hilo principal, así que no dan
  * tirones aunque la app esté cargando detrás (la presentación).
+ *
+ * [pauseMs] > 0: al acabar cada vuelta se queda quieto ese tiempo antes de seguir.
  *
  * [attached]: esta pantalla quiere la superficie (la última que la pide se la queda).
  * [playing]: quiere que corra. Parado no decodifica nada y conserva el fotograma.
@@ -143,13 +162,14 @@ fun LoopVideo(
     onFirstFrame: () -> Unit = {},
     onView: (TextureView) -> Unit = {},
     surface: Boolean = false,
+    pauseMs: Long = 0,
 ) {
     val ctx = LocalContext.current
     val owner = remember { Any() }
     val firstFrame = rememberUpdatedState(onFirstFrame)
     val isAttached = rememberUpdatedState(attached)
     val holder = remember { arrayOfNulls<android.view.View>(1) }
-    val player = remember(res) { SharedLoop.join(ctx, res, owner) }
+    val player = remember(res) { SharedLoop.join(ctx, res, owner, pauseMs) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() { if (isAttached.value) firstFrame.value() }

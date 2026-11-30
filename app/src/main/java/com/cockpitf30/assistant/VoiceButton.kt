@@ -53,6 +53,8 @@ object VoiceButton {
     // No sabemos qué código es el de voz: se aprende (Diagnóstico › Botón de voz › Aprender).
 
     private const val KEY_WHEEL = "wheel_voice_code"
+    private const val KEY_WHEEL_STATE = "wheel_voice_state"
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
     /** Hasta cuándo la próxima tecla del volante se guarda como la de voz. */
     @Volatile var learnUntil = 0L
     /** Última tecla del volante (Diagnóstico). */
@@ -78,15 +80,22 @@ object VoiceButton {
         if (!fresh) return
         lastWheel = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) + " · $hex"
         VehicleRepository.logInput("Volante (caja CAN): $hex")
-        if (state == 0) return // soltar
+        // Aprender: vale la primera trama nueva, sea cual sea su estado. En la radio (30/11) el botón
+        // solo dejaba «22 12 00»/«22 12 01» y, como se descartaban las de estado 0 («soltar»), a
+        // veces no se aprendía nada. Se guarda también el estado con el que llegó, para reconocerlo.
         if (now < learnUntil) {
             learnUntil = 0L
             setWheelCode(ctx, code)
-            VehicleRepository.logInput("Botón de voz aprendido: tecla ${"%02X %02X".format(type, code and 0xFF)}")
+            prefs(ctx).edit().putInt(KEY_WHEEL_STATE, state).apply()
+            VehicleRepository.logInput("Botón de voz aprendido: tecla ${"%02X %02X".format(type, code and 0xFF)} (estado $state)")
             android.os.Handler(android.os.Looper.getMainLooper()).post { VoiceAssistant.note("botón de voz del volante aprendido: $hex") }
             return
         }
-        if (code == wheelCode(ctx)) android.os.Handler(android.os.Looper.getMainLooper()).post { press(ctx, "volante (caja CAN) $hex") }
+        if (code != wheelCode(ctx)) return
+        // Cuenta la pulsación (estado ≠ 0) o, si se aprendió con estado 0, ese mismo estado.
+        // Pulsar y soltar seguidos no la cuentan dos veces ([press] ignora 800 ms).
+        val learnedState = prefs(ctx).getInt(KEY_WHEEL_STATE, 1)
+        if (state != 0 || learnedState == 0) android.os.Handler(android.os.Looper.getMainLooper()).post { press(ctx, "volante (caja CAN) $hex") }
     }
 
     fun register(context: Context) {
