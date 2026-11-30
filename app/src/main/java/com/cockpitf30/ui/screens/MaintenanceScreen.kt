@@ -112,19 +112,20 @@ fun MaintenanceScreen() {
     editing?.let { item -> PlazoDialog(item, settings, onDismiss = { editing = null }) { changed() } }
 
     TriangleBackground(Modifier.fillMaxSize()) {
-        // Todo cabe en cualquier pantalla: las fichas se reparten en columnas según el ancho
-        // (4 en la radio, 2 o 1 en pantallas estrechas) y la página se desliza si no cabe en alto.
+        // Pantalla ancha (radio, tablet): sin desplazar. Arriba aceite, filtro de combustible e ITV;
+        // abajo los neumáticos en dos fichas (revisión y sustitución). Cada ficha es compacta
+        // (título › plazos, lo que queda, barra y «hecho hoy») para caber en los 360 dp de la radio.
+        // Pantalla estrecha o muy baja: las fichas una debajo de otra y la página se desliza.
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 1000.dp
-            val side = if (wide) 24.dp else 16.dp
-            val gap = 12.dp
-            val cols = ((maxWidth - side * 2 + gap) / (CARD_MIN + gap)).toInt().coerceIn(1, 4)
-            val showStatus = maxWidth >= 700.dp
-            val fullH = maxHeight
+            val wide = maxWidth >= 700.dp
+            val fits = wide && maxHeight >= 330.dp
+            val side = if (maxWidth >= 1000.dp) 24.dp else 16.dp
+            val gap = 10.dp
+            val byItem = statuses.associateBy { it.item }
             Column(Modifier.fillMaxSize()) {
                 TopBar("Mantenimiento") {
                     val worst = Maintenance.mostUrgent(statuses)
-                    if (showStatus) Text(
+                    if (wide) Text(
                         when (worst?.level) {
                             ServiceLevel.DUE -> "Hay tareas vencidas"
                             ServiceLevel.SOON -> "Algo toca pronto"
@@ -136,39 +137,43 @@ fun MaintenanceScreen() {
                     // En pantalla ancha el cuentakilómetros va en la barra de arriba y deja sitio a las fichas.
                     if (wide) OdometerPanel(odo, inline = true, first) { changed() }
                 }
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = side, end = side, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                ) {
-                    if (!wide) OdometerPanel(odo, inline = false, first) { changed() }
-                    val replace = statuses.firstOrNull { it.item == ServiceItem.TYRE_REPLACE }
-                    val cards = statuses.filter { it.item != ServiceItem.TYRE_REPLACE }
-                    // key(version): todo se vuelve a dibujar tras cada cambio (si no, Compose se salta
-                    // las piezas cuyos parámetros no cambian y los valores nuevos no se veían).
-                    // Si caben, las filas ocupan todo el alto que queda (antes sobraba media pantalla
-                    // vacía debajo en la radio); si no caben, la página se desliza como siempre.
-                    val rows = (cards.size + cols - 1) / cols
-                    val rowMin = ((fullH - TOP_BAR_H - 12.dp - gap * (rows - 1) - if (wide) 0.dp else 72.dp) / rows).coerceAtLeast(0.dp)
-                    androidx.compose.runtime.key(version) { cards.chunked(cols).forEach { row ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = rowMin).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                            row.forEach { st ->
-                                val m = Modifier.weight(1f).fillMaxHeight()
-                                if (st.item == ServiceItem.TYRES && replace != null) TyresCard(st, replace, m, settings, odo, { editing = ServiceItem.TYRES }) { changed() }
-                                else ServiceCard(st, m, settings, odo, { editing = st.item }) { changed() }
-                            }
-                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                // key(version): todo se vuelve a dibujar tras cada cambio (si no, Compose se salta
+                // las piezas cuyos parámetros no cambian y los valores nuevos no se veían).
+                androidx.compose.runtime.key(version) {
+                    val top: @Composable (Modifier) -> Unit = { m ->
+                        listOf(ServiceItem.OIL, ServiceItem.FUEL_FILTER, ServiceItem.ITV).forEach { item ->
+                            byItem[item]?.let { st -> ServiceCard(st, m, settings, odo, { editing = item }) { changed() } }
                         }
-                    } }
+                    }
+                    val tyres: @Composable (Modifier) -> Unit = { m ->
+                        listOf(ServiceItem.TYRES, ServiceItem.TYRE_REPLACE).forEach { item ->
+                            byItem[item]?.let { st -> TyreCard(st, m, settings, odo, { editing = ServiceItem.TYRES }) { changed() } }
+                        }
+                    }
+                    if (fits) Column(
+                        Modifier.fillMaxSize().padding(start = side, end = side, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        Row(Modifier.fillMaxWidth().weight(1.15f), horizontalArrangement = Arrangement.spacedBy(gap)) { top(Modifier.weight(1f).fillMaxHeight()) }
+                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) { tyres(Modifier.weight(1f).fillMaxHeight()) }
+                    } else Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = side, end = side, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        if (!wide) OdometerPanel(odo, inline = false, first) { changed() }
+                        if (wide) {
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) { top(Modifier.weight(1f).fillMaxHeight()) }
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) { tyres(Modifier.weight(1f).fillMaxHeight()) }
+                        } else {
+                            top(Modifier.fillMaxWidth())
+                            tyres(Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
         }
     }
 }
-
-/** Ancho mínimo de una ficha: por debajo pasan a la fila siguiente. */
-private val CARD_MIN = 250.dp
-/** Alto aproximado de la barra de título (para repartir el resto entre las fichas). */
-private val TOP_BAR_H = 64.dp
 
 /** Cuentakilómetros: tocar la cifra abre la edición; al guardar se cierra. */
 @Composable
@@ -237,100 +242,93 @@ private fun CardTitle(label: String, level: ServiceLevel, onClick: (() -> Unit)?
     if (onClick != null) FocusTile(onClick = onClick, modifier = Modifier.fillMaxWidth()) { row() } else row()
 }
 
-/** Lo que queda en dos líneas: «Quedan 10.000 km» y debajo «o 1 año y 4 meses». */
+/** Lo que queda en una línea: «9.800 km» grande y al lado, más pequeño, «o 1 año y 1 mes». */
 @Composable
 private fun Remaining(st: ServiceStatus, big: Int) {
-    val main = st.text.substringBefore(" o ")
+    if (st.level == ServiceLevel.UNKNOWN) { Text("Sin registrar", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1); return }
+    val main = st.text.substringBefore(" o ").removePrefix("Quedan ")
     val rest = st.text.substringAfter(" o ", "").takeIf { it.isNotEmpty() }
-    if (st.level == ServiceLevel.UNKNOWN) { Text(st.text, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim); return }
-    Text(main, style = numeric(big, FontWeight.Medium))
-    if (rest != null) Text("o $rest", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
-}
-
-@Composable
-private fun StepRow(text: String, onStep: (up: Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        MiniStep("−") { onStep(false) }
-        MiniStep("+", compact = true) { onStep(true) }
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(main, style = numeric(big, FontWeight.Medium), maxLines = 1, softWrap = false)
+        if (rest != null) Text(
+            "  o $rest", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp),
+        )
     }
 }
 
-/** Última vez («El 3/3/26» y debajo los km) a la izquierda y el botón «Hecho hoy» a la derecha. */
+/** Plazo y última vez a la izquierda («Cada 15.000 km o 2 años» / «Último 2/1/26 · 201.200 km») y el botón a la derecha. */
 @Composable
-private fun DoneRow(item: ServiceItem, verb: String, button: String, settings: AppSettings, odo: Long?, onChange: () -> Unit) {
+private fun DoneRow(item: ServiceItem, button: String, settings: AppSettings, odo: Long?, onChange: () -> Unit) {
     val r = settings.serviceRecord(item)
+    val last = r?.let {
+        listOfNotNull(
+            it.doneAtMillis?.let { at -> java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(SHORT) },
+            it.doneAtKm?.let { km -> "${thousands(km)} km" },
+        ).joinToString(" · ")
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            r?.let {
-                listOfNotNull(
-                    it.doneAtMillis?.let { at -> "$verb " + java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(SHORT) },
-                    it.doneAtKm?.let { km -> "${thousands(km)} km" },
-                ).joinToString("\n")
-            } ?: "Sin registrar",
-            style = MaterialTheme.typography.bodySmall, color = Cockpit.TextDim, modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(everyText(item, settings), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(last?.let { "Último $it" } ?: "Último: sin registrar", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
         StepButton(button) { settings.setServiceRecord(item, ServiceRecord(odo, System.currentTimeMillis())); onChange() }
     }
 }
 
-private val CARD_PAD = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+private val CARD_PAD = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
 
+/** Aceite, filtro de combustible e ITV: título (toca › plazos), lo que queda, barra y abajo los botones. */
 @Composable
 private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onPlazos: () -> Unit, onChange: () -> Unit) {
     val color = serviceColor(st.level)
     val itv = st.item == ServiceItem.ITV
-    Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        CardTitle(st.item.label, st.level, null)
-        Remaining(st, 28)
-        ServiceBar(st, Modifier.fillMaxWidth().height(14.dp))
+    Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CardTitle(st.item.label, st.level, if (itv) null else onPlazos)
+        // Lo que queda y la barra, centrados en el hueco entre el título y los botones.
+        Spacer(Modifier.weight(1f))
+        Remaining(st, 34)
+        ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
+        Spacer(Modifier.weight(1f))
         if (itv) {
             val date = settings.itvDate
-            Text(date?.let { "Próxima: ${it.format(DATE)}" } ?: "Sin fecha", style = MaterialTheme.typography.bodyMedium)
-            StepRow("Mover 1 mes") { up ->
-                settings.itvDate = if (up) (settings.itvDate ?: LocalDate.now()).plusMonths(1) else (settings.itvDate ?: LocalDate.now().plusYears(1)).minusMonths(1)
-                onChange()
-            }
-            StepRow(if (settings.itvYears == 1) "Cada año" else "Cada ${settings.itvYears} años") { up -> settings.itvYears = if (up) 2 else 1; onChange() }
-            Spacer(Modifier.weight(1f))
-            Row { SmallButton("Pasada hoy") { settings.itvDate = LocalDate.now().plusYears(settings.itvYears.toLong()); onChange() } }
-        } else {
-            FocusTile(onClick = onPlazos, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(everyText(st.item, settings), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Text("›", style = MaterialTheme.typography.titleMedium, color = Cockpit.BlueLight)
+            // Fecha con «mover un mes» a los lados de la flecha; debajo cada cuánto (toca para cambiar) y «Pasada hoy».
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(date?.let { "Próxima ${it.format(DATE)}" } ?: "Sin fecha", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+                MiniStep("−", compact = true) {
+                    settings.itvDate = (settings.itvDate ?: LocalDate.now().plusYears(1)).minusMonths(1); onChange()
+                }
+                MiniStep("+", compact = true) {
+                    settings.itvDate = (settings.itvDate ?: LocalDate.now()).plusMonths(1); onChange()
                 }
             }
-            Spacer(Modifier.weight(1f))
-            DoneRow(st.item, "El", "Hecho hoy", settings, odo, onChange)
-        }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FocusTile(onClick = { settings.itvYears = if (settings.itvYears == 1) 2 else 1; onChange() }, modifier = Modifier.weight(1f)) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (settings.itvYears == 1) "Cada año" else "Cada ${settings.itvYears} años", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("⇄", style = MaterialTheme.typography.bodySmall, color = Cockpit.BlueLight)
+                    }
+                }
+                StepButton("Pasada hoy") { settings.itvDate = LocalDate.now().plusYears(settings.itvYears.toLong()); onChange() }
+            }
+        } else DoneRow(st.item, "Hecho hoy", settings, odo, onChange)
     }
 }
 
-/** Neumáticos: la revisión de siempre (presión, desgaste, rotación) y, debajo, la sustitución; dos barras. */
+/** Neumáticos, en dos fichas iguales: revisión (presión, desgaste, rotación) y sustitución. */
 @Composable
-private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onPlazos: () -> Unit, onChange: () -> Unit) {
-    val worst = if (replace.level == ServiceLevel.DUE || (replace.level == ServiceLevel.SOON && check.level != ServiceLevel.DUE)) replace else check
-    val color = serviceColor(worst.level)
-    Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        CardTitle(check.item.label, worst.level, onPlazos)
-        listOf(check, replace).forEachIndexed { i, st ->
-            val replacing = st.item == ServiceItem.TYRE_REPLACE
-            if (i > 0) {
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Cockpit.Ink.copy(alpha = 0.12f)))
-            }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(if (replacing) "Sustitución" else "Revisión", style = MaterialTheme.typography.titleSmall, color = serviceColor(st.level))
-                if (!replacing) Text("  presión, desgaste, rotación", style = MaterialTheme.typography.labelSmall, color = Cockpit.TextDim, modifier = Modifier.weight(1f))
-            }
-            Text(
-                if (st.level == ServiceLevel.UNKNOWN) "Sin registrar" else st.text.removePrefix("Quedan "),
-                style = numeric(18, FontWeight.Medium),
-            )
-            ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
-            DoneRow(st.item, "El", if (replacing) "Cambiados hoy" else "Revisados hoy", settings, odo, onChange)
+private fun TyreCard(st: ServiceStatus, modifier: Modifier, settings: AppSettings, odo: Long?, onPlazos: () -> Unit, onChange: () -> Unit) {
+    val replacing = st.item == ServiceItem.TYRE_REPLACE
+    Column(modifier.glassPanel(16.dp, serviceColor(st.level)).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CardTitle(if (replacing) "Neumáticos · sustitución" else "Neumáticos · revisión", st.level, onPlazos)
+        Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f)) { Remaining(st, 30) }
+            if (!replacing) Text("presión, desgaste, rotación", style = MaterialTheme.typography.labelSmall, color = Cockpit.TextDim, maxLines = 1, modifier = Modifier.padding(start = 8.dp, bottom = 3.dp))
         }
+        ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
+        Spacer(Modifier.weight(1f))
+        DoneRow(st.item, if (replacing) "Cambiados hoy" else "Revisados hoy", settings, odo, onChange)
     }
 }
 
