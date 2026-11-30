@@ -806,42 +806,142 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
 }
 
 /**
- * Destello de Athoox al hablar, sobre el cristal: un núcleo de luz que late con la voz y rayos de
- * energía quebrados que salen del centro. Los rayos cambian de forma cada ~90 ms (como chispas);
- * cuántos y cuán largos, según el nivel [a] (0..1). Todo con mezcla aditiva.
+ * Destello de Athoox al hablar (1.0.37), como una esfera de plasma pero triangular: un núcleo de
+ * luz que late con la voz, una carcasa triangular de luz muy tenue y rayos que van del núcleo a la
+ * carcasa, con bifurcaciones y halo. Los rayos se deslizan despacio por la carcasa (como los dedos
+ * de plasma de una esfera Tesla) y su forma chisporrotea cada ~70 ms. Cuántos, cuán ramificados y
+ * cuán brillantes, según el nivel [a] (0..1).
+ *
+ * Coste: solo trazos y degradados radiales con mezcla aditiva (sin desenfoques ni shaders, que la
+ * GPU de la radio no aguanta); el halo son tres trazos superpuestos de distinto grosor.
  */
-private fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
+internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
     // Núcleo: blanco en el centro, azul alrededor, y se apaga hacia fuera.
-    val core = r * (0.35f + 0.45f * a)
+    val core = r * (0.30f + 0.42f * a)
     drawCircle(
         Brush.radialGradient(
             0f to Color.White.copy(alpha = 0.85f * a),
-            0.25f to Color(0xFFBFE6FF).copy(alpha = 0.6f * a),
-            0.6f to Color(0xFF59B8FF).copy(alpha = 0.28f * a),
+            0.22f to PlasmaInner.copy(alpha = 0.6f * a),
+            0.6f to PlasmaBlue.copy(alpha = 0.26f * a),
             1f to Color.Transparent,
             center = c, radius = core,
         ),
         core, c, blendMode = BlendMode.Plus,
     )
-    // Rayos: semilla nueva cada 90 ms; cada uno, una línea quebrada en 6 tramos hacia fuera.
-    val rnd = java.util.Random(now / 90)
-    val n = 3 + (a * 6).toInt()
-    val path = Path()
-    repeat(n) {
-        val ang = rnd.nextFloat() * 2f * PI.toFloat()
-        val len = r * (0.45f + 0.75f * a) * (0.6f + 0.4f * rnd.nextFloat())
+    // Carcasa: triángulo con el vértice arriba que oscila unos grados, apenas visible.
+    val shellR = r * (1.0f + 0.08f * a)
+    val rot = (-PI / 2 + 0.12 * sin(now / 2600.0)).toFloat()
+    val vx = FloatArray(3) { c.x + shellR * cos(rot + it * 2f * PI.toFloat() / 3f) }
+    val vy = FloatArray(3) { c.y + shellR * sin(rot + it * 2f * PI.toFloat() / 3f) }
+    val shell = Path().apply { moveTo(vx[0], vy[0]); lineTo(vx[1], vy[1]); lineTo(vx[2], vy[2]); close() }
+    plasmaStroke(shell, 12.dp.toPx(), 4.dp.toPx(), 1.dp.toPx(), 0.05f * a, 0.11f * a, 0.18f * a)
+
+    val n = 3 + (a * 5).toInt()
+    val flick = now / 70
+    val pts = FloatArray(2 * 17)
+    val bolt = Path()
+    val fork = Path()
+    for (k in 0 until n) {
+        // Ángulo que se desliza despacio, distinto para cada rayo.
+        val ang = k * 2f * PI.toFloat() / n + 0.9f * sin(now / 1700f * (0.6f + 0.13f * k) + k * 1.7f)
         val dx = cos(ang); val dy = sin(ang)
-        path.reset()
-        path.moveTo(c.x + dx * core * 0.15f, c.y + dy * core * 0.15f)
-        for (i in 1..6) {
-            val t = i / 6f
-            val off = (rnd.nextFloat() - 0.5f) * len * 0.22f * (1f - t * 0.4f)
-            path.lineTo(c.x + dx * len * t - dy * off, c.y + dy * len * t + dx * off)
+        val hit = rayToTriangle(c.x, c.y, dx, dy, vx, vy) ?: continue
+        val sx = c.x + dx * core * 0.2f; val sy = c.y + dy * core * 0.2f
+        val ex = c.x + dx * hit; val ey = c.y + dy * hit
+        val len = hit - core * 0.2f
+        val rnd = java.util.Random(flick * 31 + k)
+        // Rayo principal: desplazamiento del punto medio en 4 niveles (17 puntos).
+        jagged(pts, 16, sx, sy, ex, ey, len * 0.16f, rnd)
+        bolt.reset(); bolt.moveTo(pts[0], pts[1])
+        for (i in 1..16) bolt.lineTo(pts[2 * i], pts[2 * i + 1])
+        val w = 0.7f + 0.5f * a
+        plasmaStroke(bolt, 11.dp.toPx() * w, 4.5.dp.toPx() * w, 1.5.dp.toPx(), 0.10f * a, 0.32f * a, 0.9f * a)
+        // Bifurcaciones: de un punto del rayo salen ramas más cortas y finas, alguna con su ramita.
+        val forks = 1 + (a * 2.5f * rnd.nextFloat()).toInt()
+        repeat(forks) {
+            val i0 = 4 + rnd.nextInt(9)
+            val bx = pts[2 * i0]; val by = pts[2 * i0 + 1]
+            val turn = (if (rnd.nextBoolean()) 1f else -1f) * (0.35f + 0.5f * rnd.nextFloat())
+            val fa = ang + turn
+            val fl = len * (1f - i0 / 16f) * (0.45f + 0.4f * rnd.nextFloat())
+            val fx = bx + cos(fa) * fl; val fy = by + sin(fa) * fl
+            jagged(pts, 8, bx, by, fx, fy, fl * 0.2f, rnd)
+            fork.reset(); fork.moveTo(pts[0], pts[1])
+            for (i in 1..8) fork.lineTo(pts[2 * i], pts[2 * i + 1])
+            if (a > 0.45f && rnd.nextFloat() < 0.6f) {
+                // Ramita de la rama.
+                val j = 3 + rnd.nextInt(3)
+                val tx = pts[2 * j]; val ty = pts[2 * j + 1]
+                val ta = fa - turn * 0.9f
+                val tl = fl * 0.4f
+                fork.moveTo(tx, ty)
+                fork.lineTo(tx + cos(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f, ty + sin(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f)
+                fork.lineTo(tx + cos(ta) * tl, ty + sin(ta) * tl)
+            }
+            plasmaStroke(fork, 6.dp.toPx() * w, 2.5.dp.toPx() * w, 1.dp.toPx(), 0.07f * a, 0.2f * a, 0.65f * a)
         }
-        val glowW = 7.dp.toPx() * (0.6f + 0.6f * a)
-        drawPath(path, Color(0xFF59B8FF).copy(alpha = 0.35f * a), style = Stroke(glowW, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
-        drawPath(path, Color.White.copy(alpha = 0.9f * a), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
+        // Punto de contacto en la carcasa: chispa blanca con un toque de cobre.
+        val flare = 9.dp.toPx() * (0.6f + 0.8f * a)
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color.White.copy(alpha = 0.8f * a), 0.35f to PlasmaContact.copy(alpha = 0.35f * a), 1f to Color.Transparent,
+                center = Offset(ex, ey), radius = flare,
+            ),
+            flare, Offset(ex, ey), blendMode = BlendMode.Plus,
+        )
     }
+}
+
+private val PlasmaBlue = Color(0xFF59B8FF)
+private val PlasmaInner = Color(0xFFBFE6FF)
+private val PlasmaContact = Color(0xFFF2BC96)
+
+/** Halo en tres pasadas (ancha y tenue, media, núcleo casi blanco), todas aditivas. */
+private fun DrawScope.plasmaStroke(p: Path, wide: Float, mid: Float, thin: Float, aWide: Float, aMid: Float, aThin: Float) {
+    drawPath(p, PlasmaBlue.copy(alpha = aWide.coerceIn(0f, 1f)), style = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
+    drawPath(p, PlasmaBlue.copy(alpha = aMid.coerceIn(0f, 1f)), style = Stroke(mid, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
+    drawPath(p, PlasmaInner.copy(alpha = aThin.coerceIn(0f, 1f)), style = Stroke(thin, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
+}
+
+/**
+ * Línea quebrada de [x0],[y0] a [x1],[y1] en [segs] tramos (potencia de 2) por desplazamiento del
+ * punto medio: cada nivel mueve los puntos nuevos en perpendicular y la mitad que el anterior.
+ * Escribe segs+1 puntos (x, y) en [out].
+ */
+internal fun jagged(out: FloatArray, segs: Int, x0: Float, y0: Float, x1: Float, y1: Float, amp: Float, rnd: java.util.Random) {
+    out[0] = x0; out[1] = y0; out[2 * segs] = x1; out[2 * segs + 1] = y1
+    val len = kotlin.math.hypot(x1 - x0, y1 - y0).coerceAtLeast(1f)
+    val nx = -(y1 - y0) / len; val ny = (x1 - x0) / len
+    var step = segs
+    var d = amp
+    while (step > 1) {
+        val half = step / 2
+        var i = 0
+        while (i < segs) {
+            val m = i + half
+            val off = (rnd.nextFloat() - 0.5f) * 2f * d
+            out[2 * m] = (out[2 * i] + out[2 * (i + step)]) / 2f + nx * off
+            out[2 * m + 1] = (out[2 * i + 1] + out[2 * (i + step) + 1]) / 2f + ny * off
+            i += step
+        }
+        step = half
+        d *= 0.5f
+    }
+}
+
+/** Distancia desde ([cx],[cy]) en la dirección ([dx],[dy]) hasta el borde del triángulo, o null. */
+internal fun rayToTriangle(cx: Float, cy: Float, dx: Float, dy: Float, vx: FloatArray, vy: FloatArray): Float? {
+    var best: Float? = null
+    for (i in 0 until 3) {
+        val ax = vx[i]; val ay = vy[i]
+        val bx = vx[(i + 1) % 3] - ax; val by = vy[(i + 1) % 3] - ay
+        val den = dx * by - dy * bx
+        if (kotlin.math.abs(den) < 1e-6f) continue
+        val t = ((ax - cx) * by - (ay - cy) * bx) / den
+        val u = ((ax - cx) * dy - (ay - cy) * dx) / den
+        if (t > 0f && u in 0f..1f && (best == null || t < best)) best = t
+    }
+    return best
 }
 
 /** Vista Athos dentro del panel: entra por la izquierda (página −1). */
