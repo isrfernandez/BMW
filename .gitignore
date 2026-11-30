@@ -11,3 +11,6 @@ captures/
 # Clave de firma propia: nunca en Git
 keystore/release.keystore
 keystore/release.properties
+
+# Binario del lanzador de Impeccable (se descarga solo)
+.claude/skills/impeccable/scripts/bin/
