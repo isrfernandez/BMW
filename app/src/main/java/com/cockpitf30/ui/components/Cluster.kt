@@ -713,6 +713,9 @@ private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
  * pantalla en negro. Cubre el panel, recortado a su forma y desplazado con la página igual que
  * las lecturas que se pintan encima. Solo corre mientras se ve y con la app delante.
  */
+/** Quieto entre vuelta y vuelta del vídeo de la vista Athoox. */
+private const val CORE_PAUSE_MS = 3_000L
+
 @Composable
 private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> Float) {
     val splashDone by Startup.splashDone.collectAsState()
@@ -738,24 +741,30 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
         val paint = android.graphics.Paint()
         val cm = android.graphics.ColorMatrix()
         var shown = 0f
+        var peak = 0.25f
         try {
             while (true) {
                 val speaking = com.cockpitf30.assistant.VoiceAssistant.state.value.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
                 // Callado y ya apagado: se mira 5 veces por segundo, sin pedir fotogramas.
                 if (!speaking && shown < 0.02f) { delay(200); continue }
                 androidx.compose.runtime.withFrameMillis { }
-                val lvl = if (speaking) com.cockpitf30.assistant.SpeechPulse.level(System.currentTimeMillis()) else 0f
+                val raw = if (speaking) com.cockpitf30.assistant.SpeechPulse.level(System.currentTimeMillis()) else 0f
+                // Ganancia automática: cada voz suena distinta de fuerte (la de la nube, la TARS…);
+                // se compara con el pico reciente para que el destello se vea con cualquiera.
+                peak = maxOf(raw, peak * 0.995f, 0.25f)
+                val lvl = (raw / peak).coerceIn(0f, 1f)
                 // Sube rápido con cada sílaba y cae algo más despacio, como un destello.
                 val next = if (lvl > shown) shown + (lvl - shown) * 0.22f else shown + (lvl - shown) * 0.07f
                 if (kotlin.math.abs(next - shown) < 0.01f && !(next < 0.02f && shown >= 0.02f)) continue
                 shown = next
                 if (shown < 0.02f) { tv.setLayerPaint(null); continue }
-                // Más suave que en 0.9.117-0.9.118 (el usuario lo vio demasiado intenso).
-                val k = 1f + 0.30f * shown
+                // 1.0.33: más visible que en 0.9.119-1.0.32 (el usuario ya casi no lo notaba), sin
+                // llegar a lo de 0.9.117-0.9.118, que vio demasiado intenso.
+                val k = 1f + 0.55f * shown
                 cm.set(floatArrayOf(
-                    k, 0f, 0f, 0f, 4f * shown,
-                    0f, k, 0f, 0f, 12f * shown,
-                    0f, 0f, k * 1.05f, 0f, 24f * shown,
+                    k, 0f, 0f, 0f, 8f * shown,
+                    0f, k, 0f, 0f, 22f * shown,
+                    0f, 0f, k * 1.08f, 0f, 44f * shown,
                     0f, 0f, 0f, 1f, 0f,
                 ))
                 paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
@@ -781,6 +790,8 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
                 onView = { texture[0] = it },
                 onFirstFrame = { firstFrame.value = true },
+                // Entre vuelta y vuelta el cristal se queda quieto unos segundos (lo pidió el usuario).
+                pauseMs = CORE_PAUSE_MS,
             )
         }
     }
