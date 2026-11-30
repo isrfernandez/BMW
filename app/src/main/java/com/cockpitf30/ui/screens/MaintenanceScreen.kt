@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -119,6 +120,7 @@ fun MaintenanceScreen() {
             val gap = 12.dp
             val cols = ((maxWidth - side * 2 + gap) / (CARD_MIN + gap)).toInt().coerceIn(1, 4)
             val showStatus = maxWidth >= 700.dp
+            val fullH = maxHeight
             Column(Modifier.fillMaxSize()) {
                 TopBar("Mantenimiento") {
                     val worst = Maintenance.mostUrgent(statuses)
@@ -143,8 +145,12 @@ fun MaintenanceScreen() {
                     val cards = statuses.filter { it.item != ServiceItem.TYRE_REPLACE }
                     // key(version): todo se vuelve a dibujar tras cada cambio (si no, Compose se salta
                     // las piezas cuyos parámetros no cambian y los valores nuevos no se veían).
+                    // Si caben, las filas ocupan todo el alto que queda (antes sobraba media pantalla
+                    // vacía debajo en la radio); si no caben, la página se desliza como siempre.
+                    val rows = (cards.size + cols - 1) / cols
+                    val rowMin = ((fullH - TOP_BAR_H - 12.dp - gap * (rows - 1) - if (wide) 0.dp else 72.dp) / rows).coerceAtLeast(0.dp)
                     androidx.compose.runtime.key(version) { cards.chunked(cols).forEach { row ->
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = rowMin).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
                             row.forEach { st ->
                                 val m = Modifier.weight(1f).fillMaxHeight()
                                 if (st.item == ServiceItem.TYRES && replace != null) TyresCard(st, replace, m, settings, odo, { editing = ServiceItem.TYRES }) { changed() }
@@ -161,6 +167,8 @@ fun MaintenanceScreen() {
 
 /** Ancho mínimo de una ficha: por debajo pasan a la fila siguiente. */
 private val CARD_MIN = 250.dp
+/** Alto aproximado de la barra de título (para repartir el resto entre las fichas). */
+private val TOP_BAR_H = 64.dp
 
 /** Cuentakilómetros: tocar la cifra abre la edición; al guardar se cierra. */
 @Composable
@@ -274,8 +282,8 @@ private fun ServiceCard(st: ServiceStatus, modifier: Modifier, settings: AppSett
     val itv = st.item == ServiceItem.ITV
     Column(modifier.glassPanel(16.dp, color).then(CARD_PAD), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         CardTitle(st.item.label, st.level, null)
-        Remaining(st, 24)
-        ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
+        Remaining(st, 28)
+        ServiceBar(st, Modifier.fillMaxWidth().height(14.dp))
         if (itv) {
             val date = settings.itvDate
             Text(date?.let { "Próxima: ${it.format(DATE)}" } ?: "Sin fecha", style = MaterialTheme.typography.bodyMedium)
@@ -308,16 +316,19 @@ private fun TyresCard(check: ServiceStatus, replace: ServiceStatus, modifier: Mo
         CardTitle(check.item.label, worst.level, onPlazos)
         listOf(check, replace).forEachIndexed { i, st ->
             val replacing = st.item == ServiceItem.TYRE_REPLACE
-            if (i > 0) Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Cockpit.Ink.copy(alpha = 0.12f)))
+            if (i > 0) {
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Cockpit.Ink.copy(alpha = 0.12f)))
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(if (replacing) "Sustitución" else "Revisión", style = MaterialTheme.typography.titleSmall, color = serviceColor(st.level))
                 if (!replacing) Text("  presión, desgaste, rotación", style = MaterialTheme.typography.labelSmall, color = Cockpit.TextDim, modifier = Modifier.weight(1f))
             }
             Text(
                 if (st.level == ServiceLevel.UNKNOWN) "Sin registrar" else st.text.removePrefix("Quedan "),
-                style = numeric(16, FontWeight.Medium),
+                style = numeric(18, FontWeight.Medium),
             )
-            ServiceBar(st, Modifier.fillMaxWidth().height(10.dp))
+            ServiceBar(st, Modifier.fillMaxWidth().height(12.dp))
             DoneRow(st.item, "El", if (replacing) "Cambiados hoy" else "Revisados hoy", settings, odo, onChange)
         }
     }
@@ -349,16 +360,23 @@ internal fun PlazoContent(item: ServiceItem, settings: AppSettings, onDismiss: (
     val items = if (item == ServiceItem.TYRES) listOf(ServiceItem.TYRES, ServiceItem.TYRE_REPLACE) else listOf(item)
     run {
         Column(
-            Modifier.widthIn(max = if (items.size > 1) 900.dp else 560.dp).fillMaxWidth(0.92f).background(Cockpit.SurfaceHigh, RoundedCornerShape(20.dp))
-                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.widthIn(max = if (items.size > 1) 1100.dp else 620.dp).fillMaxWidth(0.94f)
+                // Nunca más alto que la pantalla (360 dp en la radio): lo que no quepa, se desliza.
+                .heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.94f).dp)
+                .background(Cockpit.SurfaceHigh, RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text("PLAZOS Y ÚLTIMO CAMBIO · ${item.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim)
+            // «Listo» arriba, junto al título: así no queda fuera de la pantalla.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("PLAZOS Y ÚLTIMO CAMBIO · ${item.label.uppercase()}", style = MaterialTheme.typography.labelLarge, color = Cockpit.TextDim, modifier = Modifier.weight(1f))
+                StepButton("Listo", selected = true, onClick = onDismiss)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 items.forEach { it ->
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         val r = ranges(it)
-                        if (items.size > 1) Text(if (it == ServiceItem.TYRE_REPLACE) "Sustitución" else "Revisión", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                        if (items.size > 1) Text(if (it == ServiceItem.TYRE_REPLACE) "Sustitución" else "Revisión", style = MaterialTheme.typography.titleMedium)
                         var km by remember { mutableIntStateOf(settings.serviceEveryKm(it) ?: r.km.first) }
                         var mo by remember { mutableIntStateOf(settings.serviceEveryMonths(it) ?: r.months.first) }
                         SliderRow("Cada ${thousands(km.toLong())} km", km, r.km) { v -> km = v; settings.setServiceEveryKm(it, v); onChange() }
@@ -367,7 +385,6 @@ internal fun PlazoContent(item: ServiceItem, settings: AppSettings, onDismiss: (
                     }
                 }
             }
-            Row(Modifier.padding(top = 8.dp)) { SmallButton("Listo", onDismiss) }
         }
     }
 }
@@ -389,23 +406,29 @@ private fun LastDoneEditor(item: ServiceItem, settings: AppSettings, onChange: (
         settings.setServiceRecord(item, ServiceRecord(km, date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()))
         has = true; onChange()
     }
-    Text(if (has) "Último cambio" else "Último cambio · sin registrar", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, modifier = Modifier.padding(top = 4.dp))
     var picking by remember { mutableStateOf(false) }
-    FocusTile(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(date.format(DATE), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text("Calendario ›", style = MaterialTheme.typography.labelMedium, color = Cockpit.BlueLight, maxLines = 1, softWrap = false)
+    // Compacto para los 360 dp de alto de la radio: título con los km y «Borrar» en una línea;
+    // fecha y ± 1.000 km en otra.
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+        Text(
+            (if (has) "Último cambio" else "Último cambio · sin registrar") + (km?.let { " · a los ${thousands(it)} km" } ?: ""),
+            style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, modifier = Modifier.weight(1f), maxLines = 1,
+        )
+        if (has) MiniStep("Borrar", compact = true) { settings.setServiceRecord(item, null); has = false; onChange() }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FocusTile(onClick = { picking = true }, modifier = Modifier.weight(1f)) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(date.format(DATE), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1)
+                Text("Calendario ›", style = MaterialTheme.typography.labelMedium, color = Cockpit.BlueLight, maxLines = 1, softWrap = false)
+            }
         }
+        MiniStep("−1.000", compact = true) { save(k = (km ?: 0) - 1_000) }
+        MiniStep("+1.000", compact = true) { save(k = (km ?: 0) + 1_000) }
     }
     if (picking) Dialog(onDismissRequest = { picking = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CalendarContent(date, today) { d -> save(d); picking = false }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(km?.let { "a los ${thousands(it)} km" } ?: "km sin poner", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        MiniStep("−1.000", compact = true) { save(k = (km ?: 0) - 1_000) }
-        MiniStep("+1.000", compact = true) { save(k = (km ?: 0) + 1_000) }
-    }
-    if (has) Row { SmallButton("Borrar registro") { settings.setServiceRecord(item, null); has = false; onChange() } }
 }
 
 /**
@@ -473,15 +496,18 @@ internal fun CalendarContent(selected: LocalDate, today: LocalDate, onPick: (Loc
 @Composable
 private fun SliderRow(text: String, value: Int, range: IntProgression, onValue: (Int) -> Unit) {
     val count = (range.last - range.first) / range.step
-    Text(text, style = MaterialTheme.typography.bodyLarge)
+    // Texto y slider en la misma línea (antes, uno debajo de otro: no cabía en la radio).
+    Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.width(190.dp), maxLines = 1)
     Slider(
         value = value.coerceIn(range.first, range.last).toFloat(),
         onValueChange = { v -> val snapped = range.first + ((v - range.first) / range.step).roundToInt() * range.step; if (snapped != value) onValue(snapped) },
         valueRange = range.first.toFloat()..range.last.toFloat(),
         steps = (count - 1).coerceAtLeast(0),
         colors = SliderDefaults.colors(thumbColor = Cockpit.BlueLight, activeTrackColor = Cockpit.BlueLight, inactiveTrackColor = Cockpit.Ink.copy(alpha = 0.15f), activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.weight(1f),
     )
+    }
 }
 
 private fun thousands(v: Long) = "%,d".format(es, v).replace(',', '.')

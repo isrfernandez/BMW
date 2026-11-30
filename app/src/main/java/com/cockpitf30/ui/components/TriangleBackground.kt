@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -47,29 +48,32 @@ fun TriangleBackground(modifier: Modifier = Modifier, dim: Float = 0.12f, conten
         ) { content() }
         return
     }
-    Box(modifier.background(Cockpit.Background)) {
+    // Todo el fondo (color, malla, tinte del modo, velo y degradados) se pinta en UNA capa que se
+    // guarda como textura y solo se vuelve a dibujar si cambia el modo. Antes eran cinco pasadas a
+    // pantalla completa en cada fotograma (la malla, el tinte, un velo negro y dos degradados, uno
+    // radial): con la GPU de la radio (PowerVR GE8320) era buena parte de los tirones.
+    Box(modifier) {
         Image(
             com.cockpitf30.ui.components.cachedPainter(R.drawable.bg_triangles), null,
             Modifier.fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    // Modos Sport y Night: la malla toma el color del modo.
-                    DriveModes.palette.tint?.let { drawRect(it, alpha = 0.9f, blendMode = BlendMode.Hue) }
-                },
-            contentScale = ContentScale.Crop,
-        )
-        Box(
-            Modifier.fillMaxSize().drawBehind {
-                drawRect(Color.Black.copy(alpha = dim + DriveModes.palette.dim))
-                drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 0.14f to Color.Transparent, 0.85f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.35f)))
-                drawRect(
-                    Brush.radialGradient(
+                .drawWithCache {
+                    val vertical = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 0.14f to Color.Transparent, 0.85f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.35f))
+                    val radial = Brush.radialGradient(
                         listOf(Color.Transparent, Color.Black.copy(alpha = 0.30f)),
                         Offset(size.width / 2, size.height * 0.55f), size.maxDimension * 0.62f,
-                    ),
-                )
-            },
+                    )
+                    onDrawWithContent {
+                        drawRect(Cockpit.Background)
+                        drawContent()
+                        // Modos Sport y Night: la malla toma el color del modo.
+                        DriveModes.palette.tint?.let { drawRect(it, alpha = 0.9f, blendMode = BlendMode.Hue) }
+                        drawRect(Color.Black.copy(alpha = dim + DriveModes.palette.dim))
+                        drawRect(vertical)
+                        drawRect(radial)
+                    }
+                },
+            contentScale = ContentScale.Crop,
         )
         content()
     }
@@ -84,31 +88,29 @@ fun dayBackdrop(): Brush = Brush.verticalGradient(listOf(Color(0xFFF4F6F9), Cock
  * toque del color [tint].
  */
 fun Modifier.glassPanel(corner: Dp = 18.dp, tint: Color = Cockpit.BlueLight, smoke: Float = 0.48f): Modifier =
-    if (Cockpit.Light) lightPanel(corner, tint) else drawBehind {
+    // drawWithCache: los degradados y medidas se crean una vez por tamaño, no en cada dibujo.
+    if (Cockpit.Light) lightPanel(corner, tint) else drawWithCache {
         val r = CornerRadius(corner.toPx())
-        drawRoundRect(Color(0xFF050B14).copy(alpha = smoke), cornerRadius = r)
-        drawRoundRect(
-            Brush.verticalGradient(0f to Color.White.copy(alpha = 0.10f), 0.5f to Color.White.copy(alpha = 0.025f), 1f to tint.copy(alpha = 0.05f)),
-            cornerRadius = r,
-        )
-    }.drawWithContent {
-        drawContent()
+        val fill = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.10f), 0.5f to Color.White.copy(alpha = 0.025f), 1f to tint.copy(alpha = 0.05f))
         val c = corner.toPx()
         val w = size.width
         val h = size.height
         val stroke = 1.2.dp.toPx()
-        drawRoundRect(
-            Brush.linearGradient(
-                0f to Color.White.copy(alpha = 0.42f), 0.3f to Color.White.copy(alpha = 0.10f),
-                0.75f to Color.White.copy(alpha = 0.04f), 1f to tint.copy(alpha = 0.45f),
-                start = Offset(0f, 0f), end = Offset(w, h),
-            ),
-            Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(c), style = Stroke(stroke),
+        val edge = Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.42f), 0.3f to Color.White.copy(alpha = 0.10f),
+            0.75f to Color.White.copy(alpha = 0.04f), 1f to tint.copy(alpha = 0.45f),
+            start = Offset(0f, 0f), end = Offset(w, h),
         )
-        drawLine(
-            Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.45f), Color.Transparent)),
-            Offset(c, stroke * 1.6f), Offset(w - c, stroke * 1.6f), 1.dp.toPx(),
-        )
+        val shine = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.45f), Color.Transparent))
+        val edgeStyle = Stroke(stroke)
+        val shineW = 1.dp.toPx()
+        onDrawWithContent {
+            drawRoundRect(Color(0xFF050B14).copy(alpha = smoke), cornerRadius = r)
+            drawRoundRect(fill, cornerRadius = r)
+            drawContent()
+            drawRoundRect(edge, Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(c), style = edgeStyle)
+            drawLine(shine, Offset(c, stroke * 1.6f), Offset(w - c, stroke * 1.6f), shineW)
+        }
     }
 
 /**

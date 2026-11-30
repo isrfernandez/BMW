@@ -224,9 +224,16 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
     }
 
     // Fase de las animaciones de luz (destello de las barras, onda del GPS, barrido del mapa).
-    val phase by rememberInfiniteTransition(label = "light").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "phase",
-    )
+    // A 30 fotogramas por segundo, no a 60: es un brillo lento (3,2 s por vuelta) y no se nota,
+    // pero con la GPU de la radio (PowerVR GE8320) cada fotograma redibuja la pantalla entera.
+    val phaseState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) androidx.compose.animation.core.withInfiniteAnimationFrameMillis { t ->
+            if (t - last >= 33L) { last = t; phaseState.floatValue = (t % 3200L) / 3200f }
+        }
+    }
+    val phase by phaseState
 
     // Zona central deslizante: −1 = Athos, 0 = coche, 1 = mapa. Al arrancar la app se ve la vista
     // Athos, después el coche y luego el mapa; más tarde el Inicio abre ya en el mapa (p. ej. al

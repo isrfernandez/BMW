@@ -226,7 +226,7 @@ object Telemetry {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
 
-    private val gpsListener = LocationListener { loc ->
+    private val gpsListener = com.cockpitf30.system.locationListener { loc ->
         lastFix = loc
         if (loc.hasAltitude()) gpsAlt = loc.altitude.toFloat()
         gpsSpeed = if (loc.hasSpeed()) loc.speed else null

@@ -62,7 +62,7 @@ object RouteTracker {
     val state: StateFlow<RouteState> = _state
 
     private var started = false
-    private val listener = LocationListener { onLocation(it) }
+    private val listener = com.cockpitf30.system.locationListener { onLocation(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watchdog: Job? = null
     private var lastKnownNanos = 0L
