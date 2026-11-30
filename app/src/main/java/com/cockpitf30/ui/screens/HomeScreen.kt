@@ -503,7 +503,7 @@ private fun ServiceBody() {
 private fun Metric(value: String, unit: String, width: Dp) {
     // Cifra y unidad en la misma línea: la tarjeta es baja.
     Row(Modifier.width(width), verticalAlignment = Alignment.Bottom) {
-        Text(value, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(value, style = com.cockpitf30.ui.theme.numeric(28, FontWeight.Medium), textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.weight(1f))
         Text(" $unit", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
     }
 }

@@ -212,7 +212,7 @@ Grafito casi negro con un único acento por modo y metales cálidos y fríos com
 ### Named Rules
 **The Digits Are Saira Rule.** Toda cifra que cambia en vivo (velocidad, rpm, km, litros, hora, porcentajes) va en Saira con `tnum`. Inter nunca muestra datos que se actualizan.
 
-**The Defined Roles Rule.** Solo se usan los roles definidos en `Theme.kt` (display, headlineSmall, titleLarge/Medium, bodyLarge/Medium, labelLarge/Medium). Un rol sin definir (labelSmall, titleSmall, headlineMedium, bodySmall) cae en Roboto con los tamaños por defecto de Material.
+**The Defined Roles Rule.** Todo rol de Material que se use tiene que estar definido en `Theme.kt` con Inter o Saira. Un rol sin definir cae en Roboto con los tamaños por defecto de Material (11–14 sp). Desde la v1.0.36 están definidos también headlineLarge/Medium (32/28 sp), titleSmall (17 sp), bodySmall y labelSmall (15 sp).
 
 **The Glance Size Rule.** Nada que haya que leer conduciendo baja de 15 sp. Lo más pequeño son los rótulos.
 
@@ -279,5 +279,5 @@ Esquinas suaves y consistentes por tamaño: 12 dp en botones y teselas, 14 dp en
 - **Don't** usar shaders ni efectos de GPU pesados: la radio es un Helio P22 con PowerVR GE8320 y Android 10 (sin `RuntimeShader`). Brillos con degradados cacheados (`drawWithCache`), no con desenfoques.
 - **Don't** poner texto directamente sobre la foto de fondo sin veladura.
 - **Don't** usar BMW Type Next ni logotipos de BMW.
-- **Don't** usar roles de tipografía que `Theme.kt` no define.
+- **Don't** usar roles de tipografía que `Theme.kt` no define; si hace falta uno nuevo, se define primero allí.
 - **Don't** usar el acento del modo para estados; los estados tienen sus colores fijos.

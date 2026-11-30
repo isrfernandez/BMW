@@ -21,7 +21,7 @@ Referencia: [DESIGN.md](../../DESIGN.md) (sistema visual) y [PRODUCT.md](../../P
 
 ### P1 · Importantes
 
-**1. Cinco roles de tipografía caen en Roboto con tamaños por defecto**
+**1. Cinco roles de tipografía caen en Roboto con tamaños por defecto** (arreglado en v1.0.36)
 - **Dónde:** `ui/theme/Theme.kt` solo define display, headlineSmall, titleLarge/Medium, bodyLarge/Medium y labelLarge/Medium. Se usan además `labelSmall` (11 sp), `titleSmall` (14 sp), `bodySmall` (12 sp), `headlineMedium` (28 sp) y `headlineLarge` en 16 sitios: botones de Mantenimiento («Hecho hoy», «Revisados hoy», pasos de plazos), «KILÓMETROS DEL COCHE», «presión, desgaste, rotación», SSID y GPS en Conexiones, valores del Inicio, rótulos de viento en Tiempo, pantalla «Solo Zeus».
 - **Impacto:** esos textos salen en otra letra (Roboto) y, los pequeños, a 11–14 sp: por debajo de lo legible conduciendo. Rompe la regla de DESIGN.md de no bajar de 15 sp.
 - **Arreglo:** definir esos roles en `Theme.kt` con Inter (y Saira donde sean cifras), sin bajar de 15 sp. Cambio de 5 líneas, revisable con capturas.
@@ -85,7 +85,7 @@ Impeccable trae reglas genéricas pensadas para webs. Estas chocan con el estilo
 
 ## Orden recomendado
 
-1. **[P1] `/impeccable typeset`**: definir los roles que faltan en `Theme.kt`.
+1. ~~**[P1] `/impeccable typeset`**: definir los roles que faltan en `Theme.kt`.~~ Hecho en v1.0.36.
 2. **[P1] `/impeccable adapt`**: botones de 56 dp mínimo en Mantenimiento y Ajustes.
 3. **[P1] `/impeccable clarify`**: recortar textos de Ajustes y Conexiones.
 4. **[P2] `/impeccable onboard`**: estados vacíos de Mantenimiento, Viaje y Gasolineras.

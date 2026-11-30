@@ -109,6 +109,13 @@ private val typography = Typography(
     // Rótulos un poco más grandes y gruesos que antes: eran los que peor se leían conduciendo.
     labelLarge = style(16, FontWeight.SemiBold, 1.2f),
     labelMedium = style(15, FontWeight.SemiBold, 0.4f),
+    // Sin definir, estos roles caían en Roboto con los tamaños de Material (11–14 sp): ilegibles
+    // conduciendo. Ninguno baja de 15 sp (regla de DESIGN.md).
+    headlineLarge = style(32, FontWeight.SemiBold),
+    headlineMedium = style(28, FontWeight.SemiBold),
+    titleSmall = style(17, FontWeight.SemiBold, 0.2f),
+    bodySmall = style(15, FontWeight.Normal),
+    labelSmall = style(15, FontWeight.Medium, 0.3f),
 )
 
 @Composable
