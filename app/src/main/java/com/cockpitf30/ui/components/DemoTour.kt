@@ -289,9 +289,14 @@ object DemoTour {
         if (running) return
         val app = context.applicationContext
         val settings = AppSettings(app)
-        saved = Saved(settings.sourceMode)
+        // Al acabar se vuelve a la fuente de antes; si ya estaba en Demo (una demo que quedó a
+        // medias), se vuelve a Auto: la demo nunca deja la app en modo demo.
+        val before = settings.sourceMode.takeIf { it != SourceMode.DEMO } ?: SourceMode.AUTO
+        saved = Saved(before)
         // Si la app se cierra a medias, al volver a abrirla se recupera la fuente de datos.
-        settings.demoRestoreSource = settings.sourceMode.name
+        settings.demoRestoreSource = before.name
+        // Durante la demo el asistente no escucha: solo se para al final o con «Detener».
+        VoiceAssistant.setDemoHold(true)
         if (settings.sourceMode != SourceMode.DEMO) {
             settings.sourceMode = SourceMode.DEMO
             VehicleService.restart(app)
@@ -370,6 +375,7 @@ object DemoTour {
         preparing = false
         recording = false
         blackout = 0f
+        VoiceAssistant.setDemoHold(false)
         progress = 0f
         caption = null
         clusterPage = null
@@ -405,7 +411,7 @@ object DemoTour {
         val settings = AppSettings(context)
         val name = settings.demoRestoreSource ?: return
         settings.demoRestoreSource = null
-        val source = runCatching { SourceMode.valueOf(name) }.getOrNull() ?: return
+        val source = runCatching { SourceMode.valueOf(name) }.getOrNull()?.takeIf { it != SourceMode.DEMO } ?: SourceMode.AUTO
         if (settings.sourceMode != source) settings.sourceMode = source
     }
 

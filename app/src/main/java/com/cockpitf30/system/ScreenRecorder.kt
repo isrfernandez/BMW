@@ -84,9 +84,12 @@ object ScreenRecorder {
 
             val vf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+                // 1.0.39: 8 Mb/s daba 256 MB para la demo entera; la interfaz cambia poco entre
+                // fotogramas y con 2,5 Mb/s en VBR se ve igual de nítida (unos 80-90 MB).
+                setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 // Si la pantalla no cambia, repite el último fotograma (si no, el vídeo «se congela» raro).
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             }
@@ -128,7 +131,7 @@ object ScreenRecorder {
             check(rec.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord sin iniciar" }
             val af = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, 160_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
             }
             val ac = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -294,4 +297,5 @@ object ScreenRecorder {
     private fun nowUs() = System.nanoTime() / 1000
     private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
     private const val SAMPLE_RATE = 44_100
+    private const val VIDEO_BITRATE = 2_500_000
 }

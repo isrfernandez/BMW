@@ -339,6 +339,7 @@ object VoiceAssistant {
             phase == AssistantPhase.LOADING -> Unit
             // Cargar el modelo de Vosk pesa (CPU y recolector de basura): espera a que pasen la
             // presentación y el barrido de agujas, que si no dan tirones (y el vídeo de Athos).
+            demoHold -> Unit
             !com.cockpitf30.ui.components.Startup.splashDone.value -> if (deferJob?.isActive != true) {
                 deferJob = scope.launch { com.cockpitf30.ui.components.Startup.splashDone.first { it }; delay(4_500); refresh() }
             }
@@ -365,7 +366,33 @@ object VoiceAssistant {
 
     // ---------------------------------------------------------------- Vosk (escucha continua)
 
+    /**
+     * Demo en curso (1.0.39): el asistente no escucha nada (ni «Athoox», ni el botón del volante,
+     * ni la conversación seguida); solo habla lo que le manda la demo. Se apaga el micrófono y no
+     * se vuelve a abrir hasta que acaba.
+     */
+    @Volatile var demoHold = false
+        private set
+
+    fun setDemoHold(on: Boolean) {
+        if (demoHold == on) return
+        demoHold = on
+        if (!::app.isInitialized) return
+        if (on) {
+            logState("demo: no escucho hasta que acabe")
+            listenUntil = 0
+            followUp = false
+            stopGoogle()
+            stopAudio()
+            _state.update { if (it.phase == AssistantPhase.LISTENING) it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false) else it.copy(followUp = false) }
+        } else {
+            logState("demo terminada: vuelvo a escuchar")
+            refresh()
+        }
+    }
+
     private fun startAudio(quiet: Boolean = false) {
+        if (demoHold) return
         audioJob?.cancel()
         // Al arrancar puede estar ya diciendo el briefing: no se pisa (se quitaba el texto antes de hablar).
         if (!quiet && _state.value.phase != AssistantPhase.ANSWERING) set(AssistantPhase.LOADING)
@@ -837,6 +864,7 @@ object VoiceAssistant {
 
     /** «Hola Athos»: pitido y a escuchar la orden. */
     private fun wake() {
+        if (demoHold) return
         // Las órdenes las entiende mucho mejor el reconocedor de Google (si la radio lo tiene); Vosk
         // solo escucha «Hola Athos» y las interrupciones.
         if (useGoogle()) { listenWithGoogle(); return }
@@ -869,6 +897,7 @@ object VoiceAssistant {
     /** Tocar la tarjeta: atender una orden ya, sin «Hola Athos». */
     fun tap(context: Context) {
         app = context.applicationContext
+        if (demoHold) { logState("demo: toque ignorado (no escucho durante la demo)"); return }
         when (_state.value.phase) {
             AssistantPhase.WAITING, AssistantPhase.ANSWERING -> {
                 noteCut("tocaste el asistente")
@@ -908,6 +937,7 @@ object VoiceAssistant {
      * ni «No te he oído» si no se dice nada.
      */
     private fun listenWithGoogle(followUp: Boolean = false, timeoutMs: Long = LISTEN_MS) {
+        if (demoHold) return
         if (!SpeechRecognizer.isRecognitionAvailable(app)) {
             if (!followUp && !openGoogleAssistant(null)) say("Aún no tengo el modelo de voz y la radio no tiene el reconocedor de Google")
             return
