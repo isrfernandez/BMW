@@ -1,6 +1,16 @@
 package com.cockpitf30.ui.components
 
 import android.content.Context
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import com.cockpitf30.service.DemoRecordService
+import com.cockpitf30.system.ScreenRecorder
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -238,7 +248,23 @@ object DemoTour {
     /** Fila de Ajustes que está enseñando su cambio (−1 ninguna); la mueve la pantalla de Ajustes. */
     var settingsFlip by mutableIntStateOf(-1)
 
-    val running: Boolean get() = current != null
+    /** Antes del primer paso: negro y la intro (para poder grabar la demo desde el principio). */
+    var preparing by mutableStateOf(false)
+        private set
+
+    /** Velo negro encima de todo (0 = nada, 1 = negro): al empezar y al acabar la demo. */
+    var blackout by mutableFloatStateOf(0f)
+        private set
+
+    /** Duración del fundido a negro: 0 al empezar (negro de golpe), lento al acabar. */
+    var blackoutFadeMs = 0
+        private set
+
+    /** La demo se está grabando en vídeo. */
+    var recording by mutableStateOf(false)
+        private set
+
+    val running: Boolean get() = current != null || preparing
     val step: Step? get() = current?.let { steps.getOrNull(it) }
 
     /** Sección de Ajustes que debe enseñarse ahora (null fuera de la demo). */
@@ -253,7 +279,13 @@ object DemoTour {
 
     private data class Saved(val source: SourceMode)
 
-    fun start(context: Context) {
+    /**
+     * Empieza la demo. Primero [BLACK_MS] en negro y la intro con su sonido, como al arrancar la
+     * radio, para que se pueda grabar desde el principio. Con [record] (el usuario ya concedió
+     * grabar la pantalla y el servicio está arrancando), al acabar se funde a negro, se para la
+     * grabación y el vídeo se guarda en Películas/Athoox.
+     */
+    fun start(context: Context, record: Boolean = false) {
         if (running) return
         val app = context.applicationContext
         val settings = AppSettings(app)
@@ -268,8 +300,24 @@ object DemoTour {
         RouteTracker.setDemoOverride(true)
         WeatherRepository.demoPlace = MADRID
         scope.launch { runCatching { WeatherRepository.refresh(app) } }
+        preparing = true
+        recording = record
+        blackoutFadeMs = 0
+        blackout = 1f
+        navigator?.invoke(Screen.HOME)
+        clusterPage = -1
         job = scope.launch {
             try {
+                // La grabación tarda un momento en arrancar (servicio y codificador): se espera en negro.
+                if (record) withTimeoutOrNull(4_000) { while (!ScreenRecorder.recording) delay(50) }
+                delay(BLACK_MS)
+                // La intro empieza en negro (su propio velo) y termina fundiéndose al Inicio.
+                Startup.replay.value++
+                withTimeoutOrNull(3_000) { Startup.replaying.first { it } }
+                blackout = 0f
+                withTimeoutOrNull(25_000) { Startup.replaying.first { !it } }
+                delay(INTRO_REVEAL_MS)
+                preparing = false
                 var left = totalSeconds * 1000L
                 for ((i, s) in steps.withIndex()) {
                     current = i
@@ -292,7 +340,20 @@ object DemoTour {
                     left -= total
                 }
             } finally {
-                finish(app)
+                withContext(NonCancellable) {
+                    if (record) {
+                        // Final de la grabación: se quita el rótulo, se funde a negro y se para.
+                        current = null
+                        preparing = true
+                        blackoutFadeMs = 800
+                        blackout = 1f
+                        delay(END_BLACK_MS)
+                        val result = withContext(Dispatchers.IO) { ScreenRecorder.stop(app) }
+                        DemoRecordService.stop(app)
+                        result?.let { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                    finish(app)
+                }
             }
         }
     }
@@ -306,6 +367,9 @@ object DemoTour {
         saved = null
         job = null
         current = null
+        preparing = false
+        recording = false
+        blackout = 0f
         progress = 0f
         caption = null
         clusterPage = null
@@ -359,6 +423,27 @@ object DemoTour {
     }
 
     private const val TICK_MS = 100L
+    /** Negro antes de la intro (el usuario pidió al menos un segundo para empezar a grabar). */
+    private const val BLACK_MS = 1_500L
+    /** Lo que tarda el fundido de la intro al Inicio. */
+    private const val INTRO_REVEAL_MS = 1_300L
+    /** Fundido a negro y negro al final de la grabación. */
+    private const val END_BLACK_MS = 2_000L
+}
+
+/** Velo negro de la demo (al empezar y al acabar), encima de todo, incluida la barra lateral. */
+@Composable
+fun DemoBlackout() {
+    val target = DemoTour.blackout
+    val a by androidx.compose.animation.core.animateFloatAsState(
+        target, if (target > 0.5f) androidx.compose.animation.core.tween(DemoTour.blackoutFadeMs) else androidx.compose.animation.core.snap(),
+        label = "demoBlack",
+    )
+    if (a <= 0.001f) return
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = a }.background(Color.Black)
+            .pointerInput(Unit) { detectTapGestures { } },
+    )
 }
 
 /** Rótulo de la demo, arriba (abajo van los subtítulos del asistente): qué es, para qué sirve y cuánto queda. */

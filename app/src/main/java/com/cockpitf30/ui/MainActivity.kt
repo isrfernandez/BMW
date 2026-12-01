@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
                     // «Ver la intro» (Ajustes): la presentación otra vez, con su sonido.
                     val replay by com.cockpitf30.ui.components.Startup.replay.collectAsState()
                     if (replay > 0) androidx.compose.runtime.key(replay) { com.cockpitf30.ui.components.StartupSplash(replay = true) }
+                    // Negro de la demo (antes de la intro y al final de la grabación), encima de todo.
+                    com.cockpitf30.ui.components.DemoBlackout()
                 }
             }
         }
