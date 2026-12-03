@@ -351,7 +351,7 @@ object VoiceCommands {
         put(Screen.SETTINGS, "ajustes", "los ajustes", "configuracion")
         put(Screen.DIAGNOSTICS, "diagnostico", "el diagnostico")
         put(Screen.HOME, "inicio", "el inicio", "pantalla principal", "home")
-        put(Screen.CARDS, "tarjetas", "las tarjetas")
+        put(Screen.CARDS, "tarjetas", "las tarjetas", "menu", "el menu", "pantalla menu", "pantalla de menu", "pantalla del menu")
         put(Screen.RADIO, "emisoras", "las emisoras", "pantalla de la radio")
         put(Screen.VEHICLE, "vehiculo", "el vehiculo")
         put("mapa", Command.Maps); put("el mapa", Command.Maps); put("maps", Command.Maps); put("navegador", Command.Maps)
@@ -568,6 +568,7 @@ object VoiceCommands {
             has("aplicacion", "apps", "app") -> Command.Open(Screen.APPS)
             has("diagnostico", "depuracion") -> Command.Open(Screen.DIAGNOSTICS)
             has("ajuste", "configuracion") -> Command.Open(Screen.SETTINGS)
+            has("tarjetas", "menu") -> Command.Open(Screen.CARDS)
             has("inicio", "principal", "home") -> Command.Open(Screen.HOME)
             has("musica", "spotify", "cancion", "reproductor") -> Command.Music
             has("mapa", "navegacion", "navegador", "maps", "gps") -> Command.Maps

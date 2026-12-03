@@ -51,7 +51,7 @@ object Profiles {
         "assistant_tts", "assistant_volume", "assistant_follow_up", "assistant_follow_seconds", "assistant_recent_lines",
         "commands_with_google", "wake_sensitivity", "copilot_enabled", "copilot_minutes", "briefing",
         "route_alerts", "radar_voice", "radio_favorites", "radio_volume", "radio_last_station",
-        "radio_auto_play", "card_order", "sidebar_order", "home_map", "drive_mode", "day_theme", "text_size",
+        "radio_auto_play", "card_order", "sidebar_order", "home_map", "drive_mode", "day_theme", "text_size", "ui_style", "home_layout",
         "auto_night", "night_headlights", "shift_indicator", "trip_summary", "start_sound", "athos_view_sound",
         "weather_recent_places",
     )

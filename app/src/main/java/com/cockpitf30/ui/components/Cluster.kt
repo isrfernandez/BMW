@@ -241,7 +241,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
     // Zona central deslizante: −1 = Athos, 0 = coche, 1 = mapa. Al arrancar la app se ve la vista
     // Athos, después el coche y luego el mapa; más tarde el Inicio abre ya en el mapa (p. ej. al
     // volver de otra pantalla). Deslizando u OK se pasa de una a otra y se queda donde se deje.
-    var target by remember { mutableIntStateOf(if (ClusterIntro.done) 1 else -1) }
+    // Si se llega con el botón Home, se abre en la vista Athoox.
+    var target by remember { mutableIntStateOf(if (!ClusterIntro.done || ClusterIntro.takeAthosRequest()) -1 else 1) }
     val page = remember { Animatable(target.toFloat()) }
     val scope = rememberCoroutineScope()
     fun choose(to: Int) {
@@ -250,6 +251,9 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         ClusterIntro.done = true
         scope.launch { page.animateTo(t.toFloat(), tween(450, easing = FastOutSlowInEasing)) }
     }
+    // Home pulsado con el Inicio ya delante: a la vista Athoox.
+    val athosN by ClusterIntro.athosRequest.collectAsState()
+    LaunchedEffect(athosN) { if (ClusterIntro.takeAthosRequest()) choose(-1) }
     val replayN by ClusterIntro.replay.collectAsState()
     LaunchedEffect(replayN) {
         if (replayN > ClusterIntro.replayHandled) {
@@ -476,6 +480,14 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 },
             inset = g.contentInset + 34.dp,
         )
+        // Vista Athoox: GPS, altitud, fuerza G y CAN en fichas como las de abajo, encima de ellas.
+        AthosChips(
+            { page.value < -0.4f },
+            Modifier.fillMaxWidth().height(g.frameBottom)
+                .graphicsLayer { alpha = (-page.value * 1.6f - 0.6f).coerceIn(0f, 1f) },
+            inset = g.contentInset + 34.dp,
+            canRate = { athosFeed.canRate },
+        )
         StatusLine(
             state, status,
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(g.statusHeight)
@@ -500,6 +512,20 @@ object ClusterIntro {
     @Volatile var replayHandled = 0
     /** Ya se hizo el barrido de bienvenida de las agujas. */
     @Volatile var swept = false
+    /** Botón Home: cada vez que sube, el cuadro pasa (o abre) en la vista Athoox. */
+    val athosRequest = kotlinx.coroutines.flow.MutableStateFlow(0)
+    @Volatile var athosHandled = 0
+
+    /** Lo pide el botón Home de la barra lateral. */
+    fun showAthos() { athosRequest.value++ }
+
+    /** true (una sola vez) si hay una petición de la vista Athoox sin atender. */
+    fun takeAthosRequest(): Boolean {
+        val n = athosRequest.value
+        if (n <= athosHandled) return false
+        athosHandled = n
+        return true
+    }
 }
 
 /** Posición y rumbo suavizados: el GPS da una lectura por segundo y el mapa no debe ir a saltos. */
@@ -949,7 +975,9 @@ private fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm:
     val (panel, bounds, pw) = panelShape(g)
     clipPath(panel) {
         translate(left = (-1f - page) * pw) {
-            clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st) }
+            // Lo que entra la esquina de arriba (recortada en diagonal) respecto al borde del panel.
+            val edgeInset = g.edgeX(bounds.top, 1f, g.dp(14f)) - bounds.left
+            clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
         }
     }
     val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f)
@@ -1723,6 +1751,37 @@ private fun CarInfoChips(avgConsumption: Float?, fuelLevel: Float?, modifier: Mo
         ) {
             InfoChip("VIAJE", km?.let { if (it < 100) String.format(java.util.Locale.US, "%.1f", it).replace('.', ',') else "${it.roundToInt()}" } ?: "--", "km")
             InfoChip("TIEMPO", minutes?.let { "${it / 60}:${(it % 60).toString().padStart(2, '0')}" } ?: "--", "h")
+        }
+    }
+}
+
+/**
+ * Fichas de la vista Athoox (antes eran etiquetas unidas al anillo con una línea, de otro estilo):
+ * GPS y altitud a la izquierda, fuerza G y CAN a la derecha, justo encima de consumo/depósito y
+ * viaje/tiempo, para no tapar el vídeo. Se refrescan dos veces por segundo y solo mientras se ven.
+ */
+@Composable
+private fun AthosChips(visible: () -> Boolean, modifier: Modifier, inset: Dp, canRate: () -> Float) {
+    val shown by remember { derivedStateOf(visible) }
+    if (!shown) return
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(500); tick++ } }
+    // Leer tick aquí hace que las fichas se recompongan con cada refresco y vuelvan a leer los datos.
+    if (tick < 0) return
+    val route = RouteTracker.state.value
+    val tel = com.cockpitf30.vehicle.telemetry.Telemetry.state.value
+    val g = kotlin.math.sqrt(tel.longG * tel.longG + tel.latG * tel.latG)
+    // Alto de una ficha (rótulo + cifra) más el hueco entre filas.
+    val above = 22.dp + 72.dp + 12.dp
+    Box(modifier) {
+        Row(Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = above), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val acc = route.fix?.accuracyM?.roundToInt()
+            InfoChip("GPS", if (route.position != null && acc != null) "±$acc" else "--", if (route.position != null) "m" else "sin señal")
+            InfoChip("ALTITUD", tel.altitudeM?.roundToInt()?.toString() ?: "--", "m", accentColor = DriveModes.darkPalette.copper)
+        }
+        Row(Modifier.align(Alignment.BottomEnd).padding(end = inset, bottom = above), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            InfoChip("FUERZA G", String.format(java.util.Locale.US, "%.2f", g).replace('.', ','), "g")
+            InfoChip("CAN", canRate().roundToInt().toString(), "tramas/s", accentColor = DriveModes.darkPalette.copper)
         }
     }
 }

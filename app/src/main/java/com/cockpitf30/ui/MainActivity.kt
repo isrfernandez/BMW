@@ -424,9 +424,13 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     val context = LocalContext.current
     val sideItems = listOf(
         // Pulsación larga en Home: atajo a Diagnóstico.
-        // Pantalla completa: Home en el cuadro abre las tarjetas; desde cualquier otra pantalla, vuelve al cuadro.
+        // Home lleva al cuadro en la vista Athoox. En pantalla completa, Home con el cuadro delante abre las tarjetas.
         SideItem("Home", SideArt.HOME, screen == Screen.HOME || screen == Screen.CARDS, onLongClick = { screen = Screen.DIAGNOSTICS }) {
-            screen = if (com.cockpitf30.ui.theme.DriveModes.fullScreen && screen == Screen.HOME) Screen.CARDS else Screen.HOME
+            screen = if (com.cockpitf30.ui.theme.DriveModes.fullScreen && screen == Screen.HOME) Screen.CARDS else {
+                // Home siempre lleva a la vista Athoox del cuadro.
+                com.cockpitf30.ui.components.ClusterIntro.showAthos()
+                Screen.HOME
+            }
         },
         SideItem("Navegación", SideArt.NAV, false) { openMaps(context) },
         SideItem("Rendimiento", SideArt.PERF, screen == Screen.PERFORMANCE) { screen = Screen.PERFORMANCE },
