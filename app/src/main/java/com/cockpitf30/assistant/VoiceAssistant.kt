@@ -1196,7 +1196,7 @@ object VoiceAssistant {
         ignoredInFollowUp = 0
         if (wasAuto) echoRef.trueAlarm()
         _state.update { it.copy(heard = text, followUp = false, paused = false) }
-        if (command == Command.Cancel || command == Command.Quiet || command == Command.No) hush("«$text»")
+        if (command == Command.Cancel || command == Command.Quiet || command == Command.No || command is Command.Shutdown) hush("«$text»")
         lastActivityAt = now
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
         val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
@@ -1211,7 +1211,7 @@ object VoiceAssistant {
         }
         conversation.record(text, command, reply, now)
         saveRecent()
-        val ends = command == Command.Cancel || command == Command.Thanks || command == Command.No || command == Command.Quiet ||
+        val ends = command == Command.Cancel || command == Command.Thanks || command == Command.No || command == Command.Quiet || command is Command.Shutdown ||
             command == Command.TourInfo || command == Command.AboutThat || command == Command.Intro ||
             command is Command.Navigate || command is Command.Call || command == Command.Maps || command == Command.CloseMaps || command == Command.Music ||
             command is Command.AskGoogle || (command is Command.Station && command.action == StationAction.GO) ||
@@ -1431,7 +1431,9 @@ object VoiceAssistant {
      * Aviso hablado que no viene de una orden (p. ej. un radar): solo con la app en pantalla y si
      * no se está escuchando al conductor en ese momento.
      */
-    fun announce(text: String, urgent: Boolean = false, onSaid: (() -> Unit)? = null) {
+    fun announce(text: String, urgent: Boolean = false, important: Boolean = urgent, onSaid: (() -> Unit)? = null) {
+        // En silencio («desconecta», «cállate media hora») solo se dice lo importante (radares, peligros).
+        if (!important && Silence.active()) return
         scope.launch {
             // Si el motor de voz aún arranca (justo al encender), se espera un poco en vez de
             // enseñar el subtítulo sin voz.
@@ -1574,7 +1576,7 @@ object VoiceAssistant {
             repeat(30) {
                 val phase = _state.value.phase
                 if (phase != AssistantPhase.LISTENING && phase != AssistantPhase.ANSWERING) {
-                    announce(Personality.line("home.arrived"), urgent = true)
+                    announce(Personality.line("home.arrived"), urgent = true, important = false)
                     return@launch
                 }
                 delay(2_000)
@@ -1582,12 +1584,18 @@ object VoiceAssistant {
         }
     }
 
-    fun announceIfFree(text: String): Boolean {
+    fun announceIfFree(text: String, important: Boolean = false): Boolean {
+        // En silencio, lo que no es importante se da por dicho (el aviso se ve igual en pantalla).
+        if (!important && Silence.active()) return true
         val phase = _state.value.phase
         if (phase == AssistantPhase.LISTENING || phase == AssistantPhase.ANSWERING) return false
-        announce(text)
+        announce(text, important = important)
         return true
     }
+
+    /** «21:45». */
+    private fun clock(at: Long): String =
+        java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%d:%02d".format(it.hour, it.minute) }
 
     /** La agenda leída (se relee al reanudar la app, por si se conectó otro móvil). */
     @Volatile private var contactsCache: List<com.cockpitf30.system.Contact>? = null
@@ -1674,7 +1682,7 @@ object VoiceAssistant {
         Command.Help -> "Puedo abrir gasolineras, viaje, tiempo, teléfono o apps; decirte la autonomía, el tiempo de hoy o de mañana " +
             "y la gasolinera más cercana; llevarte a un sitio, llamar a alguien, contarte un chiste o una curiosidad, o preguntar a Google. " +
             "Después de contestarte sigo escuchando unos segundos, así que puedes seguir: otra, y mañana, llévame. " +
-            "Y puedes ajustar mi humor, decir activa el copiloto, qué hay por aquí, información turística, o desactiva los avisos turísticos."
+            "Y puedes ajustar mi humor, decir activa el copiloto, qué hay por aquí, información turística, o desactiva los avisos turísticos. Si quieres tranquilidad, dime desconecta o cállate una hora: me quedo en silencio salvo para lo importante, hasta que digas vuelve."
         Command.Cancel -> joke(Personality.line("cancel"), "cancel")
         Command.Thanks -> joke(Personality.line("thanks"), "thanks")
         Command.No -> Personality.line("no")
@@ -1710,6 +1718,7 @@ object VoiceAssistant {
             val on = c.on ?: true
             settings().copilotEnabled = on
             copilotSnoozeUntil = 0
+            if (on) Silence.stop()
             if (on) {
                 startCopilot()
                 "Modo copiloto activado. Te daré conversación cada ${settings().copilotMinutes} minutos más o menos. Si molesto, di cállate un rato."
@@ -1731,9 +1740,21 @@ object VoiceAssistant {
             joke("Vamos a ${c.name}", "nav")
         }
         Command.Quiet -> {
-            copilotSnoozeUntil = now + 30 * 60_000L
-            Asimov.obey()?.let { "$it Me callo media hora." } ?: joke("Vale, me callo media hora", "cancel")
+            val m = Silence.start(Silence.DEFAULT_MIN, now)
+            copilotSnoozeUntil = Silence.until.value
+            Asimov.obey()?.let { "$it Me callo media hora, salvo avisos importantes." } ?: Silence.quietReply(m)
         }
+        is Command.Shutdown -> {
+            val m = Silence.start(c.minutes ?: Silence.DEFAULT_MIN, now)
+            copilotSnoozeUntil = Silence.until.value
+            if (c.law) Silence.shutdownReply(m, clock(Silence.until.value)) else Silence.quietReply(m)
+        }
+        Command.Unsilence -> {
+            val was = Silence.stop()
+            copilotSnoozeUntil = 0
+            Silence.backReply(was)
+        }
+        Command.Presence -> Silence.presenceReply(now, clock(Silence.until.value))
         is Command.Station -> station(c, now)
         is Command.WeatherDay -> weatherDay(c.offset)
         is Command.Humor -> {
@@ -1775,7 +1796,9 @@ object VoiceAssistant {
             "tired" -> { conversation.ask(Pending.Confirm(Command.Info(InfoTopic.FUEL_NEAR)), now); Personality.chat(key, h) }
             "bored" -> { conversation.ask(Pending.Confirm(Command.Joke), now); Personality.chat(key, h) }
             // «Hoy no estás muy hablador»: se disculpa y propone el copiloto (si no está) o una curiosidad.
-            "talkative" -> if (!settings().copilotEnabled) offer(Personality.chat(key, h), "offer.copilot", Command.Copilot(true))
+            // Estaba en silencio y le pides que hable: vuelve.
+            "talkative" -> if (Silence.stop()) { copilotSnoozeUntil = 0; Silence.backReply(true) }
+                else if (!settings().copilotEnabled) offer(Personality.chat(key, h), "offer.copilot", Command.Copilot(true))
                 else offer(Personality.chat(key, h), "offer.fact", Command.Chat(if (kotlin.random.Random.nextBoolean()) "fact" else "question"))
             "chatty" -> offer(Personality.chat(key, h), "offer.quiet", Command.Quiet)
             "sad", "angry", "stressed", "traffic" -> offer(Personality.chat(key, h), "offer.joke", Command.Joke)
@@ -2008,10 +2031,21 @@ object VoiceAssistant {
 
     private fun isDemo() = VehicleRepository.status.value.sourceName == "Demo"
 
+    /** Fin de silencio que ya se ha anunciado (para decirlo una sola vez). */
+    private var silenceEndSeen = 0L
+
     private fun copilotTick(force: Boolean) {
         val st = settings()
         val phase = _state.value.phase
         val now = System.currentTimeMillis()
+        // El silencio se ha acabado solo: lo dice una vez, sin esperar al turno del copiloto.
+        val su = Silence.until.value
+        if (su != 0L && now >= su && su != silenceEndSeen) {
+            silenceEndSeen = su
+            Silence.stop()
+            if (announceIfFree(Silence.endedLine())) lastCopilotAt = now
+            return
+        }
         if (!force) {
             if (!resumed || !st.copilotEnabled || !st.assistantEnabled) return
             if (phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) return

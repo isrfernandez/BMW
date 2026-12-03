@@ -374,7 +374,10 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
         // Turismo y dónde comer son sugerencias largas: esos, sin nombre delante.
         val deliver: (com.cockpitf30.nav.RouteAlert) -> Boolean = { a ->
             val casual = a.category == com.cockpitf30.nav.AlertCategory.TOURISM || a.category == com.cockpitf30.nav.AlertCategory.FOOD
-            VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech))
+            // Radares, peligros, viento y descanso se dicen aunque Athoox esté en silencio.
+            val important = a.category == com.cockpitf30.nav.AlertCategory.RADAR || a.category == com.cockpitf30.nav.AlertCategory.SAFETY ||
+                a.category == com.cockpitf30.nav.AlertCategory.WIND || a.category == com.cockpitf30.nav.AlertCategory.REST
+            VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech), important)
         }
         com.cockpitf30.nav.RouteAlerts.deliver = deliver
         onDispose { if (com.cockpitf30.nav.RouteAlerts.deliver === deliver) com.cockpitf30.nav.RouteAlerts.deliver = null }
