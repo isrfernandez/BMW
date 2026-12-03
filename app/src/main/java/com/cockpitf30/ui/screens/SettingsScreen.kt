@@ -71,6 +71,7 @@ import com.cockpitf30.ui.theme.DriveMode
 import com.cockpitf30.ui.theme.DriveModes
 import com.cockpitf30.ui.theme.DayTheme
 import com.cockpitf30.ui.theme.TextSize
+import com.cockpitf30.ui.theme.UiStyle
 import com.cockpitf30.ui.theme.NightDetector
 import com.cockpitf30.ui.theme.numeric
 import com.cockpitf30.vehicle.trip.TripComputer
@@ -197,6 +198,11 @@ private fun DisplaySettings() {
         }
     }
     SettingGroup("Legibilidad") {
+        ChoiceRow(
+            "Estilo visual",
+            "Athoox: tarjetas de metal y cristal. iDrive limpio: tarjetas planas grafito con borde fino y títulos ligeros.",
+            UiStyle.entries.map { it.label }, DriveModes.uiStyle.ordinal,
+        ) { DriveModes.setUiStyle(ctx, UiStyle.entries[it]) }
         ChoiceRow(
             "Modo diurno",
             "Fondos claros y letra oscura para leer a pleno sol. Automático: de día sí, al oscurecer pasa a Night. También por voz («modo diurno»).",

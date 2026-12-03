@@ -60,6 +60,13 @@ enum class CardTheme(val from: Color, val to: Color) {
 fun DrawScope.glassBackground(theme: CardTheme) {
     val w = size.width
     val h = size.height
+    if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) {
+        // iDrive limpio: superficie plana, el color de la función apenas insinuado y sin reflejo.
+        drawRect(com.cockpitf30.ui.theme.Cockpit.Surface.copy(alpha = if (com.cockpitf30.ui.theme.Cockpit.Light) 1f else 0.85f))
+        drawRect(Brush.radialGradient(listOf(theme.from.copy(alpha = 0.16f), Color.Transparent), Offset(w * 0.75f, h * 0.36f), w * 0.5f))
+        if (!com.cockpitf30.ui.theme.Cockpit.Light) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)), startY = h * 0.55f, endY = h))
+        return
+    }
     drawRect(Brush.radialGradient(listOf(theme.from.copy(alpha = 0.38f), Color.Transparent), Offset(w * 0.72f, h * 0.36f), w * 0.55f))
     val shine = Path().apply {
         moveTo(w * 0.40f, 0f); lineTo(w * 0.62f, 0f); lineTo(w * 0.30f, h); lineTo(w * 0.08f, h); close()

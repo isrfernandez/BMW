@@ -52,6 +52,16 @@ enum class DayTheme(val label: String) {
     ON("Siempre"),
 }
 
+/**
+ * Estilo visual de toda la app. Athoox es el de siempre (metal y cristal biselado). iDrive limpio
+ * prueba las reglas de la skill bmw-ui: superficies planas grafito, borde de 1 dp con poca opacidad,
+ * esquinas de 12–16 dp, títulos ligeros con más aire entre letras y cifras en seminegrita.
+ */
+enum class UiStyle(val label: String, val subtitle: String) {
+    ATHOOX("Athoox", "Metal y cristal"),
+    IDRIVE("iDrive limpio", "Plano, bordes finos"),
+}
+
 /** Tamaño de la letra de toda la app (multiplica todos los textos sin mover el resto). */
 enum class TextSize(val label: String, val scale: Float) {
     NORMAL("Normal", 1.0f),
@@ -99,6 +109,30 @@ object DriveModes {
 
     val NORMAL_DAY = daylight(NORMAL_PALETTE, Color(0xFF0B5CD5), Color(0xFF0A4DB3), Color(0xFF8A5634), Color(0xFF5E3519))
     val SPORT_DAY = daylight(SPORT_PALETTE, Color(0xFFD0160C), Color(0xFFB00F07), Color(0xFF59616C), Color(0xFF2E343C))
+
+    /**
+     * Retoque de la paleta para el estilo iDrive limpio: fondos y tarjetas de la skill bmw-ui
+     * (negro #0A0A0C / antracita #16181D; de día gris humo #F4F5F7, blanco y bordes #E2E4E8). Los
+     * acentos de cada modo (azul, rojo Sport, ámbar Night) no cambian.
+     */
+    private fun idrive(p: ModePalette): ModePalette = when {
+        p.light -> p.copy(
+            background = Color(0xFFF4F5F7), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFFFFFFF),
+            track = Color(0xFFE2E4E8),
+        )
+        else -> p.copy(background = Color(0xFF0A0A0C), surface = Color(0xFF16181D), surfaceHigh = Color(0xFF1E2128))
+    }
+
+    /** Estilo visual elegido en Ajustes. */
+    var uiStyle by mutableStateOf(UiStyle.ATHOOX)
+        private set
+
+    val idriveStyle: Boolean get() = uiStyle == UiStyle.IDRIVE
+
+    fun setUiStyle(context: Context, style: UiStyle) {
+        uiStyle = style
+        prefs(context).edit().putString(KEY_UI_STYLE, style.name).apply()
+    }
 
     /** El modo que eligió el conductor. */
     var selected by mutableStateOf(DriveMode.NORMAL)
@@ -160,7 +194,7 @@ object DriveModes {
             DriveMode.NORMAL -> if (daylight) NORMAL_DAY else NORMAL_PALETTE
             DriveMode.SPORT -> if (daylight) SPORT_DAY else SPORT_PALETTE
             DriveMode.NIGHT -> NIGHT_PALETTE
-        }
+        }.let { if (idriveStyle) idrive(it) else it }
 
     /** Paleta oscura del modo actual (para lo que sigue oscuro con el tema diurno). */
     val darkPalette: ModePalette
@@ -181,8 +215,9 @@ object DriveModes {
     }
 
     /** Solo para las capturas de prueba (Paparazzi no tiene preferencias). */
-    fun testDaylight(on: Boolean, size: TextSize = TextSize.LARGE) {
+    fun testDaylight(on: Boolean, size: TextSize = TextSize.LARGE, style: UiStyle = UiStyle.ATHOOX) {
         textSize = size
+        uiStyle = style
         selected = DriveMode.NORMAL
         darkState = false
         dayTheme = if (on) DayTheme.ON else DayTheme.OFF
@@ -198,6 +233,7 @@ object DriveModes {
         nightWithHeadlights = prefs.getBoolean(KEY_NIGHT_LIGHTS, true)
         dayTheme = runCatching { DayTheme.valueOf(prefs.getString(KEY_DAY_THEME, null) ?: "") }.getOrDefault(DayTheme.AUTO)
         textSize = runCatching { TextSize.valueOf(prefs.getString(KEY_TEXT_SIZE, null) ?: "") }.getOrDefault(TextSize.LARGE)
+        uiStyle = runCatching { UiStyle.valueOf(prefs.getString(KEY_UI_STYLE, null) ?: "") }.getOrDefault(UiStyle.ATHOOX)
     }
 
     fun select(context: Context?, mode: DriveMode) {
@@ -226,4 +262,5 @@ object DriveModes {
     private const val KEY_NIGHT_LIGHTS = "night_headlights"
     private const val KEY_DAY_THEME = "day_theme"
     private const val KEY_TEXT_SIZE = "text_size"
+    private const val KEY_UI_STYLE = "ui_style"
 }

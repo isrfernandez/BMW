@@ -32,3 +32,6 @@ Claude Code las carga solo cuando la tarea encaja con su descripción.
   releases de GitHub del autor (se guarda en `scripts/bin/`, ignorado por Git). Para revisar pantallas,
   usar capturas Paparazzi temporales (ver `docs/diseno/`).
 - Para actualizar una skill, volver a copiar su carpeta desde el repositorio original y actualizar el commit de esta tabla.
+- **bmw-ui** (añadida el 2026-12-03) es propia del proyecto, no una copia: reglas del estilo visual
+  «iDrive limpio» (Ajustes › Estilo visual) adaptadas a Compose. La skill comunitaria `bmw-design`
+  (anubhavg-icpl/vibe, CC-BY-NC-SA-4.0) solo se leyó como referencia: describe la web bmw.com, no un HMI.
