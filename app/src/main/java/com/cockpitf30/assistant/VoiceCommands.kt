@@ -351,6 +351,7 @@ object VoiceCommands {
         put(Screen.SETTINGS, "ajustes", "los ajustes", "configuracion")
         put(Screen.DIAGNOSTICS, "diagnostico", "el diagnostico")
         put(Screen.HOME, "inicio", "el inicio", "pantalla principal", "home")
+        put(Screen.CARDS, "tarjetas", "las tarjetas")
         put(Screen.RADIO, "emisoras", "las emisoras", "pantalla de la radio")
         put(Screen.VEHICLE, "vehiculo", "el vehiculo")
         put("mapa", Command.Maps); put("el mapa", Command.Maps); put("maps", Command.Maps); put("navegador", Command.Maps)

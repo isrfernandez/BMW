@@ -1252,6 +1252,7 @@ object VoiceAssistant {
         Screen.SETTINGS -> "Ajustes"
         Screen.DIAGNOSTICS -> "Diagnóstico"
         Screen.HOME -> "Inicio"
+        Screen.CARDS -> "Tarjetas"
         Screen.RADIO -> "Radio"
         Screen.MAINTENANCE, Screen.VEHICLE -> null
     }
@@ -1613,6 +1614,7 @@ object VoiceAssistant {
                 Screen.DIAGNOSTICS -> joke("Abro el diagnóstico", null)
                 Screen.SETTINGS -> joke("Abro los ajustes", "open.settings")
                 Screen.HOME -> joke("Vuelvo al inicio", "open.home")
+                Screen.CARDS -> joke("Estas son tus tarjetas", null)
                 Screen.ROUTE -> joke("Radares y tiempo en ruta", "open.route")
                 Screen.PERFORMANCE -> joke("Rendimiento", "open.performance")
                 Screen.MAINTENANCE -> Maintenance.spoken(com.cockpitf30.ui.screens.serviceStatuses(settings())) ?: "Mantenimiento: todo al día"

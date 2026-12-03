@@ -424,7 +424,10 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     val context = LocalContext.current
     val sideItems = listOf(
         // Pulsación larga en Home: atajo a Diagnóstico.
-        SideItem("Home", SideArt.HOME, screen == Screen.HOME, onLongClick = { screen = Screen.DIAGNOSTICS }) { screen = Screen.HOME },
+        // Pantalla completa: Home en el cuadro abre las tarjetas; desde cualquier otra pantalla, vuelve al cuadro.
+        SideItem("Home", SideArt.HOME, screen == Screen.HOME || screen == Screen.CARDS, onLongClick = { screen = Screen.DIAGNOSTICS }) {
+            screen = if (com.cockpitf30.ui.theme.DriveModes.fullScreen && screen == Screen.HOME) Screen.CARDS else Screen.HOME
+        },
         SideItem("Navegación", SideArt.NAV, false) { openMaps(context) },
         SideItem("Rendimiento", SideArt.PERF, screen == Screen.PERFORMANCE) { screen = Screen.PERFORMANCE },
         SideItem("Música", SideArt.MUSIC, false) { openMusic(context) },
@@ -464,9 +467,12 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             label = "screen",
         ) { current ->
             when (current) {
-                Screen.HOME -> HomeScreen(onOpen = go)
-                // Vehículo abre el iDrive original (no es una pantalla de la app).
-                Screen.VEHICLE -> HomeScreen(onOpen = go)
+                Screen.HOME, Screen.VEHICLE -> HomeScreen(
+                    onOpen = go,
+                    part = if (com.cockpitf30.ui.theme.DriveModes.fullScreen) com.cockpitf30.ui.screens.HomePart.CLUSTER else com.cockpitf30.ui.screens.HomePart.CLASSIC,
+                )
+                Screen.CARDS -> if (com.cockpitf30.ui.theme.DriveModes.fullScreen) HomeScreen(onOpen = go, part = com.cockpitf30.ui.screens.HomePart.CARDS)
+                    else HomeScreen(onOpen = go)
                 Screen.TRIP -> TripScreen()
                 Screen.APPS -> AppsScreen()
                 // Diagnóstico (y el modo demo, que se arranca desde ahí) solo para el Capi.

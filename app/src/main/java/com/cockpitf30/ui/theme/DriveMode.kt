@@ -62,6 +62,16 @@ enum class UiStyle(val label: String, val subtitle: String) {
     IDRIVE("iDrive limpio", "Plano, bordes finos"),
 }
 
+/**
+ * Diseño del Inicio. Clásico: cuadro arriba y fila de tarjetas abajo. Pantalla completa: sin la
+ * botonera inferior, el cuadro ocupa toda la altura y las tarjetas pasan a su propia pantalla, más
+ * grandes, que abre el botón Home (y Home, desde cualquier otra pantalla, vuelve al cuadro).
+ */
+enum class HomeLayout(val label: String) {
+    CLASSIC("Cuadro y tarjetas"),
+    FULL("Pantalla completa"),
+}
+
 /** Tamaño de la letra de toda la app (multiplica todos los textos sin mover el resto). */
 enum class TextSize(val label: String, val scale: Float) {
     NORMAL("Normal", 1.0f),
@@ -121,6 +131,17 @@ object DriveModes {
             track = Color(0xFFE2E4E8),
         )
         else -> p.copy(background = Color(0xFF0A0A0C), surface = Color(0xFF16181D), surfaceHigh = Color(0xFF1E2128))
+    }
+
+    /** Diseño del Inicio elegido en Ajustes. */
+    var homeLayout by mutableStateOf(HomeLayout.CLASSIC)
+        private set
+
+    val fullScreen: Boolean get() = homeLayout == HomeLayout.FULL
+
+    fun setHomeLayout(context: Context, layout: HomeLayout) {
+        homeLayout = layout
+        prefs(context).edit().putString(KEY_HOME_LAYOUT, layout.name).apply()
     }
 
     /** Estilo visual elegido en Ajustes. */
@@ -215,9 +236,12 @@ object DriveModes {
     }
 
     /** Solo para las capturas de prueba (Paparazzi no tiene preferencias). */
-    fun testDaylight(on: Boolean, size: TextSize = TextSize.LARGE, style: UiStyle = UiStyle.ATHOOX) {
+    fun testDaylight(
+        on: Boolean, size: TextSize = TextSize.LARGE, style: UiStyle = UiStyle.ATHOOX, layout: HomeLayout = HomeLayout.CLASSIC,
+    ) {
         textSize = size
         uiStyle = style
+        homeLayout = layout
         selected = DriveMode.NORMAL
         darkState = false
         dayTheme = if (on) DayTheme.ON else DayTheme.OFF
@@ -233,6 +257,7 @@ object DriveModes {
         nightWithHeadlights = prefs.getBoolean(KEY_NIGHT_LIGHTS, true)
         dayTheme = runCatching { DayTheme.valueOf(prefs.getString(KEY_DAY_THEME, null) ?: "") }.getOrDefault(DayTheme.AUTO)
         textSize = runCatching { TextSize.valueOf(prefs.getString(KEY_TEXT_SIZE, null) ?: "") }.getOrDefault(TextSize.LARGE)
+        homeLayout = runCatching { HomeLayout.valueOf(prefs.getString(KEY_HOME_LAYOUT, null) ?: "") }.getOrDefault(HomeLayout.CLASSIC)
         uiStyle = runCatching { UiStyle.valueOf(prefs.getString(KEY_UI_STYLE, null) ?: "") }.getOrDefault(UiStyle.ATHOOX)
     }
 
@@ -263,4 +288,5 @@ object DriveModes {
     private const val KEY_DAY_THEME = "day_theme"
     private const val KEY_TEXT_SIZE = "text_size"
     private const val KEY_UI_STYLE = "ui_style"
+    private const val KEY_HOME_LAYOUT = "home_layout"
 }

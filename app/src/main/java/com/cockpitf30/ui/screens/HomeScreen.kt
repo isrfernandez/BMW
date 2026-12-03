@@ -83,6 +83,7 @@ import androidx.compose.ui.draw.drawWithContent
 import com.cockpitf30.ui.components.glassOverlay
 import com.cockpitf30.ui.components.FocusTile
 import com.cockpitf30.ui.components.InitialFocus
+import com.cockpitf30.ui.components.PanelTitle
 import com.cockpitf30.ui.theme.Cockpit
 import com.cockpitf30.vehicle.VehicleRepository
 import com.cockpitf30.vehicle.VehicleState
@@ -115,6 +116,7 @@ object Reorder {
 
 /** Posición de la fila de tarjetas y última pulsada, entre visitas al Inicio (mientras viva la app). */
 private object CardRowMemory {
+    var gridIndex = 0
     var index = 0
     var offset = 0
     var lastId: String? = null
@@ -125,8 +127,24 @@ private val CARD_WIDTH = 300.dp
 private val CLUSTER_HEIGHT = 540.dp
 private val CARD_GAP = 16.dp
 
+/**
+ * Qué parte del Inicio se pinta. [CLASSIC]: cuadro arriba y fila de tarjetas abajo (lo de siempre).
+ * Con el diseño de pantalla completa ([HomeLayout.FULL]) se separan: [CLUSTER] es la pantalla
+ * principal (solo el cuadro, a toda altura) y [CARDS] la de tarjetas grandes, que abre el botón Home.
+ */
+enum class HomePart { CLASSIC, CLUSTER, CARDS }
+
+/** Tarjetas grandes de la pantalla de tarjetas (diseño de pantalla completa). */
+private const val GRID_COLUMNS = 4
+private val GRID_CARD_HEIGHT = 320.dp
+
 @Composable
-fun HomeScreen(onOpen: (Screen) -> Unit) {
+fun HomeScreen(onOpen: (Screen) -> Unit, part: HomePart = HomePart.CLASSIC) {
+    if (part == HomePart.CLUSTER) {
+        // Pantalla principal sin botonera inferior: el cuadro ocupa toda la altura.
+        LiveCluster(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp))
+        return
+    }
     // Los datos del coche (10 lecturas por segundo) se leen solo dentro del cuadro ([LiveCluster]):
     // leídos aquí, cada lectura recomponía también todas las tarjetas.
     val weather by WeatherRepository.state.collectAsStateWithLifecycle()
@@ -169,12 +187,18 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
     var focusedId by remember { mutableStateOf<String?>(null) }
     var suppressClick by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
+    val grid = part == HomePart.CARDS
     // La fila recuerda dónde estaba: al volver de una tarjeta no salta al principio.
     val listState = rememberLazyListState(CardRowMemory.index, CardRowMemory.offset)
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(CardRowMemory.gridIndex)
     DisposableEffect(listState) {
         onDispose {
-            CardRowMemory.index = listState.firstVisibleItemIndex
-            CardRowMemory.offset = listState.firstVisibleItemScrollOffset
+            if (grid) {
+                CardRowMemory.gridIndex = gridState.firstVisibleItemIndex
+            } else {
+                CardRowMemory.index = listState.firstVisibleItemIndex
+                CardRowMemory.offset = listState.firstVisibleItemScrollOffset
+            }
         }
     }
     val scope = rememberCoroutineScope()
@@ -188,7 +212,9 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
         val from = order.indexOf(id)
         order = CardOrder.move(order, from, from + dir)
         val to = order.indexOf(id)
-        scope.launch { listState.animateScrollToItem((to - 1).coerceAtLeast(0)) }
+        scope.launch {
+            if (grid) gridState.animateScrollToItem(to) else listState.animateScrollToItem((to - 1).coerceAtLeast(0))
+        }
     }
     fun finish() {
         settings.cardOrder = order
@@ -213,25 +239,12 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
     val firstCard = remember { FocusRequester() }
     InitialFocus(firstCard)
 
-    Column(Modifier.fillMaxSize().padding(top = 6.dp, bottom = 8.dp)) {
-        // El cuadro (mapa e indicadores) ocupa tres cuartos de la altura (540 de 720 dp); las tarjetas, el resto.
-        LiveCluster(Modifier.fillMaxWidth().height(CLUSTER_HEIGHT).padding(horizontal = 12.dp))
-        Spacer(Modifier.height(2.dp))
-        LazyRow(
-            Modifier.weight(1f).fillMaxWidth().onPreviewKeyEvent { e ->
-                // En modo mover, el joystick izquierda/derecha también mueve la tarjeta.
-                if (moving == null || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (e.key) {
-                    Key.DirectionLeft -> { step(-1); true }
-                    Key.DirectionRight -> { step(1); true }
-                    else -> false
-                }
-            },
-            state = listState,
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
-        ) {
-            itemsIndexed(order, key = { _, id -> id }) { i, id ->
+    val stepPx = with(LocalDensity.current) { (CARD_WIDTH + CARD_GAP).toPx() }
+    val rowPx = with(LocalDensity.current) { (GRID_CARD_HEIGHT + CARD_GAP).toPx() }
+    var dragY by remember { mutableFloatStateOf(0f) }
+
+    @Composable
+    fun CardItem(id: String, sizeMod: Modifier, animMod: Modifier) {
                 val card = cards.getValue(id)
                 val isMoving = moving == id
                 val wobble = if (isMoving) {
@@ -239,11 +252,11 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
                         -0.8f, 0.8f, infiniteRepeatable(tween(140), RepeatMode.Reverse), label = "rot",
                     ).value
                 } else 0f
-                val stepPx = with(LocalDensity.current) { (CARD_WIDTH + CARD_GAP).toPx() }
-                var mod = Modifier.width(CARD_WIDTH).fillMaxHeight()
-                    .then(if (isMoving) Modifier.zIndex(1f) else Modifier.animateItem())
+                var mod = sizeMod
+                    .then(if (isMoving) Modifier.zIndex(1f) else animMod)
                     .graphicsLayer {
                         translationX = if (isMoving) dragX else 0f
+                        translationY = if (isMoving && grid) dragY else 0f
                         rotationZ = wobble
                         val s = if (isMoving) 1.05f else 1f
                         scaleX = s
@@ -259,15 +272,23 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
                                 dragX += amount.x
                                 while (dragX > stepPx / 2 && order.indexOf(id) < order.lastIndex) { step(1); dragX -= stepPx }
                                 while (dragX < -stepPx / 2 && order.indexOf(id) > 0) { step(-1); dragX += stepPx }
+                                if (grid) {
+                                    // En la parrilla, arriba/abajo salta una fila entera.
+                                    dragY += amount.y
+                                    while (dragY > rowPx / 2 && order.indexOf(id) + GRID_COLUMNS <= order.lastIndex) { repeat(GRID_COLUMNS) { step(1) }; dragY -= rowPx }
+                                    while (dragY < -rowPx / 2 && order.indexOf(id) - GRID_COLUMNS >= 0) { repeat(GRID_COLUMNS) { step(-1) }; dragY += rowPx }
+                                }
                             },
-                            onDragEnd = { dragX = 0f; finish() },
-                            onDragCancel = { dragX = 0f; finish() },
+                            onDragEnd = { dragX = 0f; dragY = 0f; finish() },
+                            onDragCancel = { dragX = 0f; dragY = 0f; finish() },
                         )
                     }
                 // El foco inicial vuelve a la última tarjeta pulsada (pedir foco en la primera
                 // desplazaba la fila hasta el principio).
                 val focusId = CardRowMemory.lastId?.takeIf { it in order } ?: order.first()
                 if (id == focusId) mod = mod.focusRequester(firstCard)
+                // En las tarjetas grandes la ilustración va a tamaño completo.
+                val artScale = if (grid) 1f else 0.66f
                 FocusTile(
                     onClick = {
                         when {
@@ -275,8 +296,12 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
                             isMoving -> finish()
                             moving == null -> {
                                 CardRowMemory.lastId = id
-                                CardRowMemory.index = listState.firstVisibleItemIndex
-                                CardRowMemory.offset = listState.firstVisibleItemScrollOffset
+                                if (grid) {
+                                    CardRowMemory.gridIndex = gridState.firstVisibleItemIndex
+                                } else {
+                                    CardRowMemory.index = listState.firstVisibleItemIndex
+                                    CardRowMemory.offset = listState.firstVisibleItemScrollOffset
+                                }
                                 card.action(context)
                             }
                         }
@@ -300,7 +325,7 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
                             WeatherCardContent(weather, animated = weather.forecast != null, compact = true)
                         } else if (card.id == "assistant") {
                             Box(Modifier.matchParentSize().graphicsLayer {
-                                scaleX = 0.66f; scaleY = 0.66f
+                                scaleX = artScale; scaleY = artScale
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
                             }) { CardArt(card.theme) }
                             AssistantCardBody()
@@ -318,14 +343,14 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
                             }
                         } else if (card.id == "fuel") {
                             Box(Modifier.matchParentSize().graphicsLayer {
-                                scaleX = 0.66f; scaleY = 0.66f
+                                scaleX = artScale; scaleY = artScale
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
                             }) { CardArt(card.theme) }
                             FuelCardBody(fuel)
                         } else {
                             // Tarjetas bajas: la ilustración se reduce hacia la esquina superior derecha.
                             Box(Modifier.matchParentSize().graphicsLayer {
-                                scaleX = 0.66f; scaleY = 0.66f
+                                scaleX = artScale; scaleY = artScale
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
                             }) { CardArt(card.theme) }
                             Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
@@ -339,6 +364,56 @@ fun HomeScreen(onOpen: (Screen) -> Unit) {
                         if (isMoving) MoveHint(Modifier.align(Alignment.TopCenter))
                     }
                 }
+    }
+
+    if (grid) {
+        Column(Modifier.fillMaxSize().padding(top = 6.dp)) {
+            PanelTitle("Tarjetas", Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp, bottom = 4.dp))
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                androidx.compose.foundation.lazy.grid.GridCells.Fixed(GRID_COLUMNS),
+                Modifier.weight(1f).fillMaxWidth().onPreviewKeyEvent { e ->
+                    if (moving == null || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (e.key) {
+                        Key.DirectionLeft -> { step(-1); true }
+                        Key.DirectionRight -> { step(1); true }
+                        Key.DirectionUp -> { repeat(GRID_COLUMNS) { step(-1) }; true }
+                        Key.DirectionDown -> { repeat(GRID_COLUMNS) { step(1) }; true }
+                        else -> false
+                    }
+                },
+                state = gridState,
+                contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 8.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
+                verticalArrangement = Arrangement.spacedBy(CARD_GAP),
+            ) {
+                items(order.size, key = { order[it] }) { i ->
+                    CardItem(order[i], Modifier.fillMaxWidth().height(GRID_CARD_HEIGHT), Modifier.animateItem())
+                }
+            }
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().padding(top = 6.dp, bottom = 8.dp)) {
+        // El cuadro (mapa e indicadores) ocupa tres cuartos de la altura (540 de 720 dp); las tarjetas, el resto.
+        LiveCluster(Modifier.fillMaxWidth().height(CLUSTER_HEIGHT).padding(horizontal = 12.dp))
+        Spacer(Modifier.height(2.dp))
+        LazyRow(
+            Modifier.weight(1f).fillMaxWidth().onPreviewKeyEvent { e ->
+                // En modo mover, el joystick izquierda/derecha también mueve la tarjeta.
+                if (moving == null || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.DirectionLeft -> { step(-1); true }
+                    Key.DirectionRight -> { step(1); true }
+                    else -> false
+                }
+            },
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
+        ) {
+            itemsIndexed(order, key = { _, id -> id }) { _, id ->
+                CardItem(id, Modifier.width(CARD_WIDTH).fillMaxHeight(), Modifier.animateItem())
             }
         }
     }
@@ -575,4 +650,4 @@ internal fun launch(context: Context, intent: Intent) {
     }
 }
 
-enum class Screen { HOME, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM, CONNECTIONS }
+enum class Screen { HOME, CARDS, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM, CONNECTIONS }

@@ -72,6 +72,7 @@ import com.cockpitf30.ui.theme.DriveModes
 import com.cockpitf30.ui.theme.DayTheme
 import com.cockpitf30.ui.theme.TextSize
 import com.cockpitf30.ui.theme.UiStyle
+import com.cockpitf30.ui.theme.HomeLayout
 import com.cockpitf30.ui.theme.NightDetector
 import com.cockpitf30.ui.theme.numeric
 import com.cockpitf30.vehicle.trip.TripComputer
@@ -198,6 +199,11 @@ private fun DisplaySettings() {
         }
     }
     SettingGroup("Legibilidad") {
+        ChoiceRow(
+            "Diseño de la pantalla",
+            "Pantalla completa: sin la fila de tarjetas de abajo, el cuadro se ve más grande. Las tarjetas se abren con el botón Home; desde cualquier pantalla, Home vuelve al cuadro.",
+            HomeLayout.entries.map { it.label }, DriveModes.homeLayout.ordinal,
+        ) { DriveModes.setHomeLayout(ctx, HomeLayout.entries[it]) }
         ChoiceRow(
             "Estilo visual",
             "Athoox: tarjetas de metal y cristal. iDrive limpio: tarjetas planas grafito con borde fino y títulos ligeros.",
