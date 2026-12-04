@@ -242,6 +242,15 @@ class VendorCar private constructor(
     fun setString(key: String, value: String): Boolean =
         data.javaClass.getMethod("setString", String::class.java, String::class.java).invoke(data, key, value) as? Boolean ?: false
 
+    /** Ajuste numérico del almacén del fabricante (CarDataManager.getInt), o [def]. */
+    fun getInt(key: String, def: Int): Int = runCatching {
+        data.javaClass.getMethod("getInt", String::class.java, Int::class.javaPrimitiveType).invoke(data, key, def) as Int
+    }.getOrDefault(def)
+
+    /** Escribe un ajuste numérico (CarDataManager.setInt), p. ej. los interruptores de fábrica data.factory.*. */
+    fun setInt(key: String, value: Int): Boolean =
+        data.javaClass.getMethod("setInt", String::class.java, Int::class.javaPrimitiveType).invoke(data, key, value) as? Boolean ?: false
+
     /** Claves que empiezan por cualquiera de [prefixes] (p. ej. "data.radio.") con su valor. */
     fun read(prefixes: List<String>): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
