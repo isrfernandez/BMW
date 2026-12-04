@@ -71,6 +71,8 @@ import com.cockpitf30.ui.theme.DriveMode
 import com.cockpitf30.ui.theme.DriveModes
 import com.cockpitf30.ui.theme.DayTheme
 import com.cockpitf30.ui.theme.TextSize
+import com.cockpitf30.ui.theme.UiStyle
+import com.cockpitf30.ui.theme.HomeLayout
 import com.cockpitf30.ui.theme.NightDetector
 import com.cockpitf30.ui.theme.numeric
 import com.cockpitf30.vehicle.trip.TripComputer
@@ -197,6 +199,16 @@ private fun DisplaySettings() {
         }
     }
     SettingGroup("Legibilidad") {
+        ChoiceRow(
+            "Diseño de la pantalla",
+            "Pantalla completa: sin la fila de tarjetas de abajo, el cuadro se ve más grande. Las tarjetas se abren con el botón Home; desde cualquier pantalla, Home vuelve al cuadro.",
+            HomeLayout.entries.map { it.label }, DriveModes.homeLayout.ordinal,
+        ) { DriveModes.setHomeLayout(ctx, HomeLayout.entries[it]) }
+        ChoiceRow(
+            "Estilo visual",
+            "Athoox: tarjetas de metal y cristal. iDrive limpio: tarjetas planas grafito con borde fino y títulos ligeros.",
+            UiStyle.entries.map { it.label }, DriveModes.uiStyle.ordinal,
+        ) { DriveModes.setUiStyle(ctx, UiStyle.entries[it]) }
         ChoiceRow(
             "Modo diurno",
             "Fondos claros y letra oscura para leer a pleno sol. Automático: de día sí, al oscurecer pasa a Night. También por voz («modo diurno»).",
@@ -910,12 +922,66 @@ private fun SystemSettings(onOpen: (Screen) -> Unit) {
             if (ok) "Hecho" else "Permitir",
         ) { BatteryOptimization.request(ctx) }
     }
+    if (com.cockpitf30.system.Profiles.current(ctx).capi) RadioSlimSettings()
     SettingGroup("Acerca de") {
         if (com.cockpitf30.system.Profiles.current(ctx).capi) {
             ActionRow("Athoox ${installedVersion(ctx)}", "Información técnica, datos del CAN, informe para depurar y modo demo.", "Diagnóstico ›") {
                 onOpen(Screen.DIAGNOSTICS)
             }
         } else Labels("Athoox ${installedVersion(ctx)}", "Diagnóstico y modo demo: solo para Zeus.", true, Modifier.fillMaxWidth())
+    }
+}
+
+/**
+ * «Aligerar la radio» (solo Zeus): apaga apps de fábrica a través del servicio del coche, que es
+ * quien tiene permiso para deshabilitarlas. Todo es reversible desde aquí mismo.
+ */
+@Composable
+private fun RadioSlimSettings() {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var states by remember { mutableStateOf<List<com.cockpitf30.system.RadioSlim.State>?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    suspend fun reload() {
+        states = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.RadioSlim.states(ctx) }
+    }
+    LaunchedEffect(Unit) { reload() }
+    SettingGroup("Aligerar la radio") {
+        Hint("Apaga apps de fábrica que Athoox ya sustituye para que la radio vaya más suelta. Lo hace el propio servicio del coche y se puede volver a encender aquí cuando quieras.")
+        val list = states
+        when {
+            list == null -> Hint("Mirando qué apps tiene la radio…")
+            list.isEmpty() -> Hint("No se ha encontrado ninguna app de fábrica que se pueda apagar desde aquí.")
+            else -> list.forEach { st ->
+                val working = busy == st.item.key
+                ToggleRow(
+                    st.item.label,
+                    when {
+                        working -> "Aplicando…"
+                        st.enabled -> st.item.note
+                        else -> "Desactivada. ${st.item.note}"
+                    },
+                    st.enabled,
+                    enabled = busy == null,
+                ) { on ->
+                    if (busy != null) return@ToggleRow
+                    busy = st.item.key
+                    scope.launch {
+                        message = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.RadioSlim.set(ctx, st.item, on) }
+                        // La radio aplica el cambio enseguida, pero no avisa: se vuelve a mirar un par de veces.
+                        for (i in 0 until 5) {
+                            kotlinx.coroutines.delay(600)
+                            reload()
+                            if (states?.firstOrNull { it.item.key == st.item.key }?.enabled == on) break
+                        }
+                        busy = null
+                    }
+                }
+            }
+        }
+        message?.let { Hint(it) }
+        Hint("Los launchers alternativos y las herramientas de MediaTek no los gestiona la radio: esos solo se quitan por ADB desde el PC.")
     }
 }
 

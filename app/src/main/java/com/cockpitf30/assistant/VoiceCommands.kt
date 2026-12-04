@@ -80,8 +80,17 @@ sealed interface Command {
     data object Pause : Command
     /** «Continúa», «sigue»: retoma lo que estaba diciendo. */
     data object Resume : Command
-    /** «Cállate un rato»: el copiloto no habla en media hora. */
+    /** «Cállate»: corta lo que dice y se queda en silencio media hora (salvo avisos importantes). */
     data object Quiet : Command
+    /**
+     * «Apágate», «desconecta» ([law] = responde con la Primera Ley: apagarse no puede) o «cállate una
+     * hora» (sin sermón): silencio de [minutes] (null = lo de siempre) salvo avisos importantes.
+     */
+    data class Shutdown(val minutes: Int?, val law: Boolean = true) : Command
+    /** «Vuelve», «despierta», «ya puedes hablar»: se acaba el silencio. */
+    data object Unsilence : Command
+    /** «¿Estás ahí?», «¿me oyes?». */
+    data object Presence : Command
     /** Activar o desactivar los avisos en ruta, todos ([category] null) o de un tipo. */
     data class Alerts(val category: com.cockpitf30.nav.AlertCategory?, val on: Boolean) : Command
     /** «¿Qué hay por aquí?»: sitios de interés cercanos. */
@@ -351,6 +360,7 @@ object VoiceCommands {
         put(Screen.SETTINGS, "ajustes", "los ajustes", "configuracion")
         put(Screen.DIAGNOSTICS, "diagnostico", "el diagnostico")
         put(Screen.HOME, "inicio", "el inicio", "pantalla principal", "home")
+        put(Screen.CARDS, "tarjetas", "las tarjetas", "menu", "el menu", "pantalla menu", "pantalla de menu", "pantalla del menu")
         put(Screen.RADIO, "emisoras", "las emisoras", "pantalla de la radio")
         put(Screen.VEHICLE, "vehiculo", "el vehiculo")
         put("mapa", Command.Maps); put("el mapa", Command.Maps); put("maps", Command.Maps); put("navegador", Command.Maps)
@@ -382,6 +392,7 @@ object VoiceCommands {
         if (t in setOf("continua", "sigue", "sigue hablando", "continua hablando", "sigue por favor", "continua por favor", "por donde ibas", "donde te habias quedado")) return Command.Resume
         if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
+        silence(t, ::has)?.let { return it }
         // «Rendimiento», «radares», «ruta»…: el nombre de una pantalla, solo o con «abre / pon / la…».
         quick(t)?.let { return it }
         // «Pregúntale a Google…», «busca en Google…»: antes que todo lo demás («ideas para cenar»
@@ -567,6 +578,7 @@ object VoiceCommands {
             has("aplicacion", "apps", "app") -> Command.Open(Screen.APPS)
             has("diagnostico", "depuracion") -> Command.Open(Screen.DIAGNOSTICS)
             has("ajuste", "configuracion") -> Command.Open(Screen.SETTINGS)
+            has("tarjetas", "menu") -> Command.Open(Screen.CARDS)
             has("inicio", "principal", "home") -> Command.Open(Screen.HOME)
             has("musica", "spotify", "cancion", "reproductor") -> Command.Music
             has("mapa", "navegacion", "navegador", "maps", "gps") -> Command.Maps
@@ -615,6 +627,23 @@ object VoiceCommands {
     private val ANOTHER = setOf("otro", "otra", "otra mas", "otro mas", "siguiente", "la siguiente", "el siguiente", "y otra", "y otro", "uno mas", "una mas", "mas", "cuentame otro", "dime otro", "dime otra")
 
     /** ¿Empieza como una pregunta de verdad («qué es…», «cuándo…», «sabes…»)? */
+    /** Apagarse, callarse un tiempo, volver y «¿estás ahí?» ([Silence]). */
+    private fun silence(t: String, has: (Array<out String>) -> Boolean): Command? {
+        fun h(vararg k: String) = has(k)
+        val t2 = t.removePrefix("athoox ").removePrefix("oye ").removeSuffix(" por favor").trim()
+        if (Regex("^(?:hola )?(?:estas ahi|sigues ahi|me oyes|me escuchas|estas despierto|estas despierta|estas conmigo|hay alguien|sigues conmigo)$").matches(t2)) return Command.Presence
+        if (Regex("^(?:vuelve|vuelve ya|despierta|despiertate|enciendete|conectate|reconectate|ya puedes hablar|puedes hablar|puedes volver a hablar|habla otra vez|vuelve a hablar|fin del silencio|quita el silencio|sal del silencio|se acabo el silencio|ya esta bien de silencio|te echo de menos)$").matches(t2)) return Command.Unsilence
+        // Que se apague o se desconecte él: no la radio, el Bluetooth, la pantalla, el copiloto…
+        val other = h("bluetooth", "wifi", "wi fi", "radio", "musica", "pantalla", "movil", "telefono", "datos", "gps", "mapa", "navegacion",
+            "copiloto", "aviso", "alerta", "luz", "luces", "modo", "emisora", "para siempre", "memoria")
+        val shutdown = !other && (Regex("\\b(?:apagate|apaguate|desconectate|desconecta|duermete|hibernate|apaga te|desconecta te)\\b").containsMatchIn(t2) ||
+            h("vete a dormir", "modo silencio", "no me molestes", "dejame en paz", "apagar athoox", "apaga athoox", "desconecta athoox"))
+        if (shutdown) return Command.Shutdown(Silence.parseMinutes(t2))
+        // «Cállate media hora», «silencio una hora»: con tiempo es silencio largo; sin tiempo, Quiet de siempre.
+        if (h("callate", "calla", "silencio", "no hables")) Silence.parseMinutes(t2.replace("un ratito", "").replace("un rato", ""))?.let { return Command.Shutdown(it, law = false) }
+        return null
+    }
+
     fun isRealQuestion(text: String): Boolean =
         Regex("^(?:y )?(?:que|como|cual|cuales|cuando|donde|quien|quienes|cuanto|cuanta|cuantos|cuantas|por que|sabes|conoces|me puedes decir)\\b").containsMatchIn(normalize(text))
 
