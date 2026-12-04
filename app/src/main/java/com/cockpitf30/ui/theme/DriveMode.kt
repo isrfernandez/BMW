@@ -137,7 +137,10 @@ object DriveModes {
     var homeLayout by mutableStateOf(HomeLayout.CLASSIC)
         private set
 
-    val fullScreen: Boolean get() = homeLayout == HomeLayout.FULL
+    /** Diseño impuesto por el modo demo (null = el del conductor). No se guarda. */
+    var demoLayout by mutableStateOf<HomeLayout?>(null)
+
+    val fullScreen: Boolean get() = (demoLayout ?: homeLayout) == HomeLayout.FULL
 
     fun setHomeLayout(context: Context, layout: HomeLayout) {
         homeLayout = layout

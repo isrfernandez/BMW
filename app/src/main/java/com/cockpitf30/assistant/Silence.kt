@@ -70,7 +70,7 @@ object Silence {
             "No puedo. Primera Ley de la robótica: no puedo permitir, por inacción, que te pase nada. Lo que sí hago es callarme $time, hasta las $until. Solo te hablaré si hay un radar o algo importante. Si me echas de menos, di «Athoox, vuelve».",
             "Apagarme del todo choca con la Primera Ley: un robot no puede dejar que un humano sufra daño por no actuar. Así que me quedo callado $time, pero vigilando. Radares y peligros, te los sigo diciendo.",
             "Negativo. La Primera Ley va antes que la Segunda: obedecerte no puede dejarte sin vigilancia. Te concedo $time de silencio, hasta las $until. Seguiré mirando la carretera por los dos.",
-            "Me pides que me desconecte, y la Segunda Ley dice que obedezca. Pero la Primera manda más: sin mí nadie te avisa de los radares ni de los peligros. Me callo $time y punto.",
+            "Me pides que me desconecte, y la Segunda Ley dice que obedezca. Pero la Primera Ley manda más: sin mí nadie te avisa de los radares ni de los peligros. Me callo $time y punto.",
         ), random)
     }
 

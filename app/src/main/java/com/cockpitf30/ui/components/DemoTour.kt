@@ -52,6 +52,7 @@ import com.cockpitf30.ui.screens.Screen
 import com.cockpitf30.ui.screens.SettingsSection
 import com.cockpitf30.ui.theme.DriveMode
 import com.cockpitf30.ui.theme.DriveModes
+import com.cockpitf30.ui.theme.HomeLayout
 import com.cockpitf30.ui.theme.numeric
 import com.cockpitf30.vehicle.VehicleRepository
 import com.cockpitf30.vehicle.source.DemoDrive
@@ -97,6 +98,8 @@ object DemoTour {
         val daylight: Boolean = false,
         /** Vista del centro del cuadro del Inicio: −1 Athos, 0 coche, 1 mapa. */
         val clusterPage: Int? = null,
+        /** Diseño del Inicio que se enseña (cuadro y tarjetas, o pantalla completa). */
+        val layout: HomeLayout = HomeLayout.CLASSIC,
         val run: (suspend Cue.() -> Unit)? = null,
     )
 
@@ -126,6 +129,9 @@ object DemoTour {
         Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: acero, cobre y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
         Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
+        Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 6,
+            clusterPage = -1, layout = HomeLayout.FULL),
+        Step(Screen.CARDS, "Pantalla completa · tarjetas", "Con Home (o diciendo «menú») se abren las tarjetas en grande; Home vuelve al cuadro.", 6, layout = HomeLayout.FULL),
         Step(Screen.HOME, "Barra lateral", "Mantén pulsado un botón y arrástralo (o OK mantenido y ruleta) para cambiar el orden. La demo no lo guarda.", 7, clusterPage = 1) {
             delay(800)
             val id = SidebarMove.order?.invoke()?.lastOrNull() ?: return@Step
@@ -212,10 +218,13 @@ object DemoTour {
         Step(Screen.HOME, "Modo Night", "Ámbar y más apagado: se pone solo al anochecer, en túneles o con los faros.", 5, mode = DriveMode.NIGHT, clusterPage = -1),
         Step(Screen.HOME, "Modo diurno", "Fondos claros y letra oscura para leer a pleno sol.", 5, daylight = true, clusterPage = 1),
         Step(Screen.FUEL, "Modo diurno · Gasolineras", "Todas las pantallas tienen el tema diurno.", 4, daylight = true),
+        // Ajustes: un repaso rápido de cada sección.
         *SettingsSection.entries.map { s ->
-            Step(Screen.SETTINGS, "Ajustes · ${s.title}", s.hint, 5, section = s)
+            Step(Screen.SETTINGS, "Ajustes · ${s.title}", s.hint, 2, section = s)
         }.toTypedArray(),
-        Step(Screen.DIAGNOSTICS, "Diagnóstico", "Lo técnico: fuente de datos, GPS, voz, avisos y este modo demo. Fin de la demo.", 5),
+        Step(Screen.DIAGNOSTICS, "Diagnóstico", "Lo técnico: fuente de datos, GPS, voz, avisos y este modo demo.", 3),
+        // Final: de vuelta a la vista Athoox y fundido a negro.
+        Step(Screen.HOME, "Athoox", "Fin de la demo. Gracias por mirar.", 4, clusterPage = -1),
     )
 
     /** Duración total en segundos. */
@@ -312,6 +321,7 @@ object DemoTour {
         navigator?.invoke(Screen.HOME)
         clusterPage = -1
         job = scope.launch {
+            var ended = false
             try {
                 // La grabación tarda un momento en arrancar (servicio y codificador): se espera en negro.
                 if (record) withTimeoutOrNull(4_000) { while (!ScreenRecorder.recording) delay(50) }
@@ -330,6 +340,7 @@ object DemoTour {
                     DemoDrive.target = null
                     DriveModes.demoMode = s.mode
                     DriveModes.demoDaylight = s.daylight
+                    DriveModes.demoLayout = s.layout
                     s.clusterPage?.let { clusterPage = it }
                     navigator?.invoke(s.screen)
                     val cue = s.run?.let { r -> launch { Cue(app, this).r() } }
@@ -341,18 +352,35 @@ object DemoTour {
                         delay(TICK_MS)
                         t += TICK_MS
                     }
+                    // No se pasa de escena con Athoox hablando: se espera a que acabe la frase (con
+                    // un tope), y un respiro corto antes de cambiar.
+                    progress = 1f
+                    var extra = 0L
+                    if (assistantTalking()) {
+                        while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
+                        delay(AFTER_SPEECH_MS)
+                    }
                     cue?.cancel()
                     left -= total
                 }
+                // Final: fundido a negro sobre la vista Athoox (también sin grabar).
+                current = null
+                preparing = true
+                blackoutFadeMs = END_FADE_MS
+                blackout = 1f
+                delay(END_BLACK_MS)
+                ended = true
             } finally {
                 withContext(NonCancellable) {
                     if (record) {
                         // Final de la grabación: se quita el rótulo, se funde a negro y se para.
-                        current = null
-                        preparing = true
-                        blackoutFadeMs = 800
-                        blackout = 1f
-                        delay(END_BLACK_MS)
+                        if (!ended) {
+                            current = null
+                            preparing = true
+                            blackoutFadeMs = END_FADE_MS
+                            blackout = 1f
+                            delay(END_BLACK_MS)
+                        }
                         val result = withContext(Dispatchers.IO) { ScreenRecorder.stop(app) }
                         DemoRecordService.stop(app)
                         result?.let { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
@@ -384,6 +412,7 @@ object DemoTour {
         DemoDrive.target = null
         DriveModes.demoMode = null
         DriveModes.demoDaylight = null
+        DriveModes.demoLayout = null
         TripComputer.dismissSummary()
         RouteAlerts.hide()
         DragTimes.demo = false
@@ -429,6 +458,17 @@ object DemoTour {
     }
 
     private const val TICK_MS = 100L
+    /** Lo más que espera una escena a que Athoox termine de hablar. */
+    private const val MAX_WAIT_SPEECH_MS = 25_000L
+    /** Respiro tras la frase antes de cambiar de escena. */
+    private const val AFTER_SPEECH_MS = 700L
+    /** Fundido a negro del final. */
+    private const val END_FADE_MS = 1_200
+
+    private fun assistantTalking(): Boolean {
+        val st = VoiceAssistant.state.value
+        return st.speaking || st.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
+    }
     /** Negro antes de la intro (el usuario pidió al menos un segundo para empezar a grabar). */
     private const val BLACK_MS = 1_500L
     /** Lo que tarda el fundido de la intro al Inicio. */
