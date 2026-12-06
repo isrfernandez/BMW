@@ -401,6 +401,10 @@ object VoiceCommands {
             val q = t.substringAfter("google").trim()
             return Command.AskGoogle(q.ifEmpty { null })
         }
+        // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
+        Regex("\\b(gemini|chat ?gpt|chat ?g p t)\\b").find(t)?.takeIf { has("pregunta", "preguntale", "busca", "dile", "consulta") }?.let {
+            return Command.AskGoogle(t.substring(it.range.last + 1).trim().ifEmpty { null })
+        }
         if (has("gracias") && words.size <= 4) return Command.Thanks
         if (t in YES || (words.size <= 3 && t.startsWith("si "))) return Command.Yes
         if (t in ANOTHER) return Command.Another

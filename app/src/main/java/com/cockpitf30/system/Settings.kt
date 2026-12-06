@@ -71,6 +71,16 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("assistant_cloud_voice", false)
         set(value) = prefs.edit().putBoolean("assistant_cloud_voice", value).apply()
 
+    /** Clave de la API de Gemini (Google AI Studio) para «pregunta a Google»; null = la de la voz en la nube. */
+    var assistantAnswerKey: String?
+        get() = prefs.getString("assistant_answer_key", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("assistant_answer_key", value?.trim()).apply()
+
+    /** Modelo de Gemini para las respuestas. */
+    var assistantAnswerModel: String
+        get() = prefs.getString("assistant_answer_model", null)?.takeIf { it.isNotBlank() } ?: com.cockpitf30.assistant.WebAnswer.DEFAULT_MODEL
+        set(value) = prefs.edit().putString("assistant_answer_model", value.trim()).apply()
+
     var assistantCloudKey: String?
         get() = prefs.getString("assistant_cloud_key", null)?.takeIf { it.isNotBlank() }
         set(value) = prefs.edit().putString("assistant_cloud_key", value?.trim()).apply()

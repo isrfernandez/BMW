@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- «Hola Athos» con Maps delante: el servicio del coche también es de tipo micrófono. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Ubicación con Maps delante: sin un servicio de tipo «location» Android solo da unas pocas posiciones por hora. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Mini cockpit flotante encima de Maps (y volver a la app desde él o por voz). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Radio por Internet: servicio multimedia en primer plano. -->
@@ -158,7 +160,7 @@
         <service
             android:name=".service.VehicleService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|microphone">
+            android:foregroundServiceType="specialUse|microphone|location">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Lectura continua del CAN bus del vehículo" />

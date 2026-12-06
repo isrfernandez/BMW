@@ -42,6 +42,8 @@ class VehicleService : LifecycleService() {
         com.cockpitf30.nav.SpeedCameras.start(this, tripScope)
         com.cockpitf30.nav.RoutePois.start(this, tripScope)
         com.cockpitf30.drive.DriveCoach.start(this, tripScope)
+        com.cockpitf30.nav.RouteTracker.start(this)
+        com.cockpitf30.nav.DestinationProgress.start(this, tripScope)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -61,6 +63,7 @@ class VehicleService : LifecycleService() {
         com.cockpitf30.nav.SpeedCameras.stop()
         com.cockpitf30.nav.RoutePois.stop()
         com.cockpitf30.drive.DriveCoach.stop()
+        com.cockpitf30.nav.DestinationProgress.stop()
         super.onDestroy()
     }
 
@@ -71,7 +74,11 @@ class VehicleService : LifecycleService() {
      */
     private fun goForeground() {
         val notification = buildNotification()
-        val special = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        // Ubicación: con Maps delante la app pasa a segundo plano y, sin servicio de tipo «location»,
+        // Android 10 solo le da unas pocas posiciones por hora (el GPS «se perdía» en el viaje a Chipiona).
+        val location = if (Build.VERSION.SDK_INT >= 29 && com.cockpitf30.weather.WeatherRepository.hasLocationPermission(this))
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        val special = (if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0) or location
         val mic = Build.VERSION.SDK_INT >= 30 &&
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
             AppSettings(this).listenOutsideApp
@@ -84,7 +91,8 @@ class VehicleService : LifecycleService() {
         // Antes de Android 14 el tipo specialUse no existe: basta con el del manifiesto (0 = todos los declarados,
         // y en Android 10-13 el micrófono solo se concede si se arrancó con la app en pantalla).
         val type = if (Build.VERSION.SDK_INT >= 34) special else 0
-        runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type) }
+        val ok = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type) }.isSuccess
+        if (!ok && location != 0) runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, special and location.inv()) }
     }
 
     private fun restartSource() {

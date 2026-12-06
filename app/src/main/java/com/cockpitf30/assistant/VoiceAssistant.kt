@@ -1663,10 +1663,7 @@ object VoiceAssistant {
             afterSpeaking { com.cockpitf30.nav.MapsGuidanceState.exitNavigation(app) }
             if (com.cockpitf30.nav.MapsGuidanceState.current.value != null) "Cierro la navegación" else "Cierro el mapa"
         }
-        is Command.AskGoogle -> if (canOpenGoogleAssistant(c.query)) {
-            afterSpeaking { openGoogleAssistant(c.query) }
-            joke("Se lo pregunto a Google", "google")
-        } else "La radio no tiene la app de Google"
+        is Command.AskGoogle -> askWeb(c.query)
         is Command.RadioPlay -> {
             com.cockpitf30.radio.Radio.init(app)
             open(Screen.RADIO)
@@ -1768,7 +1765,7 @@ object VoiceAssistant {
             }
         }
         Command.Honesty -> "Sinceridad al noventa por ciento. El diez restante es por tu bien."
-        is Command.Unknown -> if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3 && canOpenGoogleAssistant(c.text)) {
+        is Command.Unknown -> if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) {
             // Una pregunta que no sabe contestar: se ofrece preguntársela a Google (con un «sí»).
             conversation.ask(Pending.Confirm(Command.AskGoogle(c.text)), now)
             Personality.line("unknown.question")
@@ -1978,6 +1975,7 @@ object VoiceAssistant {
             InfoTopic.TIME -> LocalTime.now().let { joke("Son las ${it.hour}:${"%02d".format(it.minute)}", "time") }
             InfoTopic.SPEED -> car.speedKmh?.let { joke("Vas a $it kilómetros por hora", "speed") } ?: "No me llega la velocidad"
             InfoTopic.GUIDANCE -> com.cockpitf30.nav.MapsGuidanceState.current.value?.let { com.cockpitf30.nav.MapsGuidanceState.spoken(it) }
+                ?: com.cockpitf30.nav.DestinationProgress.spoken()
                 ?: if (!com.cockpitf30.nav.MapsGuidanceState.hasAccess(app)) "Para leer las indicaciones de Maps dame acceso a las notificaciones en Ajustes, Junto a Google Maps"
                 else "Maps no está navegando ahora mismo"
         }
@@ -2077,7 +2075,11 @@ object VoiceAssistant {
         val rw = com.cockpitf30.weather.RouteWeather.state.value
         val dest = rw.destination
         val pos = route.position
-        val destKm = if (dest != null && pos != null) RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(dest.lat, dest.lon)) / 1000.0 else null
+        // Lo que falta por carretera (o lo que dice Maps), no la línea recta desde una posición que puede ser vieja.
+        val progress = com.cockpitf30.nav.DestinationProgress.state.value
+        val destKm = progress.remainingKm?.takeIf { dest == null || progress.name == dest.name }
+            ?: if (dest != null && pos != null && route.fix?.let { android.os.SystemClock.elapsedRealtime() - it.elapsedMs < 30_000 } == true)
+                RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(dest.lat, dest.lon)) * 1.25 / 1000.0 else null
         val f = WeatherRepository.state.value.forecast
         val cond = f?.code?.let(::wmoCondition)
         val rainAhead = rw.points.firstOrNull { (it.precipProb ?: 0) >= 50 || (it.precipMm ?: 0f) >= 0.5f }?.km
@@ -2091,8 +2093,9 @@ object VoiceAssistant {
             tripAvgKmh = trip?.avgSpeedKmh,
             rangeKm = car.rangeKm,
             avgConsumption = car.avgConsumption ?: trip?.avgConsumption(trips.tankLiters),
-            destName = dest?.name,
+            destName = dest?.name ?: progress.name,
             destKm = destKm,
+            destArrival = progress.arrival.takeIf { destKm != null && progress.remainingKm != null },
             weatherKind = cond?.kind,
             weatherText = cond?.text,
             tempC = f?.tempC ?: car.outsideTempC?.let { kotlin.math.round(it).toInt() },
@@ -2101,6 +2104,43 @@ object VoiceAssistant {
             sightsNear = if (settings().alertOn(com.cockpitf30.nav.AlertCategory.TOURISM)) com.cockpitf30.nav.RoutePois.state.value.near
                 .filter { it.poi.category == com.cockpitf30.nav.AlertCategory.TOURISM && it.poi.kind != "place" }.mapNotNull { it.poi.name }.take(2) else emptyList(),
         )
+    }
+
+    /**
+     * «Pregunta a Google…»: busca la respuesta y la lee en dos o tres frases, sin abrir nada en
+     * pantalla (conduciendo, mirar la búsqueda es peligroso). Sin pregunta, parado se abre el asistente
+     * de Google como antes; en marcha se explica cómo pedirlo.
+     */
+    private fun askWeb(query: String?): String {
+        val q = query?.trim()
+        if (q.isNullOrBlank()) {
+            val moving = (VehicleRepository.state.value.speedKmh ?: 0) > 5
+            return if (!moving && canOpenGoogleAssistant(null)) {
+                afterSpeaking { openGoogleAssistant(null) }
+                joke("Abro Google", "google")
+            } else "Dime la pregunta seguida, por ejemplo: pregunta a Google a qué hora cierra el Prado."
+        }
+        val st = settings()
+        val key = st.assistantAnswerKey ?: st.assistantCloudKey
+        val model = st.assistantAnswerModel
+        val seq = hushSeq
+        scope.launch {
+            val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.ask(q, key, model) }.getOrNull() }
+            logState("respuesta web (${a?.source ?: "nada"}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
+            sayLater(a?.text ?: "No he encontrado una respuesta clara a eso. Prueba a preguntarlo de otra forma.", seq)
+        }
+        return "Lo busco, un momento."
+    }
+
+    /** Prueba de Ajustes: pregunta algo fijo y lo lee. */
+    fun testWebAnswer(context: Context) {
+        attach(context)
+        val st = settings()
+        val key = st.assistantAnswerKey ?: st.assistantCloudKey
+        scope.launch {
+            val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.ask("¿Qué tiempo hará mañana en Chipiona?", key, st.assistantAnswerModel) }.getOrNull() }
+            say(a?.let { "${it.source}: ${it.text}" } ?: ("Sin respuesta" + (WebAnswer.lastError?.let { ". Error de Gemini: $it" } ?: "")))
+        }
     }
 
     private fun canOpenGoogleAssistant(query: String?): Boolean = googleIntent(query) != null

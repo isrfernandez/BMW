@@ -387,6 +387,28 @@ private fun AssistantSettings() {
         }
     }
 
+    SettingGroup("Preguntas a Google") {
+        // «Pregunta a Google…» lee la respuesta en dos o tres frases, sin abrir nada en pantalla.
+        var answerKey by remember { mutableStateOf(settings.assistantAnswerKey) }
+        var editAnswerKey by remember { mutableStateOf(false) }
+        val cloudFallback = settings.assistantCloudKey != null
+        ActionRow("Clave de Gemini",
+            (if (answerKey == null) {
+                "Gratis en aistudio.google.com › Get API key." + (if (cloudFallback) " Mientras, se prueba la clave de la voz en la nube." else " Sin clave contesta con Wikipedia.")
+            } else "Guardada (…${answerKey!!.takeLast(4)}). Busca en Google y resume.") +
+                (com.cockpitf30.assistant.WebAnswer.lastError?.let { " Último error: $it" } ?: ""),
+            if (answerKey == null) "Añadir" else "Cambiar") { editAnswerKey = true }
+        ActionRow("Probar", "Pregunta qué tiempo hará mañana en Chipiona y lee la respuesta.", "Probar") { assistant.testWebAnswer(ctx) }
+        if (editAnswerKey) TextDialog("Clave de API de Gemini", answerKey.orEmpty(), onDismiss = { editAnswerKey = false }, keyboard = androidx.compose.ui.text.input.KeyboardType.Text) { v ->
+            val k = v.trim()
+            when {
+                k.isEmpty() -> { settings.assistantAnswerKey = null; answerKey = null; editAnswerKey = false; null }
+                k.length < 30 || k.contains(' ') -> "No parece una clave de API (suelen empezar por AIza…)."
+                else -> { settings.assistantAnswerKey = k; answerKey = k; editAnswerKey = false; assistant.testWebAnswer(ctx); null }
+            }
+        }
+    }
+
     SettingGroup("Personalidad") {
         LaunchedEffect(Unit) { assistant.loadHumor(ctx) }
         val humor by assistant.humor.collectAsStateWithLifecycle()
