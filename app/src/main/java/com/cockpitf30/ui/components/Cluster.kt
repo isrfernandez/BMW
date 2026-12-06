@@ -765,9 +765,16 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     // reloj de fotogramas. Solo se leen al dibujar, así que no recomponen nada.
     val glow = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val glowClock = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    LaunchedEffect(visible, resumed) {
+    // Modo día: el vídeo (cristal de luz sobre negro) se pinta en negativo con el tono girado 180°
+    // (lo de los modos oscuros de las webs): el negro pasa a ser el fondo claro de la pantalla y el
+    // cristal se ve como un dibujo azul oscuro, con su mismo matiz.
+    val light = DriveModes.palette.light
+    val videoBg = if (light) DriveModes.palette.background else Color.Black
+    LaunchedEffect(visible, resumed, light, videoBg) {
         val tv = texture[0]
-        if (!visible || !resumed || tv == null) { tv?.setLayerPaint(null); glow.floatValue = 0f; return@LaunchedEffect }
+        val base = if (light) android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(dayVideoMatrix(videoBg, 1f)) } else null
+        if (!visible || !resumed || tv == null) { tv?.setLayerPaint(base); glow.floatValue = 0f; return@LaunchedEffect }
+        tv.setLayerPaint(base)
         val paint = android.graphics.Paint()
         val cm = android.graphics.ColorMatrix()
         var shown = 0f
@@ -788,7 +795,13 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 glow.floatValue = if (next < 0.02f) 0f else next
                 if (kotlin.math.abs(next - shown) < 0.01f && !(next < 0.02f && shown >= 0.02f)) continue
                 shown = next
-                if (shown < 0.02f) { tv.setLayerPaint(null); continue }
+                if (shown < 0.02f) { tv.setLayerPaint(base); continue }
+                if (light) {
+                    // De día el destello es más contraste (el dibujo se oscurece y se aviva con la voz).
+                    paint.colorFilter = android.graphics.ColorMatrixColorFilter(dayVideoMatrix(videoBg, 1f + 0.6f * shown))
+                    tv.setLayerPaint(paint)
+                    continue
+                }
                 // 1.0.33: más visible que en 0.9.119-1.0.32 (el usuario ya casi no lo notaba), sin
                 // llegar a lo de 0.9.117-0.9.118, que vio demasiado intenso.
                 val k = 1f + 0.55f * shown
@@ -801,7 +814,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
                 tv.setLayerPaint(paint)
             }
-        } finally { tv.setLayerPaint(null); glow.floatValue = 0f }
+        } finally { tv.setLayerPaint(base); glow.floatValue = 0f }
     }
     Box(
         Modifier.fillMaxSize().drawWithContent {
@@ -813,7 +826,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
         Box(
             Modifier.offset(left, top).size(panelW, panelH)
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
-                .background(Color.Black),
+                .background(videoBg),
         ) {
             LoopVideo(
                 R.raw.athoox_core, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
@@ -825,7 +838,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 val a = glow.floatValue
                 if (a < 0.02f) return@Canvas
-                drawEnergy(Offset(size.width * 0.5f, size.height * RING_Y), size.height * 0.45f, a, glowClock.longValue)
+                drawEnergy(Offset(size.width * 0.5f, size.height * RING_Y), size.height * 0.45f, a, glowClock.longValue, light)
             }
         }
     }
@@ -841,7 +854,32 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
  * Coste: solo trazos y degradados radiales con mezcla aditiva (sin desenfoques ni shaders, que la
  * GPU de la radio no aguanta); el halo son tres trazos superpuestos de distinto grosor.
  */
-internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
+/**
+ * Matriz del vídeo de Athoox en modo día: negativo + giro de tono de 180° (conserva el matiz) y
+ * escalado para que el negro del vídeo quede exactamente del color de fondo [bg]. [k] > 1 acentúa
+ * el dibujo (al hablar).
+ */
+internal fun dayVideoMatrix(bg: Color, k: Float): android.graphics.ColorMatrix {
+    // Giro de tono de 180° (W3C, cos = -1, sin = 0); cada fila suma 1.
+    val h = arrayOf(
+        floatArrayOf(-0.574f, 1.430f, 0.144f),
+        floatArrayOf(0.426f, 0.430f, 0.144f),
+        floatArrayOf(0.426f, 1.430f, -0.856f),
+    )
+    val b = floatArrayOf(bg.red * 255f, bg.green * 255f, bg.blue * 255f)
+    val m = FloatArray(20)
+    for (r in 0 until 3) {
+        val s = -k * b[r] / 255f
+        m[r * 5] = s * h[r][0]; m[r * 5 + 1] = s * h[r][1]; m[r * 5 + 2] = s * h[r][2]
+        m[r * 5 + 4] = b[r]
+    }
+    m[18] = 1f
+    return android.graphics.ColorMatrix(m)
+}
+
+internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long, light: Boolean = false) {
+    // De día la luz aditiva no se ve sobre blanco: se tiñe (multiplicar).
+    val blend = if (light) BlendMode.Multiply else BlendMode.Plus
     // Núcleo: blanco en el centro, azul alrededor, y se apaga hacia fuera.
     val core = r * (0.30f + 0.42f * a)
     drawCircle(
@@ -852,7 +890,7 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
             1f to Color.Transparent,
             center = c, radius = core,
         ),
-        core, c, blendMode = BlendMode.Plus,
+        core, c, blendMode = blend,
     )
     // Carcasa: triángulo con el vértice arriba que oscila unos grados, apenas visible.
     val shellR = r * (1.0f + 0.08f * a)
@@ -860,7 +898,7 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
     val vx = FloatArray(3) { c.x + shellR * cos(rot + it * 2f * PI.toFloat() / 3f) }
     val vy = FloatArray(3) { c.y + shellR * sin(rot + it * 2f * PI.toFloat() / 3f) }
     val shell = Path().apply { moveTo(vx[0], vy[0]); lineTo(vx[1], vy[1]); lineTo(vx[2], vy[2]); close() }
-    plasmaStroke(shell, 12.dp.toPx(), 4.dp.toPx(), 1.dp.toPx(), 0.05f * a, 0.11f * a, 0.18f * a)
+    plasmaStroke(shell, 12.dp.toPx(), 4.dp.toPx(), 1.dp.toPx(), 0.05f * a, 0.11f * a, 0.18f * a, blend)
 
     val n = 3 + (a * 5).toInt()
     val flick = now / 70
@@ -881,7 +919,7 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
         bolt.reset(); bolt.moveTo(pts[0], pts[1])
         for (i in 1..16) bolt.lineTo(pts[2 * i], pts[2 * i + 1])
         val w = 0.7f + 0.5f * a
-        plasmaStroke(bolt, 11.dp.toPx() * w, 4.5.dp.toPx() * w, 1.5.dp.toPx(), 0.10f * a, 0.32f * a, 0.9f * a)
+        plasmaStroke(bolt, 11.dp.toPx() * w, 4.5.dp.toPx() * w, 1.5.dp.toPx(), 0.10f * a, 0.32f * a, 0.9f * a, blend)
         // Bifurcaciones: de un punto del rayo salen ramas más cortas y finas, alguna con su ramita.
         val forks = 1 + (a * 2.5f * rnd.nextFloat()).toInt()
         repeat(forks) {
@@ -904,7 +942,7 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
                 fork.lineTo(tx + cos(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f, ty + sin(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f)
                 fork.lineTo(tx + cos(ta) * tl, ty + sin(ta) * tl)
             }
-            plasmaStroke(fork, 6.dp.toPx() * w, 2.5.dp.toPx() * w, 1.dp.toPx(), 0.07f * a, 0.2f * a, 0.65f * a)
+            plasmaStroke(fork, 6.dp.toPx() * w, 2.5.dp.toPx() * w, 1.dp.toPx(), 0.07f * a, 0.2f * a, 0.65f * a, blend)
         }
         // Punto de contacto en la carcasa: chispa blanca con un toque de cobre.
         val flare = 9.dp.toPx() * (0.6f + 0.8f * a)
@@ -913,7 +951,7 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long) {
                 0f to Color.White.copy(alpha = 0.8f * a), 0.35f to PlasmaContact.copy(alpha = 0.35f * a), 1f to Color.Transparent,
                 center = Offset(ex, ey), radius = flare,
             ),
-            flare, Offset(ex, ey), blendMode = BlendMode.Plus,
+            flare, Offset(ex, ey), blendMode = blend,
         )
     }
 }
@@ -923,10 +961,10 @@ private val PlasmaInner = Color(0xFFBFE6FF)
 private val PlasmaContact = Color(0xFFF2BC96)
 
 /** Halo en tres pasadas (ancha y tenue, media, núcleo casi blanco), todas aditivas. */
-private fun DrawScope.plasmaStroke(p: Path, wide: Float, mid: Float, thin: Float, aWide: Float, aMid: Float, aThin: Float) {
-    drawPath(p, PlasmaBlue.copy(alpha = aWide.coerceIn(0f, 1f)), style = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
-    drawPath(p, PlasmaBlue.copy(alpha = aMid.coerceIn(0f, 1f)), style = Stroke(mid, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
-    drawPath(p, PlasmaInner.copy(alpha = aThin.coerceIn(0f, 1f)), style = Stroke(thin, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Plus)
+private fun DrawScope.plasmaStroke(p: Path, wide: Float, mid: Float, thin: Float, aWide: Float, aMid: Float, aThin: Float, blend: BlendMode = BlendMode.Plus) {
+    drawPath(p, PlasmaBlue.copy(alpha = aWide.coerceIn(0f, 1f)), style = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
+    drawPath(p, PlasmaBlue.copy(alpha = aMid.coerceIn(0f, 1f)), style = Stroke(mid, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
+    drawPath(p, PlasmaInner.copy(alpha = aThin.coerceIn(0f, 1f)), style = Stroke(thin, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
 }
 
 /**
