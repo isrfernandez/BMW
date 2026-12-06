@@ -177,12 +177,20 @@ object VoiceAssistant {
     private const val BARGE_STABLE_MS = 700L
     /** Lo mismo para una orden de corte inconfundible («cancela», «detente»…), buscada en todo lo transcrito. */
     private const val STRONG_STABLE_MS = 200L
+    /** Letras hacia atrás que pueden volver como eco (el eco llega con 1-3 s de retraso, ~14 letras/s). */
+    private const val RECENT_ECHO_CHARS = 110
+    /** Pausa entre frases de una explicación larga: sin su voz sonando se te oye limpio («para», «cancela»). */
+    private const val GAP_MS = 650
+    /** En la pausa, voz por encima del ruido de fondo durante tantos bloques de 100 ms = le estás hablando. */
+    private const val GAP_VOICE_BLOCKS = 3
     /** Confianza mínima de cada palabra de una interrupción (frase completa). */
     private const val BARGE_MIN_CONF = 0.85
     /** Tras una pregunta del copiloto, algo más que tras una respuesta. */
     private const val COPILOT_EXTRA_MS = 2_000L
     /** Lo que espera un aviso a que acabe la frase en curso antes de darse por perdido. */
     private const val ANNOUNCE_WAIT_MS = 60_000L
+    /** Tras una indicación de Maps, un respiro antes de hablar (Maps a veces encadena dos frases). */
+    private const val MAPS_AFTER_MS = 1_200L
 
     private val _humor = MutableStateFlow(Personality.DEFAULT_HUMOR)
     /** Nivel de humor, 0..100 % (se guarda en Ajustes). */
@@ -210,6 +218,51 @@ object VoiceAssistant {
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Respuesta que no debe callarse aunque hable Google Maps (radar, peligro). */
+    @Volatile private var urgentReplyId: String? = null
+
+    init {
+        // Convivir con Google Maps: si Maps empieza a hablar mientras ella habla algo que no es urgente,
+        // se calla y retoma la frase cuando Maps termina.
+        scope.launch { com.cockpitf30.radio.NavDuck.guidance.collect { if (it) yieldToMaps() } }
+    }
+
+    /** ¿Está hablando Google Maps (o lo ha hecho hace menos de [afterMs])? */
+    private var mapsQuietAt = 0L
+    private fun mapsTalking(afterMs: Long = MAPS_AFTER_MS): Boolean {
+        if (com.cockpitf30.radio.NavDuck.guidance.value) { mapsQuietAt = System.currentTimeMillis(); return true }
+        return System.currentTimeMillis() - mapsQuietAt < afterMs
+    }
+
+    /** Espera (como mucho [maxMs]) a que Maps termine su indicación. */
+    private suspend fun waitForMaps(maxMs: Long = 30_000L) {
+        var w = 0L
+        while (w < maxMs && mapsTalking()) { delay(200); w += 200 }
+    }
+
+    private fun yieldToMaps() {
+        mapsQuietAt = System.currentTimeMillis()
+        if (_state.value.phase != AssistantPhase.ANSWERING || !muted || replyId == urgentReplyId) return
+        val rest = remainingText(_state.value.reply.orEmpty(), spokenPos)
+        logState("habla Google Maps: me callo" + if (rest != null) " y luego sigo" else "")
+        noteCut("habla Google Maps")
+        unmuteJob?.cancel()
+        listenAfterReply = 0
+        stopSpeaking()
+        SpeechPulse.speaking(false)
+        muted = false
+        resetRecognizer = true
+        lastSpeechEndAt = System.currentTimeMillis()
+        _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false, paused = false, replyUntil = 0, speaking = false) }
+        if (rest == null) return
+        val seq = hushSeq
+        scope.launch {
+            delay(300)
+            waitForMaps(60_000L)
+            if (seq == hushSeq && (_state.value.phase == AssistantPhase.WAITING || _state.value.phase == AssistantPhase.NO_MODEL)) say(rest)
+        }
+    }
     private var audioJob: Job? = null
     private var installJob: Job? = null
     private var model: Model? = null
@@ -487,6 +540,7 @@ object VoiceAssistant {
             var silentSince = 0L
             var heardSomething = false
             var mutedSince = 0L
+            var gapVoice = 0
             while (coroutineScopeActive()) {
                 val n = audio.read(buf, 0, buf.size)
                 if (n <= 0) {
@@ -545,6 +599,17 @@ object VoiceAssistant {
                     // «Cancela», «detente», «silencio»… en cualquier parte de lo transcrito (no solo al final:
                     // su eco sigue escribiéndose detrás), salvo que sea una palabra que ella misma está diciendo.
                     val strong = VoiceCommands.stopKinds(fRaw).firstOrNull { !saysItNow(it) }
+                    // Pausa entre frases: su voz no suena, así que lo que se oiga por encima del ruido eres tú.
+                    val gapAt = gapSince
+                    if (gapAt != 0L && now - gapAt > 200) {
+                        gapVoice = if (rms(buf, n) > maxOf(ambient * 3f, 0.08f)) gapVoice + 1 else 0
+                        if (gapVoice >= GAP_VOICE_BLOCKS) {
+                            gapVoice = 0; gapSince = 0L
+                            bargeRec.reset(); freeRec.reset()
+                            withContext(Dispatchers.Main) { safely("voz en la pausa") { onVoiceOver(-2f) } }
+                            continue
+                        }
+                    } else gapVoice = 0
                     val wordHit = strong ?: (VoiceCommands.bargePhraseAtEnd(tail) ?: VoiceCommands.fuzzyStop(tail))?.takeIf { VoiceCommands.afterWakeWord(it) == null }
                     // El parcial libre crece sin parar mientras suena la voz: se reinicia de vez en cuando.
                     if (fRaw.length > 120) freeRec.reset()
@@ -595,6 +660,7 @@ object VoiceAssistant {
                     continue
                 }
                 if (_state.value.phase == AssistantPhase.WAITING || _state.value.phase == AssistantPhase.LISTENING) echoRef.idle(buf, n)
+                if (_state.value.phase == AssistantPhase.WAITING) ambient = ambient * 0.98f + rms(buf, n) * 0.02f
                 val wantCmd = _state.value.phase == AssistantPhase.LISTENING
                 if (wantCmd != usingCmd) {
                     usingCmd = wantCmd
@@ -1442,12 +1508,15 @@ object VoiceAssistant {
                 var w = 0L
                 while (!ttsReady && w < TTS_WAIT_MS && _tts.value == TtsStatus.STARTING) { delay(100); w += 100 }
             }
+            // Mientras habla Google Maps no se le pisa: lo importante espera poco, lo demás a que acabe.
+            if (!urgent && mapsTalking()) waitForMaps(if (important) 8_000L else 30_000L)
             if (urgent && _state.value.phase != AssistantPhase.ANSWERING) {
                 // Un radar se dice siempre: aunque la app esté detrás (Maps) o se esté escuchando.
                 // Antes se descartaba en esos casos y el halo se ponía rojo sin aviso hablado.
                 logState("aviso urgente: «${text.take(40)}»" + if (!resumed) " (app detrás)" else "")
                 conversation.record(null, null, text, System.currentTimeMillis())
                 say(text)
+                urgentReplyId = replyId
                 onSaid?.invoke()
                 return@launch
             }
@@ -1462,6 +1531,7 @@ object VoiceAssistant {
                     noteCut("aviso urgente: «${text.take(40)}»")
                     conversation.record(null, null, text, System.currentTimeMillis())
                     say(text)
+                    urgentReplyId = replyId
                     if (rest != null) sayWhenFree(rest, replyId)
                     return@launch
                 }
@@ -1536,6 +1606,7 @@ object VoiceAssistant {
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
         var waited = 0L
         while (waited < ANNOUNCE_WAIT_MS && _state.value.phase == AssistantPhase.ANSWERING) { delay(300); waited += 300 }
+        waitForMaps()
         val p = _state.value.phase
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
         if (p == AssistantPhase.WAITING || p == AssistantPhase.NO_MODEL || (p == AssistantPhase.LISTENING && followUp && _state.value.heard == null)) {
@@ -1550,6 +1621,7 @@ object VoiceAssistant {
         val seq = hushSeq
         var waited = 0L
         while (waited < ANNOUNCE_WAIT_MS && replyId == afterId && _state.value.phase == AssistantPhase.ANSWERING) { delay(300); waited += 300 }
+        waitForMaps()
         val p = _state.value.phase
         if (seq == hushSeq && replyId == afterId && resumed && (p == AssistantPhase.WAITING || p == AssistantPhase.NO_MODEL)) say(text)
     }
@@ -2048,6 +2120,8 @@ object VoiceAssistant {
         if (!force) {
             if (!resumed || !st.copilotEnabled || !st.assistantEnabled) return
             if (phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) return
+            // Con Google Maps hablando, el copiloto espera su turno.
+            if (mapsTalking(5_000L)) return
             if (now < copilotSnoozeUntil) return
             val demo = isDemo()
             // Solo con el coche en marcha (en demo, siempre).
@@ -2238,6 +2312,7 @@ object VoiceAssistant {
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     ttsLastError = null
+                    gapSince = if (utteranceId?.startsWith("$replyId#gap") == true) System.currentTimeMillis() else 0L
                     if (chunkIndex(utteranceId) == 0) markSpeechStarted()
                     chunkIndex(utteranceId)?.let { i -> speechOffsets.getOrNull(i)?.let { spokenPos = maxOf(spokenPos, it) } }
                 }
@@ -2336,6 +2411,10 @@ object VoiceAssistant {
         return if (id != null && id.startsWith(p)) id.substring(p.length).toIntOrNull() else null
     }
     private var player: AudioTrack? = null
+    /** Desde cuándo está en la pausa entre dos frases (0 = hablando o callada). */
+    @Volatile private var gapSince = 0L
+    /** Ruido de fondo del micro con ella callada (media lenta), para oír voz en las pausas. */
+    @Volatile private var ambient = 0.02f
     @Volatile private var robotBroken = false
 
     /** Voces en español del motor de la radio (para elegir en Diagnóstico). */
@@ -2602,8 +2681,10 @@ object VoiceAssistant {
 
     /** Dice con la voz normal los trozos desde [from] (en cola, uno tras otro). */
     private fun speakPlain(t: TextToSpeech, chunks: List<String>, from: Int) {
+        val gaps = chunks.drop(from).sumOf { it.length } >= LONG_REPLY_CHARS
         for (i in from until chunks.size) {
             t.speak(chunks[i], if (i == from) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, volumeParams(), "$replyId#$i")
+            if (gaps && i < chunks.lastIndex) t.playSilentUtterance(GAP_MS.toLong(), TextToSpeech.QUEUE_ADD, "$replyId#gap$i")
         }
         // El aviso real es onDone del último trozo; esto es solo por si el motor no lo manda.
         val left = chunks.drop(from).sumOf { it.length }
@@ -2724,6 +2805,20 @@ object VoiceAssistant {
                 if (n < 0 || replyId != rid) return
                 SpeechPulse.robotSamples(out, n)
                 written += n
+                if (i < ids.lastIndex && (_state.value.reply?.length ?: 0) >= LONG_REPLY_CHARS) {
+                    // Pausa entre frases (ver GAP_MS): silencio en la pista y se marca cuando empieza a sonar.
+                    val gap = ShortArray(rate * GAP_MS / 1000)
+                    val g = withContext(Dispatchers.IO) { runCatching { tr.write(gap, 0, gap.size) }.getOrDefault(-1) }
+                    if (g < 0 || replyId != rid) return
+                    val gapStartFrame = written
+                    written += g
+                    scope.launch {
+                        var w = 0L
+                        while (w < 20_000 && replyId == rid && player === tr &&
+                            runCatching { (tr.playbackHeadPosition.toLong() and 0xffffffffL) < gapStartFrame }.getOrDefault(false)) { delay(50); w += 50 }
+                        if (replyId == rid) { gapSince = System.currentTimeMillis(); delay(GAP_MS.toLong()); gapSince = 0L }
+                    }
+                }
             }
             track?.let { waitPlayed(it, written) }
             if (replyId != rid) return
@@ -2847,7 +2942,7 @@ object VoiceAssistant {
     private fun onVoiceOver(ratio: Float) {
         if (_state.value.phase != AssistantPhase.ANSWERING || !muted) return
         val rest = remainingText(_state.value.reply.orEmpty(), spokenPos)
-        logState("voz encima de la suya (" + (if (ratio >= 0) "${"%.1f".format(ratio)}× su eco" else echoRef.describe()) + "): me callo y escucho")
+        logState("voz encima de la suya (" + (if (ratio >= 0) "${"%.1f".format(ratio)}× su eco" else if (ratio <= -2f) "en la pausa entre frases" else echoRef.describe()) + "): me callo y escucho")
         noteCut("hablaste encima")
         unmuteJob?.cancel()
         listenAfterReply = 0
@@ -2899,7 +2994,10 @@ object VoiceAssistant {
         // antes se miraba la explicación entera y una «para» de su final ignoraba tu «para» del principio.
         val elapsed = (System.currentTimeMillis() - _state.value.replyAt).coerceAtLeast(0)
         val est = (elapsed * SPOKEN_CHARS_PER_S / 1000).toInt()
-        val window = reply.substring(0, (maxOf(pos, est) + 60).coerceIn(0, reply.length))
+        // Solo lo reciente (~8 s de voz hacia atrás): antes era todo lo dicho, y en una explicación larga
+        // con un «para» al principio tu «para» ya no cortaba nunca.
+        val at = maxOf(pos, est)
+        val window = reply.substring((at - RECENT_ECHO_CHARS).coerceIn(0, reply.length), (at + 60).coerceIn(0, reply.length))
         if (" ${VoiceCommands.normalize(window)} ".contains(" $w ")) return true
         // «Canceló», «vasta», «detenta»…: si en lo que dice sale algo que suena a la misma orden, es su eco.
         return w in VoiceCommands.stopKinds(window)
