@@ -1765,7 +1765,8 @@ object VoiceAssistant {
             }
         }
         Command.Honesty -> "Sinceridad al noventa por ciento. El diez restante es por tu bien."
-        is Command.Unknown -> if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) {
+        is Command.Unknown -> com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text)?.let { askTraffic(it) }
+            ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) {
             // Una pregunta que no sabe contestar: se ofrece preguntársela a Google (con un «sí»).
             conversation.ask(Pending.Confirm(Command.AskGoogle(c.text)), now)
             Personality.line("unknown.question")
@@ -2120,26 +2121,52 @@ object VoiceAssistant {
                 joke("Abro Google", "google")
             } else "Dime la pregunta seguida, por ejemplo: pregunta a Google a qué hora cierra el Prado."
         }
-        val st = settings()
-        val key = st.assistantAnswerKey ?: st.assistantCloudKey
-        val model = st.assistantAnswerModel
+        // «¿Hay atasco en la A-4?»: la DGT lo sabe mejor que una búsqueda.
+        com.cockpitf30.nav.TrafficInfo.roadQuestion(q)?.let { return askTraffic(it) }
         val seq = hushSeq
         scope.launch {
-            val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.ask(q, key, model) }.getOrNull() }
-            logState("respuesta web (${a?.source ?: "nada"}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
+            val a = withContext(Dispatchers.IO) { runCatching { webAnswer(q) }.getOrNull() }
+            logState("respuesta web (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
             sayLater(a?.text ?: "No he encontrado una respuesta clara a eso. Prueba a preguntarlo de otra forma.", seq)
         }
         return "Lo busco, un momento."
     }
 
+    /** Pregunta con las claves de Ajustes (SerpApi con su tope mensual, Gemini, Wikipedia). Bloquea. */
+    private fun webAnswer(q: String): WebAnswer.Answer? {
+        val st = settings()
+        val left = st.serpMonthlyCap - st.serpSearchesThisMonth
+        return WebAnswer.ask(q, st.assistantAnswerKey ?: st.assistantCloudKey, st.assistantAnswerModel,
+            serpKey = st.assistantSerpKey, allowSerp = left > 0, onSerpSearch = { st.addSerpSearch() }, serpBudgetLeft = left)
+    }
+
+    /** Tráfico en una carretera según la DGT, leído en cuanto llega. */
+    private fun askTraffic(road: String): String {
+        val seq = hushSeq
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { com.cockpitf30.nav.TrafficInfo.spokenFor(road) }.getOrNull() }
+            logState("tráfico $road (${com.cockpitf30.nav.TrafficInfo.lastError ?: "ok"})")
+            sayLater(text ?: "No he podido consultar la DGT ahora mismo.", seq)
+        }
+        return "Miro la DGT en la $road."
+    }
+
+    /** Prueba de Ajustes: el tráfico en la A-4. */
+    fun testTraffic(context: Context) {
+        attach(context)
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { com.cockpitf30.nav.TrafficInfo.spokenFor("A-4") }.getOrNull() }
+            say(text ?: ("No he podido consultar la DGT" + (com.cockpitf30.nav.TrafficInfo.lastError?.let { ": $it" } ?: "")))
+        }
+    }
+
     /** Prueba de Ajustes: pregunta algo fijo y lo lee. */
     fun testWebAnswer(context: Context) {
         attach(context)
-        val st = settings()
-        val key = st.assistantAnswerKey ?: st.assistantCloudKey
         scope.launch {
-            val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.ask("¿Qué tiempo hará mañana en Chipiona?", key, st.assistantAnswerModel) }.getOrNull() }
-            say(a?.let { "${it.source}: ${it.text}" } ?: ("Sin respuesta" + (WebAnswer.lastError?.let { ". Error de Gemini: $it" } ?: "")))
+            val a = withContext(Dispatchers.IO) { runCatching { webAnswer("¿Qué tiempo hará mañana en Chipiona?") }.getOrNull() }
+            say(a?.let { "${it.source}: ${it.text}" } ?: ("Sin respuesta" + (WebAnswer.serpError?.let { ". Error de SerpApi: $it" } ?: "") +
+                (WebAnswer.lastError?.let { ". Error de Gemini: $it" } ?: "")))
         }
     }
 

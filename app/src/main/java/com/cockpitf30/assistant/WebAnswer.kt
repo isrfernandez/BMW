@@ -27,13 +27,120 @@ object WebAnswer {
     @Volatile var lastError: String? = null
         private set
 
-    /** Busca y resume. Bloquea: llamar fuera del hilo principal. */
-    fun ask(query: String, key: String?, model: String = DEFAULT_MODEL): Answer? {
+    /** Último error de SerpApi, para Ajustes. */
+    @Volatile var serpError: String? = null
+        private set
+
+    /**
+     * Busca y resume. Bloquea: llamar fuera del hilo principal.
+     * [serpKey]: clave de SerpApi (resultados reales de Google); [allowSerp] es false si ya se gastó el
+     * tope del mes. [onSerpSearch] se llama por cada búsqueda gastada (para contar).
+     */
+    fun ask(
+        query: String, key: String?, model: String = DEFAULT_MODEL,
+        serpKey: String? = null, allowSerp: Boolean = true, onSerpSearch: () -> Unit = {}, serpBudgetLeft: Int = 0,
+    ): Answer? {
         val q = query.trim().trimEnd('?', '.', ' ').ifEmpty { return null }
+        if (serpKey != null && allowSerp) {
+            val facts = runCatching { serp(q, serpKey, onSerpSearch, serpBudgetLeft > 10) }.getOrElse { serpError = it.message; null }
+            if (facts != null) {
+                // Con clave de Gemini, que lo resuma; si no, lo que dé Google ya va corto.
+                val sum = key?.let { summarize(q, facts, it, model) }
+                return Answer(sum ?: clean(facts), "Google")
+            }
+        }
         if (key != null) {
             gemini(q, key, model)?.let { return Answer(it, "Google") }
         }
         return wikipedia(q)?.let { Answer(it, "Wikipedia") }
+    }
+
+    /**
+     * SerpApi (Google de verdad): la Vista creada con IA si viene, si no el cuadro de respuesta, la ficha
+     * de conocimiento o los dos primeros resultados. Devuelve el texto a leer (o a resumir).
+     */
+    private fun serp(q: String, key: String, onSearch: () -> Unit, allowSecond: Boolean): String? {
+        val base = "https://serpapi.com/search.json?hl=es&gl=es&google_domain=google.es&api_key=" + URLEncoder.encode(key, "UTF-8")
+        val body = getStrict(base + "&engine=google&q=" + URLEncoder.encode(q, "UTF-8"))
+        onSearch()
+        val o = JSONObject(body)
+        o.optString("error").takeIf { it.isNotBlank() }?.let { serpError = it; if (!it.contains("hasn't returned any results", true)) return null }
+        serpError = null
+        var overview = o.optJSONObject("ai_overview")
+        val token = overview?.optString("page_token")?.takeIf { it.isNotBlank() }
+        if (overview != null && overview.optJSONArray("text_blocks") == null && token != null && allowSecond) {
+            // La vista de IA completa es una segunda búsqueda (el token caduca en ~4 min).
+            overview = runCatching {
+                val b = getStrict(base + "&engine=google_ai_overview&page_token=" + URLEncoder.encode(token, "UTF-8"))
+                onSearch()
+                JSONObject(b).optJSONObject("ai_overview")
+            }.getOrNull() ?: overview
+        }
+        overviewText(overview)?.let { return it }
+        o.optJSONObject("answer_box")?.let { box -> answerBoxText(box)?.let { return it } }
+        o.optJSONObject("knowledge_graph")?.let { kg ->
+            kg.optString("description").takeIf { it.isNotBlank() }?.let { return (kg.optString("title").takeIf { t -> t.isNotBlank() }?.let { t -> "$t: " } ?: "") + it }
+        }
+        val organic = o.optJSONArray("organic_results") ?: return null
+        val snippets = (0 until minOf(3, organic.length())).mapNotNull { organic.optJSONObject(it)?.optString("snippet")?.takeIf { s -> s.isNotBlank() } }
+        return snippets.joinToString(" ").ifBlank { null }
+    }
+
+    /** Texto de los bloques de la Vista creada con IA (párrafos y listas). */
+    fun overviewText(o: JSONObject?): String? {
+        val blocks = o?.optJSONArray("text_blocks") ?: return null
+        val sb = StringBuilder()
+        for (i in 0 until blocks.length()) {
+            val b = blocks.optJSONObject(i) ?: continue
+            b.optString("snippet").takeIf { it.isNotBlank() }?.let { sb.append(it.trim()).append(if (it.trim().endsWith('.')) " " else ". ") }
+            b.optJSONArray("list")?.let { l ->
+                for (k in 0 until l.length()) {
+                    val it = l.optJSONObject(k) ?: continue
+                    val line = listOf(it.optString("title"), it.optString("snippet")).filter { s -> s.isNotBlank() }.joinToString(": ")
+                    if (line.isNotBlank()) sb.append(line.trim()).append(if (line.trim().endsWith('.')) " " else ". ")
+                }
+            }
+            if (sb.length > 900) break
+        }
+        return sb.toString().trim().ifBlank { null }
+    }
+
+    /** Cuadro de respuesta de Google: respuesta directa, el tiempo o el fragmento destacado. */
+    fun answerBoxText(b: JSONObject): String? {
+        if (b.has("temperature") && b.has("weather")) {
+            return listOfNotNull(b.optString("location").ifBlank { null }, b.optString("weather").ifBlank { null },
+                "${b.optString("temperature")} grados").joinToString(", ")
+        }
+        return listOf("answer", "result", "snippet").firstNotNullOfOrNull { k -> b.optString(k).takeIf { it.isNotBlank() } }
+            ?: b.optJSONArray("list")?.let { l -> (0 until minOf(4, l.length())).joinToString(", ") { l.optString(it) }.ifBlank { null } }
+    }
+
+    /** Resumen hablado de lo que ha dado Google, con Gemini sin búsqueda (lo barato). */
+    private fun summarize(q: String, facts: String, key: String, model: String): String? {
+        val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
+        for (m in listOf(model, FALLBACK_MODEL).distinct()) {
+            for (thinkingOff in listOf(true, false)) {
+                val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
+                if (r.text != null) return clean(r.text)
+                if (r.code != 400) break
+            }
+        }
+        return null
+    }
+
+    private fun getStrict(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8_000; c.readTimeout = 20_000
+        return try {
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val err = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                val msg = err?.let { runCatching { JSONObject(it).optString("error") }.getOrNull() }?.ifBlank { null }
+                serpError = "HTTP $code" + (msg?.let { ": ${it.take(100)}" } ?: "")
+                error(serpError!!)
+            }
+            c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
     }
 
     private fun prompt(q: String) =
@@ -66,9 +173,9 @@ object WebAnswer {
 
     private class Result(val code: Int, val text: String?, val error: String?)
 
-    private fun call(model: String, key: String, q: String, grounded: Boolean, thinkingOff: Boolean): Result {
+    private fun call(model: String, key: String, q: String, grounded: Boolean, thinkingOff: Boolean, raw: Boolean = false): Result {
         val body = JSONObject().apply {
-            put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt(q))))))
+            put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", if (raw) q else prompt(q))))))
             if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.3)

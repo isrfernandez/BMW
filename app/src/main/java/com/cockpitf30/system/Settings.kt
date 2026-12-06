@@ -76,6 +76,29 @@ class AppSettings(context: Context) {
         get() = prefs.getString("assistant_answer_key", null)?.takeIf { it.isNotBlank() }
         set(value) = prefs.edit().putString("assistant_answer_key", value?.trim()).apply()
 
+    /** Clave de SerpApi (resultados de Google) para «pregunta a Google». */
+    var assistantSerpKey: String?
+        get() = prefs.getString("assistant_serp_key", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("assistant_serp_key", value?.trim()).apply()
+
+    /** Tope de búsquedas de SerpApi al mes (el plan gratuito trae unas 100). */
+    var serpMonthlyCap: Int
+        get() = prefs.getInt("assistant_serp_cap", 100)
+        set(value) = prefs.edit().putInt("assistant_serp_cap", value.coerceIn(20, 5000)).apply()
+
+    val serpSearchesThisMonth: Int
+        get() = prefs.getInt(serpMonthKey(), 0)
+
+    fun addSerpSearch() {
+        val k = serpMonthKey()
+        prefs.edit().putInt(k, prefs.getInt(k, 0) + 1).apply()
+    }
+
+    private fun serpMonthKey(): String {
+        val c = java.util.Calendar.getInstance()
+        return "assistant_serp_used_%04d%02d".format(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1)
+    }
+
     /** Modelo de Gemini para las respuestas. */
     var assistantAnswerModel: String
         get() = prefs.getString("assistant_answer_model", null)?.takeIf { it.isNotBlank() } ?: com.cockpitf30.assistant.WebAnswer.DEFAULT_MODEL

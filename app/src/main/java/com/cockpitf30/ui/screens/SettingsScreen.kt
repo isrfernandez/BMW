@@ -398,6 +398,30 @@ private fun AssistantSettings() {
             } else "Guardada (…${answerKey!!.takeLast(4)}). Busca en Google y resume.") +
                 (com.cockpitf30.assistant.WebAnswer.lastError?.let { " Último error: $it" } ?: ""),
             if (answerKey == null) "Añadir" else "Cambiar") { editAnswerKey = true }
+        var serpKey by remember { mutableStateOf(settings.assistantSerpKey) }
+        var editSerpKey by remember { mutableStateOf(false) }
+        ActionRow("Clave de SerpApi",
+            (if (serpKey == null) "Resultados reales de Google (plan gratuito en serpapi.com, unas 100 búsquedas al mes)."
+            else "Guardada (…${serpKey!!.takeLast(4)}). Va primero; con clave de Gemini, Gemini lo resume.") +
+                (com.cockpitf30.assistant.WebAnswer.serpError?.let { " Último error: $it" } ?: ""),
+            if (serpKey == null) "Añadir" else "Cambiar") { editSerpKey = true }
+        if (serpKey != null) {
+            var serpCap by remember { mutableStateOf(settings.serpMonthlyCap) }
+            var serpUsed by remember { mutableStateOf(settings.serpSearchesThisMonth) }
+            LaunchedEffect(Unit) { while (true) { serpUsed = settings.serpSearchesThisMonth; kotlinx.coroutines.delay(3_000) } }
+            StepperRow("Búsquedas al mes", "Usadas $serpUsed este mes. Al llegar al tope, Gemini o Wikipedia hasta el mes siguiente.", "$serpCap",
+                onMinus = { serpCap = (serpCap - 20).coerceAtLeast(20); settings.serpMonthlyCap = serpCap },
+                onPlus = { serpCap = (serpCap + 20).coerceAtMost(5000); settings.serpMonthlyCap = serpCap })
+        }
+        if (editSerpKey) TextDialog("Clave de SerpApi", serpKey.orEmpty(), onDismiss = { editSerpKey = false }, keyboard = androidx.compose.ui.text.input.KeyboardType.Text) { v ->
+            val k = v.trim()
+            when {
+                k.isEmpty() -> { settings.assistantSerpKey = null; serpKey = null; editSerpKey = false; null }
+                !Regex("^[0-9a-fA-F]{40,80}$").matches(k) -> "No parece una clave de SerpApi (64 letras y números, en serpapi.com › API Key)."
+                else -> { settings.assistantSerpKey = k; serpKey = k; editSerpKey = false; assistant.testWebAnswer(ctx); null }
+            }
+        }
+        ActionRow("Tráfico", "«¿Hay atasco en la A-4?» lo contesta la DGT (gratis, sin clave; no cubre Cataluña ni el País Vasco).", "Probar") { assistant.testTraffic(ctx) }
         ActionRow("Probar", "Pregunta qué tiempo hará mañana en Chipiona y lee la respuesta.", "Probar") { assistant.testWebAnswer(ctx) }
         if (editAnswerKey) TextDialog("Clave de API de Gemini", answerKey.orEmpty(), onDismiss = { editAnswerKey = false }, keyboard = androidx.compose.ui.text.input.KeyboardType.Text) { v ->
             val k = v.trim()

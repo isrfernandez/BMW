@@ -401,6 +401,8 @@ object VoiceCommands {
             val q = t.substringAfter("google").trim()
             return Command.AskGoogle(q.ifEmpty { null })
         }
+        // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».
+        if (com.cockpitf30.nav.TrafficInfo.roadQuestion(t) != null) return Command.AskGoogle(t)
         // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
         Regex("\\b(gemini|chat ?gpt|chat ?g p t)\\b").find(t)?.takeIf { has("pregunta", "preguntale", "busca", "dile", "consulta") }?.let {
             return Command.AskGoogle(t.substring(it.range.last + 1).trim().ifEmpty { null })
