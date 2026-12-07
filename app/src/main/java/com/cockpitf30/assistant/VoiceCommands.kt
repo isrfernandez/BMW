@@ -159,8 +159,8 @@ object VoiceCommands {
      * todo lo demás para que cualquier frase no acabe forzada a «hola Athos».
      */
     val WAKE_GRAMMAR: String = listOf(
-        // Desde 1.0.28 basta con el nombre: «Athoox, pon la radio».
-        "athos", "atos", "a tos", "atox", "hatos",
+        // 1.0.50: otra vez solo con «hola» delante. El nombre suelto (1.0.28–1.0.49) o no se oía o
+        // saltaba sin querer: la gramática cerrada mete cualquier sonido parecido en «atos».
         "hola athos", "hola atos", "hola a tos", "ola atos", "ola a tos", "oye atos", "oye a tos",
         "hola actos", "hola altos", "hola a dos", "ola a dos", "hola datos", "hola gatos", "hola patos", "hola atox", "[unk]",
     ).joinToString(",", "[", "]") { "\"$it\"" }
@@ -283,7 +283,7 @@ object VoiceCommands {
      * delante puede ir en cualquier sitio y valen también las confusiones del modelo pequeño.
      * [solo] = false: solo con «hola» (activación por resultados parciales, más propensa a errores).
      */
-    fun afterWakeWord(text: String, solo: Boolean = true): String? {
+    fun afterWakeWord(text: String, solo: Boolean = false): String? {
         val words = normalize(text).split(' ').filter { it.isNotEmpty() && it != "unk" }
         for (i in words.indices) {
             if (words[i] !in HELLO) continue
@@ -398,7 +398,12 @@ object VoiceCommands {
         // «Pregúntale a Google…», «busca en Google…»: antes que todo lo demás («ideas para cenar»
         // acababa en restaurantes cercanos). Google Maps / el mapa no cuentan.
         if (has("google") && !has("maps", "mapa")) {
-            val q = t.substringAfter("google").trim()
+            val after = t.substringAfter("google").trim().removePrefix("si ").trim()
+            // «¿Cuántos habitantes tiene Cádiz? Búscalo en Google»: la pregunta va delante.
+            val before = t.substringBefore("google")
+                .replace(Regex("\\b(buscalo|busca|buscame|mira|miralo|consulta|consultalo|preguntale|pregunta|preguntaselo|dile)\\b( (eso|lo|esto))?( (en|a|al))?\\s*$"), "")
+                .replace(Regex("\\b(en|a|al)\\s*$"), "").trim()
+            val q = after.ifEmpty { before.takeIf { it.split(' ').size >= 2 }.orEmpty() }
             return Command.AskGoogle(q.ifEmpty { null })
         }
         // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».

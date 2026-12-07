@@ -31,3 +31,22 @@ class DestinationProgressTest {
         assertEquals("El Prado cierra a las 20:00 hoy.", WebAnswer.clean("**El Prado** cierra a las 20:00 hoy [1]."))
     }
 }
+
+class WebAnswerRelevanceTest {
+    @Test fun relevance() {
+        org.junit.Assert.assertTrue(WebAnswer.relevant("cuántos habitantes tiene Chipiona", "Chipiona tiene 19.000 habitantes", 0.5))
+        org.junit.Assert.assertFalse(WebAnswer.relevant("cuántos habitantes tiene Chipiona", "El faro de Cádiz es el más alto", 0.5))
+    }
+
+    @Test fun askGoogleQuestionBefore() {
+        val c = com.cockpitf30.assistant.VoiceCommands.parse("cuántos habitantes tiene Chipiona búscalo en Google")
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.AskGoogle("cuantos habitantes tiene chipiona"), c)
+        val d = com.cockpitf30.assistant.VoiceCommands.parse("pregúntale a Google qué altura tiene el faro de Chipiona")
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.AskGoogle("que altura tiene el faro de chipiona"), d)
+    }
+
+    @Test fun wakeNeedsHello() {
+        org.junit.Assert.assertNull(com.cockpitf30.assistant.VoiceCommands.afterWakeWord("athoox pon la radio"))
+        org.junit.Assert.assertEquals("pon la radio", com.cockpitf30.assistant.VoiceCommands.afterWakeWord("hola athoox pon la radio"))
+    }
+}

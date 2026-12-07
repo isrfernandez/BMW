@@ -86,7 +86,7 @@ object SettingsNav {
 
 enum class SettingsSection(val title: String, val hint: String) {
     DISPLAY("Pantalla e iluminación", "Modo diurno, tamaño de letra, Night y luz ambiente"),
-    ASSISTANT("Asistente de voz", "«Athoox», voz y personalidad"),
+    ASSISTANT("Asistente de voz", "«Hola Athoox», voz y personalidad"),
     USERS("Usuarios", "Conductores, sus preferencias y borrar"),
     DRIVING("Conducción", "Copiloto, briefing, resumen y cambio"),
     ALERTS("Avisos en ruta", "Radares, peligros, descanso, turismo, comer y dormir"),
@@ -235,9 +235,9 @@ private fun AssistantSettings() {
     val assistant = VoiceAssistant
     val voice by assistant.state.collectAsStateWithLifecycle()
 
-    SettingGroup("«Athoox»") {
+    SettingGroup("«Hola Athoox»") {
         var on by remember { mutableStateOf(settings.assistantEnabled) }
-        ToggleRow("Asistente de voz", "Escucha «Athoox» para pedir el tiempo, navegar, llamar, poner la radio…", on) {
+        ToggleRow("Asistente de voz", "Escucha «Hola Athoox» para pedir el tiempo, navegar, llamar, poner la radio…", on) {
             on = it; assistant.setEnabled(ctx, it)
         }
         var talks by remember { mutableStateOf(settings.assistantSpeaks) }
@@ -255,17 +255,17 @@ private fun AssistantSettings() {
             )
         }
         var over by remember { mutableStateOf(settings.assistantVoiceOver) }
-        ToggleRow("Callarse si le hablas encima (experimental)", "Desactivado, se corta con «Athoox», «para» o «cancela», tocando la tarjeta o con el botón de voz del volante. Activado, también al oír tu voz por encima de la suya, pero con los altavoces del coche puede cortarse sola.", over, enabled = on) {
+        ToggleRow("Callarse si le hablas encima (experimental)", "Desactivado, se corta con «Hola Athoox», «para» o «cancela», tocando la tarjeta o con el botón de voz del volante. Activado, también al oír tu voz por encima de la suya, pero con los altavoces del coche puede cortarse sola.", over, enabled = on) {
             over = it; settings.assistantVoiceOver = it; VoiceAssistant.restartListening(ctx)
         }
         var follow by remember { mutableStateOf(settings.assistantFollowUp) }
-        ToggleRow("Sigue escuchando tras responder", "Puedes decir «otra», «¿y mañana?» o «repite» sin volver a decir «Athoox».", follow, enabled = on) {
+        ToggleRow("Sigue escuchando tras responder", "Puedes decir «otra», «¿y mañana?» o «repite» sin volver a decir «Hola Athoox».", follow, enabled = on) {
             follow = it; settings.assistantFollowUp = it
         }
         if (follow) {
             var secs by remember { mutableStateOf(settings.assistantFollowSeconds) }
             val opts = listOf(3, 5, 8, 12)
-            ChoiceRow("Tiempo de escucha tras responder", "Lo que espera tu respuesta antes de volver a «Athoox». Si empiezas a hablar, espera a que acabes.", opts.map { "$it s" }, opts.indexOf(secs).let { if (it < 0) 1 else it }) {
+            ChoiceRow("Tiempo de escucha tras responder", "Lo que espera tu respuesta antes de volver a «Hola Athoox». Si empiezas a hablar, espera a que acabes.", opts.map { "$it s" }, opts.indexOf(secs).let { if (it < 0) 1 else it }) {
                 secs = opts[it]; settings.assistantFollowSeconds = secs
             }
         }
@@ -273,14 +273,14 @@ private fun AssistantSettings() {
         val hasGoogle = remember { assistant.googleAvailable() }
         ChoiceRow(
             "Entender las órdenes con",
-            if (hasGoogle) "Google entiende el habla normal mucho mejor (necesita conexión o el idioma descargado). «Athoox» lo sigue oyendo el reconocedor sin conexión."
+            if (hasGoogle) "Google entiende el habla normal mucho mejor (necesita conexión o el idioma descargado). «Hola Athoox» lo sigue oyendo el reconocedor sin conexión."
             else "Esta radio no tiene el reconocedor de Google: se usa el de sin conexión.",
             listOf("Google", "Sin conexión"), if (withGoogle && hasGoogle) 0 else 1,
         ) {
             withGoogle = it == 0; settings.commandsWithGoogle = withGoogle
         }
         var sens by remember { mutableStateOf(settings.wakeSensitivity) }
-        ChoiceRow("Sensibilidad al oír «Athoox»", "Alta lo oye mejor con ruido, pero salta más veces sin querer.", listOf("Baja", "Normal", "Alta"), 2 - sens) {
+        ChoiceRow("Sensibilidad al oír «Hola Athoox»", "Alta lo oye mejor con ruido, pero salta más veces sin querer.", listOf("Baja", "Normal", "Alta"), 2 - sens) {
             sens = 2 - it; settings.wakeSensitivity = sens
         }
     }
@@ -883,7 +883,7 @@ private fun MapsSettings() {
         }
         var listen by remember { mutableStateOf(settings.listenOutsideApp) }
         ToggleRow(
-            "«Athoox» también con Maps delante",
+            "«Hola Athoox» también con Maps delante",
             "El micrófono sigue abierto fuera de la app. Las preguntas se contestan sin quitar el mapa; «abre la radio» o «vuelve al inicio» traen la app.",
             listen,
         ) {

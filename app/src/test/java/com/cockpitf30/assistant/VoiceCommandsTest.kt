@@ -20,21 +20,15 @@ class VoiceCommandsTest {
     }
 
     @Test
-    fun theNameAloneWakesIt() {
-        assertEquals("", VoiceCommands.afterWakeWord("Athoox"))
-        assertEquals("", VoiceCommands.afterWakeWord("atos"))
-        assertEquals("pon la radio", VoiceCommands.afterWakeWord("Athoox, pon la radio"))
-        assertEquals("ajustes", VoiceCommands.afterWakeWord("a tos ajustes"))
-        assertEquals("rendimiento", VoiceCommands.afterWakeWord("[unk] atox rendimiento"))
-        // Las confusiones que son palabras normales no despiertan solas…
+    fun onlyHelloAthooxWakesIt() {
+        // 1.0.50: el nombre suelto ya no activa (no se oía o saltaba sin querer).
+        assertNull(VoiceCommands.afterWakeWord("Athoox"))
+        assertNull(VoiceCommands.afterWakeWord("Athoox, pon la radio"))
         assertNull(VoiceCommands.afterWakeWord("datos de viaje"))
-        assertNull(VoiceCommands.afterWakeWord("gatos"))
-        assertNull(VoiceCommands.afterWakeWord("altos"))
-        // …ni el nombre en mitad de una conversación.
         assertNull(VoiceCommands.afterWakeWord("le dije a atos que viniera"))
-        // Por parciales, solo con «hola».
-        assertNull(VoiceCommands.afterWakeWord("athos", solo = false))
-        assertEquals("", VoiceCommands.afterWakeWord("hola athos", solo = false))
+        assertEquals("", VoiceCommands.afterWakeWord("hola athos"))
+        assertEquals("pon la radio", VoiceCommands.afterWakeWord("hola a tos pon la radio"))
+        assertEquals("ajustes", VoiceCommands.afterWakeWord("oye atos ajustes"))
     }
 
     @Test

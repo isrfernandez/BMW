@@ -773,6 +773,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     LaunchedEffect(visible, resumed, light, videoBg) {
         val tv = texture[0]
         val base = if (light) android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(dayVideoMatrix(videoBg, 1f)) } else null
+        tv?.isOpaque = !light
         if (!visible || !resumed || tv == null) { tv?.setLayerPaint(base); glow.floatValue = 0f; return@LaunchedEffect }
         tv.setLayerPaint(base)
         val paint = android.graphics.Paint()
@@ -832,7 +833,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 R.raw.athoox_core, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
                 modifier = Modifier.fillMaxSize(), focus = CORE_FOCUS,
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
-                onView = { texture[0] = it },
+                onView = { texture[0] = it; it.isOpaque = !DriveModes.palette.light },
                 onFirstFrame = { firstFrame.value = true },
             )
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -873,7 +874,9 @@ internal fun dayVideoMatrix(bg: Color, k: Float): android.graphics.ColorMatrix {
         m[r * 5] = s * h[r][0]; m[r * 5 + 1] = s * h[r][1]; m[r * 5 + 2] = s * h[r][2]
         m[r * 5 + 4] = b[r]
     }
-    m[18] = 1f
+    // Opacidad según el brillo: lo oscuro del vídeo (su fondo azul noche, que en negativo salía más
+    // gris que la pantalla) queda transparente y se ve el fondo real; el cristal, opaco.
+    m[15] = 2.5f * 0.2126f; m[16] = 2.5f * 0.7152f; m[17] = 2.5f * 0.0722f; m[19] = -60f
     return android.graphics.ColorMatrix(m)
 }
 

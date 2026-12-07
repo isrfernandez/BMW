@@ -79,10 +79,16 @@ object WebAnswer {
         overviewText(overview)?.let { return it }
         o.optJSONObject("answer_box")?.let { box -> answerBoxText(box)?.let { return it } }
         o.optJSONObject("knowledge_graph")?.let { kg ->
-            kg.optString("description").takeIf { it.isNotBlank() }?.let { return (kg.optString("title").takeIf { t -> t.isNotBlank() }?.let { t -> "$t: " } ?: "") + it }
+            val title = kg.optString("title")
+            // Solo si la ficha es de lo que se ha preguntado (si no, hablaba de otra cosa).
+            kg.optString("description").takeIf { it.isNotBlank() && relevant(q, "$title $it", 0.5) }?.let { return (title.takeIf { t -> t.isNotBlank() }?.let { t -> "$t: " } ?: "") + it }
         }
         val organic = o.optJSONArray("organic_results") ?: return null
-        val snippets = (0 until minOf(3, organic.length())).mapNotNull { organic.optJSONObject(it)?.optString("snippet")?.takeIf { s -> s.isNotBlank() } }
+        // Resultados normales: solo los fragmentos que de verdad hablan de la pregunta, como mucho dos.
+        val snippets = (0 until minOf(4, organic.length())).mapNotNull { i ->
+            val r = organic.optJSONObject(i) ?: return@mapNotNull null
+            r.optString("snippet").takeIf { it.isNotBlank() && relevant(q, r.optString("title") + " " + it, 0.5) }
+        }.take(2)
         return snippets.joinToString(" ").ifBlank { null }
     }
 
@@ -234,8 +240,27 @@ object WebAnswer {
         val title = JSONObject(search).optJSONObject("query")?.optJSONArray("search")?.optJSONObject(0)?.optString("title")?.ifBlank { null } ?: return null
         val path = URLEncoder.encode(title.replace(' ', '_'), "UTF-8").replace("+", "%20")
         val json = get("https://es.wikipedia.org/api/rest_v1/page/summary/$path") ?: return null
-        val (_, extract, _) = Wiki.parseSummary(json) ?: return null
+        val (t, extract, _) = Wiki.parseSummary(json) ?: return null
+        // Wikipedia devuelve siempre algo: solo vale si el artículo es del tema preguntado.
+        if (!relevant(topic, t, 0.6) && !relevant(q, "$t ${extract.take(200)}", 0.7)) return null
         return Wiki.firstSentences(extract, 280)
+    }
+
+    private val STOP = setOf("el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "a", "en", "y", "o", "que", "como",
+        "cual", "cuales", "quien", "donde", "cuando", "cuanto", "cuantos", "cuanta", "cuantas", "es", "son", "fue", "hay", "se", "por",
+        "para", "con", "sin", "su", "sus", "lo", "le", "me", "mi", "tu", "dime", "sabes", "busca", "buscame", "google", "pregunta", "si", "no", "mas")
+
+    /** Palabras con contenido (sin tildes ni vacías). */
+    fun keywords(text: String): Set<String> = java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").split(Regex("[^a-z0-9]+")).filter { it.length > 2 && it !in STOP }.toSet()
+
+    /** ¿Habla [text] de la pregunta [q]? Al menos [share] de sus palabras clave aparecen (por raíz de 5 letras). */
+    fun relevant(q: String, text: String, share: Double): Boolean {
+        val k = keywords(q)
+        if (k.isEmpty()) return true
+        val t = keywords(text).map { it.take(5) }.toSet()
+        val hits = k.count { it.take(5) in t }
+        return hits >= kotlin.math.ceil(k.size * share).coerceAtLeast(1.0)
     }
 
     /** Quita el «qué es», «quién fue», «dime»… para buscar solo el tema. */

@@ -171,8 +171,10 @@ object VoiceAssistant {
      * no la corte.
      */
     private const val LONG_REPLY_CHARS = 180
-    private const val SHOUT_RATIO = 2.6f
-    private const val SHOUT_BLOCKS = 4
+    // 1.0.50: algo más fácil de cortar gritando (antes 2,6× y 4 bloques): si salta sin querer, como no
+    // dices nada, sigue sola a los pocos segundos.
+    private const val SHOUT_RATIO = 2.2f
+    private const val SHOUT_BLOCKS = 3
     /** Tiempo que debe mantenerse en el parcial una orden de interrupción para hacerle caso. */
     private const val BARGE_STABLE_MS = 700L
     /** Lo mismo para una orden de corte inconfundible («cancela», «detente»…), buscada en todo lo transcrito. */
@@ -2187,7 +2189,9 @@ object VoiceAssistant {
      * de Google como antes; en marcha se explica cómo pedirlo.
      */
     private fun askWeb(query: String?): String {
-        val q = query?.trim()
+        // «Búscalo en Google», «pregunta eso a Google»: lo último que preguntaste.
+        val q = query?.trim()?.takeUnless { VoiceCommands.normalize(it) in setOf("", "lo", "eso", "esto", "por favor", "eso por favor") }
+            ?: conversation.history().lastOrNull { it.heard != null && it.command !is Command.AskGoogle && it.heard.split(' ').size >= 3 }?.heard
         if (q.isNullOrBlank()) {
             val moving = (VehicleRepository.state.value.speedKmh ?: 0) > 5
             return if (!moving && canOpenGoogleAssistant(null)) {
@@ -2203,7 +2207,8 @@ object VoiceAssistant {
             logState("respuesta web (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
             sayLater(a?.text ?: "No he encontrado una respuesta clara a eso. Prueba a preguntarlo de otra forma.", seq)
         }
-        return "Lo busco, un momento."
+        // Se repite lo que se busca: si el reconocedor lo ha oído mal, lo sabes antes de la respuesta.
+        return "Busco: ${q.trimEnd('?', '.')}."
     }
 
     /** Pregunta con las claves de Ajustes (SerpApi con su tope mensual, Gemini, Wikipedia). Bloquea. */
