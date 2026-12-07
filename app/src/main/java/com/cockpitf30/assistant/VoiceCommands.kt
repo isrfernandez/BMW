@@ -54,6 +54,8 @@ sealed interface Command {
     data object Price : Command
     /** El tiempo de otro día: 1 = mañana, 2 = pasado mañana. */
     data class WeatherDay(val offset: Int) : Command
+    /** «¿Qué tiempo hace en Sevilla?», «¿llueve mañana en Cádiz?»: el tiempo de otro sitio. */
+    data class WeatherAt(val place: String, val offset: Int) : Command
     /** «Me llamo Israel». */
     data class SetName(val name: String, val confirmed: Boolean = false) : Command
     /** «¿Cómo me llamo?». */
@@ -497,6 +499,7 @@ object VoiceCommands {
         if (has("callate", "silencio", "no hables", "deja de hablar")) return Command.Quiet
         if (Regex("^(?:llevame|llevanos|vamos|ve|navega|ir|guiame)(?: (?:alli|ahi|alla|hasta alli|hacia alli|para alla|a ella|a esa))?$").matches(t)) return Command.GoThere
         if (!has("google") && has("cuanto cuesta", "precio", "a cuanto esta", "cuanto vale", "a como esta")) return Command.Price
+        if (!has("google")) weatherAt(t, ::has)?.let { return it }
         if (has("manana") && !has("google")) {
             if (has(*WEATHER_WORDS) || t.matches(Regex("^(?:y )?(?:para )?(?:pasado )?manana$"))) return Command.WeatherDay(if (has("pasado manana")) 2 else 1)
         }
@@ -620,6 +623,20 @@ object VoiceCommands {
         val rest = t.replace(Regex("^.*?\\b(?:radio|emisora|frecuencia)\\b"), "")
             .replace(Regex("^(?: (?:de|del|en|la|el|por favor|fm|por internet))+"), "").replace("por favor", "").trim()
         return Command.RadioPlay(rest.ifBlank { null })
+    }
+
+    private val NOT_A_PLACE = setOf("el coche", "coche", "casa", "mi casa", "aqui", "la calle", "la ruta", "ruta", "el camino", "camino", "el destino",
+        "destino", "la carretera", "carretera", "el exterior", "la zona", "esta zona", "el interior", "grados", "la sombra", "el sol")
+
+    /** El tiempo de un sitio nombrado: palabra del tiempo + «en <sitio>» (y quizá «mañana»). */
+    fun weatherAt(t: String, has: (Array<out String>) -> Boolean): Command.WeatherAt? {
+        if (!has(WEATHER_WORDS)) return null
+        val m = Regex("""\ben ((?:el |la |los |las )?[a-zñ]+(?: (?:de |del |la |el |de la )?[a-zñ]+){0,3}?)(?: (hoy|ahora|manana|pasado manana|esta tarde|esta noche|este fin de semana|el fin de semana))?$""").find(t) ?: return null
+        val place = m.groupValues[1].trim()
+        if (place in NOT_A_PLACE || place.split(' ').any { it in setOf("grados", "lluvia", "tiempo", "manana", "hoy") }) return null
+        val day = m.groupValues[2]
+        val offset = when { day == "pasado manana" -> 2; day == "manana" || has(arrayOf("manana")) && !has(arrayOf("esta manana")) -> 1; else -> 0 }
+        return Command.WeatherAt(place, offset)
     }
 
     private val WEATHER_WORDS = arrayOf("tiempo", "temperatura", "llover", "llueve", "lluvia", "clima", "frio", "calor", "sol", "nieve", "nevar", "grados")

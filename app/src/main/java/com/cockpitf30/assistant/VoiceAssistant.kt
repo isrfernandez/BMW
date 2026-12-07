@@ -1828,6 +1828,7 @@ object VoiceAssistant {
         Command.Presence -> Silence.presenceReply(now, clock(Silence.until.value))
         is Command.Station -> station(c, now)
         is Command.WeatherDay -> weatherDay(c.offset)
+        is Command.WeatherAt -> weatherAt(c)
         is Command.Humor -> {
             val level = settings().assistantHumor
             if (c.set == null && c.delta == 0) {
@@ -1961,6 +1962,29 @@ object VoiceAssistant {
                 joke("Vamos a ${s.brand}, en ${place(s)}", "station.go")
             }
         }
+    }
+
+    /** El tiempo de un sitio nombrado: se consulta aparte (la pantalla sigue con su localidad). */
+    private fun weatherAt(c: Command.WeatherAt): String {
+        val seq = hushSeq
+        val es = Locale("es", "ES")
+        scope.launch {
+            val got = runCatching { WeatherRepository.forecastFor(c.place) }.getOrNull()
+            val text = if (got == null) "No encuentro el tiempo de ${c.place}." else {
+                val (place, f) = got
+                val d = f.days.getOrNull(c.offset)
+                when {
+                    c.offset == 0 -> "En ${place.name}, ${f.tempC} grados y ${wmoCondition(f.code).text.lowercase(es)}" +
+                        (d?.let { ". Hoy entre ${it.minC} y ${it.maxC}" } ?: "") +
+                        (d?.precipProbMax?.takeIf { it >= 30 }?.let { ". Probabilidad de lluvia del $it por ciento" } ?: "")
+                    d == null -> "No tengo previsión de ${place.name} para ese día."
+                    else -> (if (c.offset == 1) "Mañana" else "Pasado mañana") + " en ${place.name}, ${wmoCondition(d.code).text.lowercase(es)}, entre ${d.minC} y ${d.maxC} grados" +
+                        (d.precipProbMax?.takeIf { it >= 30 }?.let { ". Probabilidad de lluvia del $it por ciento" } ?: "")
+                }
+            }
+            sayLater(text, seq)
+        }
+        return "Miro el tiempo en ${c.place.split(' ').joinToString(" ") { w -> if (w.length > 3) w.replaceFirstChar { it.uppercase() } else w }}."
     }
 
     private fun weatherDay(offset: Int): String {

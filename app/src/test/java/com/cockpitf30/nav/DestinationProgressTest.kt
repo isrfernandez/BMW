@@ -50,3 +50,15 @@ class WebAnswerRelevanceTest {
         org.junit.Assert.assertEquals("pon la radio", com.cockpitf30.assistant.VoiceCommands.afterWakeWord("hola athoox pon la radio"))
     }
 }
+
+class WeatherAtTest {
+    private fun p(t: String) = com.cockpitf30.assistant.VoiceCommands.parse(t)
+    @Test fun places() {
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.WeatherAt("sevilla", 0), p("qué tiempo hace en Sevilla"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.WeatherAt("cadiz", 1), p("va a llover mañana en Cádiz"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.WeatherAt("alcala de guadaira", 0), p("qué temperatura hace en Alcalá de Guadaíra"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.WeatherAt("madrid", 1), p("qué tiempo hará en Madrid mañana"))
+        org.junit.Assert.assertTrue(p("qué tiempo hace") !is com.cockpitf30.assistant.Command.WeatherAt)
+        org.junit.Assert.assertTrue(p("hace frío en el coche") !is com.cockpitf30.assistant.Command.WeatherAt)
+    }
+}
