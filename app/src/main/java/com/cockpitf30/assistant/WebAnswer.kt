@@ -86,6 +86,7 @@ object WebAnswer {
     private fun groundings(m: String) = if ((noGroundingUntil[m] ?: 0L) > System.currentTimeMillis()) listOf(false) else listOf(true, false)
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
     private const val GEMINI_DEADLINE_MS = 14_000L
+    private const val MAX_CALLS = 3
 
 
     /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
@@ -230,7 +231,7 @@ object WebAnswer {
 
     private fun gemini(q: String, key: String, model: String): String? {
         val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0
+        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0; var spent = 0
         models@ while (queue.isNotEmpty()) {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
@@ -238,7 +239,10 @@ object WebAnswer {
             for (grounded in groundings(m)) {
                 for (thinkingOff in budgets(m)) {
                     if (System.currentTimeMillis() > until) return null
+                    // Cada llamada gasta cupo: como mucho 3 por pregunta (los 404 no cuentan, no gastan).
+                    if (spent >= MAX_CALLS) return null
                     val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
+                    if (r.code != 404) spent++
                     if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
                     lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
                     // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
