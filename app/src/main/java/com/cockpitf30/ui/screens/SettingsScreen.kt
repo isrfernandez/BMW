@@ -178,6 +178,7 @@ fun SettingsScreen(onOpen: (Screen) -> Unit = {}, initialSection: SettingsSectio
 private fun DisplaySettings() {
     val ctx = LocalContext.current
     val settings = remember { AppSettings(ctx) }
+    PanelSettings()
     SettingGroup("Modo de conducción") {
         ChoiceRow(
             "Colores de la pantalla",
@@ -1029,6 +1030,51 @@ private fun RadioSlimSettings() {
         }
         message?.let { Hint(it) }
         Hint("Los launchers alternativos y las herramientas de MediaTek no los gestiona la radio: esos solo se quitan por ADB desde el PC.")
+    }
+}
+
+/**
+ * Brillo, contraste y color del panel (los del menú oculto de fábrica), a través del servicio del
+ * coche. Solo se mueven alrededor del valor de fábrica y se pueden restaurar.
+ */
+@Composable
+private fun PanelSettings() {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var states by remember { mutableStateOf<List<com.cockpitf30.system.PanelTuning.State>?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    suspend fun reload() {
+        states = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.states(ctx) }
+    }
+    LaunchedEffect(Unit) { reload() }
+    fun change(st: com.cockpitf30.system.PanelTuning.State, value: Int) {
+        if (value < st.min || value > st.max) { message = "${st.item.label}: es el límite (no se aleja más del valor de fábrica)."; return }
+        scope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.set(ctx, st, value) }
+            message = if (ok) null else "La radio no ha aceptado el cambio de ${st.item.label}."
+            reload()
+        }
+    }
+    SettingGroup("Panel de la pantalla") {
+        val list = states
+        when {
+            list == null -> Hint("Leyendo los ajustes del panel…")
+            list.isEmpty() -> Hint("Esta radio no deja leer el brillo ni el contraste del panel desde fuera (servicio del coche no disponible).")
+            else -> {
+                list.forEach { st ->
+                    StepperRow(st.item.label, st.item.note + " Fábrica: ${st.original}.", "${st.value}",
+                        onMinus = { change(st, st.value - st.step) }, onPlus = { change(st, st.value + st.step) })
+                }
+                ActionRow("Valores de fábrica", "Deja brillo, contraste y color como venían.", "Restaurar") {
+                    scope.launch {
+                        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.restore(ctx) }
+                        message = "Restaurados $n ajustes."
+                        reload()
+                    }
+                }
+            }
+        }
+        message?.let { Hint(it) }
     }
 }
 

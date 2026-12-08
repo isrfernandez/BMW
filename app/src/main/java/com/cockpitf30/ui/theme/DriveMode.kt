@@ -35,9 +35,11 @@ data class ModePalette(
     val dim: Float,
     /** Tema diurno: fondos claros y letra oscura, para leer a pleno sol. */
     val light: Boolean = false,
-    val background: Color = Color(0xFF0B0C10),
-    val surface: Color = Color(0xFF121212),
-    val surfaceHigh: Color = Color(0xFF1C1F26),
+    // Gris carbón y no negro: en el IPS de la radio el negro puro se ve gris azulado por la fuga de
+    // luz; un carbón muy oscuro con letra blanca engaña al ojo y da más profundidad.
+    val background: Color = Color(0xFF121316),
+    val surface: Color = Color(0xFF181A1F),
+    val surfaceHigh: Color = Color(0xFF22252C),
     val track: Color = Color(0xFF262B33),
     /** Color base de líneas, rayas y bordes finos (se usa con transparencia). */
     val ink: Color = Color.White,
@@ -84,7 +86,7 @@ object DriveModes {
         blue = Color(0xFF1C69D8), blueLight = Color(0xFF4FA3FF),
         copperDark = Color(0xFF4A2412), copper = Color(0xFFC0764A), copperLight = Color(0xFFF2BC96),
         steelDark = Color(0xFF16263A), steel = Color(0xFF6D90B5), steelLight = Color(0xFFC3D7EC),
-        text = Color(0xFFFFFFFF), textDim = Color(0xFFA7AFBA), tint = null, dim = 0f,
+        text = Color(0xFFFFFFFF), textDim = Color(0xFFB6BEC9), tint = null, dim = 0f,
     )
 
     /** Rojo intenso con titanio en lugar del cobre, como un M. */
@@ -97,7 +99,8 @@ object DriveModes {
 
     /** Ámbar de los cuadros clásicos de BMW, con bronce, y todo un poco más apagado. */
     val NIGHT_PALETTE = ModePalette(
-        blue = Color(0xFFD9820A), blueLight = Color(0xFFFFB238),
+        // Ámbar-naranja de los cuadros de BMW (#FF6B00).
+        blue = Color(0xFFFF6B00), blueLight = Color(0xFFFF9A40),
         copperDark = Color(0xFF33200C), copper = Color(0xFF9C6A34), copperLight = Color(0xFFE8C08C),
         steelDark = Color(0xFF3A2608), steel = Color(0xFFD08A2A), steelLight = Color(0xFFFFD9A0),
         text = Color(0xFFFFF1DC), textDim = Color(0xFFC2B096), tint = Color(0xFFFF9A10), dim = 0.18f,
@@ -130,7 +133,7 @@ object DriveModes {
             background = Color(0xFFF4F5F7), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFFFFFFF),
             track = Color(0xFFE2E4E8),
         )
-        else -> p.copy(background = Color(0xFF0A0A0C), surface = Color(0xFF16181D), surfaceHigh = Color(0xFF1E2128))
+        else -> p.copy(background = Color(0xFF121212), surface = Color(0xFF16181D), surfaceHigh = Color(0xFF1E2128))
     }
 
     /** Diseño del Inicio elegido en Ajustes. */
@@ -169,8 +172,20 @@ object DriveModes {
             // Al hacerse de día se olvida que el conductor quitó Night: el próximo anochecer vuelve solo.
             if (!value) nightOverridden = false
             darkState = value
+            darkDecided = true
         }
     private var darkState by mutableStateOf(false)
+    private var darkDecided = false
+    private var appContext: Context? = null
+    private var savedLat = Double.NaN
+    private var savedLon = Double.NaN
+
+    /** Última posición conocida, guardada para saber al arrancar si es de noche antes de tener GPS. */
+    fun rememberPlace(lat: Double, lon: Double) {
+        if (!savedLat.isNaN() && Math.abs(lat - savedLat) < 0.2 && Math.abs(lon - savedLon) < 0.2) return
+        savedLat = lat; savedLon = lon
+        appContext?.let { prefs(it).edit().putFloat(KEY_LAT, lat.toFloat()).putFloat(KEY_LON, lon.toFloat()).apply() }
+    }
 
     /** El conductor eligió Normal estando oscuro: manda él hasta que vuelva a haber luz y oscuridad. */
     private var nightOverridden by mutableStateOf(false)
@@ -262,6 +277,18 @@ object DriveModes {
         textSize = runCatching { TextSize.valueOf(prefs.getString(KEY_TEXT_SIZE, null) ?: "") }.getOrDefault(TextSize.LARGE)
         homeLayout = runCatching { HomeLayout.valueOf(prefs.getString(KEY_HOME_LAYOUT, null) ?: "") }.getOrDefault(HomeLayout.CLASSIC)
         uiStyle = runCatching { UiStyle.valueOf(prefs.getString(KEY_UI_STYLE, null) ?: "") }.getOrDefault(UiStyle.ATHOOX)
+        appContext = context.applicationContext
+        // Arrancar ya en el tema que toca: antes empezaba siempre claro (aún no se sabía si era de
+        // noche) y a los pocos segundos pasaba a oscuro. Se calcula con la última posición guardada
+        // (o el centro de España) y la hora; luego el detector manda.
+        if (!darkDecided) {
+            savedLat = prefs.getFloat(KEY_LAT, Float.NaN).toDouble()
+            savedLon = prefs.getFloat(KEY_LON, Float.NaN).toDouble()
+            val lat = savedLat.takeUnless { it.isNaN() } ?: 40.4
+            val lon = savedLon.takeUnless { it.isNaN() } ?: -3.7
+            darkState = runCatching { NightDetector.sunElevation(lat, lon, java.time.ZonedDateTime.now()) < NightDetector.SUN_DARK_DEG }.getOrDefault(false)
+            darkDecided = true
+        }
     }
 
     fun select(context: Context?, mode: DriveMode) {
@@ -292,4 +319,6 @@ object DriveModes {
     private const val KEY_TEXT_SIZE = "text_size"
     private const val KEY_UI_STYLE = "ui_style"
     private const val KEY_HOME_LAYOUT = "home_layout"
+    private const val KEY_LAT = "night_lat"
+    private const val KEY_LON = "night_lon"
 }

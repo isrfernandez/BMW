@@ -769,10 +769,14 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     // (lo de los modos oscuros de las webs): el negro pasa a ser el fondo claro de la pantalla y el
     // cristal se ve como un dibujo azul oscuro, con su mismo matiz.
     val light = DriveModes.palette.light
-    val videoBg = if (light) DriveModes.palette.background else Color.Black
+    // De noche el negro del vídeo se sube al gris carbón del fondo (si no, se vería un rectángulo negro).
+    val videoBg = DriveModes.palette.background
     LaunchedEffect(visible, resumed, light, videoBg) {
         val tv = texture[0]
-        val base = if (light) android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(dayVideoMatrix(videoBg, 1f)) } else null
+        val lift = liftMatrix(videoBg)
+        val base = android.graphics.Paint().apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(if (light) dayVideoMatrix(videoBg, 1f) else lift)
+        }
         tv?.isOpaque = !light
         if (!visible || !resumed || tv == null) { tv?.setLayerPaint(base); glow.floatValue = 0f; return@LaunchedEffect }
         tv.setLayerPaint(base)
@@ -812,6 +816,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                     0f, 0f, k * 1.08f, 0f, 44f * shown,
                     0f, 0f, 0f, 1f, 0f,
                 ))
+                cm.postConcat(lift)
                 paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
                 tv.setLayerPaint(paint)
             }
@@ -860,6 +865,17 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
  * escalado para que el negro del vídeo quede exactamente del color de fondo [bg]. [k] > 1 acentúa
  * el dibujo (al hablar).
  */
+/** Sube el negro del vídeo a [bg] sin tocar el blanco: c' = c·(1 − bg) + bg. */
+internal fun liftMatrix(bg: Color): android.graphics.ColorMatrix {
+    val b = floatArrayOf(bg.red * 255f, bg.green * 255f, bg.blue * 255f)
+    return android.graphics.ColorMatrix(floatArrayOf(
+        1f - b[0] / 255f, 0f, 0f, 0f, b[0],
+        0f, 1f - b[1] / 255f, 0f, 0f, b[1],
+        0f, 0f, 1f - b[2] / 255f, 0f, b[2],
+        0f, 0f, 0f, 1f, 0f,
+    ))
+}
+
 internal fun dayVideoMatrix(bg: Color, k: Float): android.graphics.ColorMatrix {
     // Giro de tono de 180° (W3C, cos = -1, sin = 0); cada fila suma 1.
     val h = arrayOf(
