@@ -64,10 +64,12 @@ class WeatherAtTest {
 }
 
 class InfoAboutTest {
-    @Test fun infoAbout() {
-        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.AskGoogle("el everest"), com.cockpitf30.assistant.VoiceCommands.parse("información del Everest").let { if (it is com.cockpitf30.assistant.Command.AskGoogle) com.cockpitf30.assistant.Command.AskGoogle("el " + it.query!!.removePrefix("el ")) else it })
-        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.AskGoogle("cervantes"), com.cockpitf30.assistant.VoiceCommands.parse("háblame de Cervantes"))
-        org.junit.Assert.assertTrue(com.cockpitf30.assistant.VoiceCommands.parse("háblame de eso") !is com.cockpitf30.assistant.Command.AskGoogle)
+    @Test fun infoAboutOffersSearch() {
+        val c = com.cockpitf30.assistant.VoiceCommands.parse("información del Everest")
+        org.junit.Assert.assertTrue(c.toString(), c is com.cockpitf30.assistant.Command.InfoAbout && c.topic.endsWith("everest"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.InfoAbout("cervantes"), com.cockpitf30.assistant.VoiceCommands.parse("háblame de Cervantes"))
+        org.junit.Assert.assertTrue(com.cockpitf30.assistant.VoiceCommands.parse("háblame de eso") !is com.cockpitf30.assistant.Command.InfoAbout)
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.Chat("talkative"), com.cockpitf30.assistant.VoiceCommands.parse("hoy estás muy callado"))
     }
 }
 
@@ -81,5 +83,16 @@ class GeminiModelsTest {
             {"name":"models/gemini-3.8-flash-tts","supportedGenerationMethods":["generateContent"]},
             {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}""")
         org.junit.Assert.assertEquals(listOf("gemini-3.9-flash-preview-05", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.8-flash-lite"), com.cockpitf30.assistant.WebAnswer.flashModels(j))
+    }
+}
+
+class LocalChatTest {
+    @Test fun moreLocalChat() {
+        fun p(s: String) = com.cockpitf30.assistant.VoiceCommands.parse(s)
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.Chat("rivals"), p("eres mejor que Alexa"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.Chat("weather.chat"), p("me congelo"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.Chat("longtrip"), p("se me está haciendo largo"))
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.Chat("fear"), p("tienes miedo"))
+        org.junit.Assert.assertTrue(p("pregunta a Gemini quién ganó") is com.cockpitf30.assistant.Command.AskGoogle)
     }
 }

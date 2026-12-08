@@ -87,8 +87,6 @@ object WebAnswer {
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
     private const val GEMINI_DEADLINE_MS = 14_000L
 
-    /** Prepara la lista de modelos en segundo plano (al arrancar o al guardar la clave), para no esperarla al preguntar. */
-    fun warmUp(key: String?) { if (key != null) Thread { runCatching { available(key) } }.start() }
 
     /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
     private fun busy(code: Int) = code == 404 || code == 429 || code in 500..599
@@ -293,75 +291,6 @@ object WebAnswer {
         } finally { c.disconnect() }
     }
 
-    /**
-     * Charla libre con Gemini (si hay clave): lo que no es una orden ni una pregunta que se sepa
-     * contestar. [history] = turnos anteriores (conductor, Athoox); [context] = datos del momento
-     * (hora, sitio, velocidad…). Con búsqueda de Google por si pregunta algo actual. Bloquea.
-     */
-    fun chat(text: String, history: List<Pair<String?, String>>, context: String, persona: String, key: String, model: String = DEFAULT_MODEL): String? {
-        val system = persona + "\n" + context
-        val contents = JSONArray()
-        for ((heard, reply) in history.takeLast(6)) {
-            heard?.takeIf { it.isNotBlank() }?.let { contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", it)))) }
-            contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", reply))))
-        }
-        contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
-        val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0
-        models@ while (queue.isNotEmpty()) {
-            val m = queue.removeFirst()
-            if (m in gone || !tried.add(m)) continue
-            for (grounded in groundings(m)) {
-                for (thinkingOff in budgets(m)) {
-                    if (System.currentTimeMillis() > until) return null
-                    val body = JSONObject().apply {
-                        put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-                        put("contents", contents)
-                        if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                        put("generationConfig", JSONObject().apply {
-                            put("temperature", 0.8)
-                            put("maxOutputTokens", 300)
-                            if (thinkingOff) put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        })
-                    }
-                    val r = runCatching { post(m, key, body) }.getOrElse { Result(0, null, it.message) }
-                    if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
-                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
-                    // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
-                    if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
-                    if (r.code == 0) return null
-                    // 429 con búsqueda: suele ser el cupo de «búsqueda de Google», aparte; se prueba el mismo modelo sin ella.
-                    if (r.code == 429 && grounded) { noGroundingUntil[m] = System.currentTimeMillis() + 3600_000L; break }
-                    // Cada intento gasta cupo por minuto: tras tres 429 se deja Gemini (pasa a SerpApi/Wikipedia).
-                    if (r.code == 429 && ++quota429 >= 3) return null
-                    if (busy(r.code)) continue@models
-                    if (r.code == 400 && thinkingOff) { noBudget += m; continue }
-                    if ((r.code == 401 || r.code == 403) && !grounded) return null
-                    break
-                }
-            }
-        }
-        return null
-    }
-
-    private fun post(model: String, key: String, body: JSONObject): Result {
-        val c = URL("$ENDPOINT$model:generateContent").openConnection() as HttpURLConnection
-        c.connectTimeout = 6_000; c.readTimeout = 12_000
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        c.setRequestProperty("x-goog-api-key", key)
-        return try {
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = c.responseCode
-            if (code !in 200..299) {
-                val err = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
-                val msg = err?.let { runCatching { JSONObject(it).optJSONObject("error")?.optString("message") }.getOrNull() }
-                return Result(code, null, msg)
-            }
-            Result(code, parse(c.inputStream.bufferedReader().use { it.readText() }), null)
-        } finally { c.disconnect() }
-    }
 
     /** Texto de la primera respuesta de generateContent. */
     fun parse(json: String): String? {

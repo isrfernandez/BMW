@@ -21,6 +21,8 @@ sealed interface Command {
     data object Intro : Command
     /** «Pregunta a Google …»: se le pasa la pregunta (o nada para abrir el asistente de Google). */
     data class AskGoogle(val query: String?) : Command
+    /** «Información del Everest», «háblame de Cervantes»: no lo sabe de memoria, ofrece buscarlo. */
+    data class InfoAbout(val topic: String) : Command
     data object Help : Command
     /** «Humor al 60 por ciento» ([set]), «sube/baja el humor» ([delta]) o «¿qué humor tienes?» (nada). */
     data class Humor(val set: Int? = null, val delta: Int = 0) : Command
@@ -412,7 +414,7 @@ object VoiceCommands {
         Regex("^(?:dame |busca |buscame )?(?:informacion|info|datos) (?:de|del|sobre|acerca de) (.+)$|^(?:hablame|cuentame|que sabes|sabes algo) (?:de|del|sobre|acerca de) (.+)$")
             .find(t)?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).trim() }
             ?.takeIf { it.isNotBlank() && it.split(' ').first() !in setOf("eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "viaje", "la ruta", "el coche") && it !in setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui") }
-            ?.let { return Command.AskGoogle(it) }
+            ?.let { return Command.InfoAbout(it) }
         // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».
         if (com.cockpitf30.nav.TrafficInfo.roadQuestion(t) != null) return Command.AskGoogle(t)
         // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
@@ -701,6 +703,17 @@ object VoiceCommands {
             h("hablador", "habladora", "muy callado", "muy callada", "estas callado", "estas callada", "que callado", "que callada", "no dices nada", "no hablas", "no me hablas",
                 "dame conversacion", "dame charla", "dame palique", "charla conmigo", "habla conmigo", "hablemos", "vamos a hablar", "conversa conmigo", "di algo", "poco hablador",
                 "no tienes ganas de hablar", "estas muy serio", "estas muy seria", "que serio estas", "que seria estas", "estas mudo", "te ha comido la lengua") || t == "hablame" -> "talkative"
+            // Más charla propia (sin Internet): comparaciones, el tiempo que hace, secretos, sueños…
+            h("siri", "alexa", "chatgpt", "chat gpt", "gemini", "cortana", "otro asistente", "otros asistentes") && !h("pregunta", "preguntale", "busca") -> "rivals"
+            h("que calor", "hace un calor", "menudo calor", "vaya calor", "me aso", "que frio", "hace un frio", "menudo frio", "vaya frio", "me congelo", "que dia mas feo", "que dia mas bonito", "vaya dia hace") -> "weather.chat"
+            h("un secreto", "tus secretos", "tienes secretos") -> "secret"
+            h("suenas", "que sueñas", "tienes suenos", "tu sueno", "que te gustaria ser", "que te gustaria hacer") -> "dream"
+            h("tienes miedo", "que te da miedo", "a que le tienes miedo", "te asusta") -> "fear"
+            h("me has echado de menos", "me echabas de menos", "me echas de menos", "te acuerdas de mi") -> "miss"
+            h("futbol", "el madrid", "el barca", "el atleti", "el betis", "el sevilla", "de que equipo eres", "partido de hoy") -> "football"
+            h("que hacemos", "que plan", "algun plan", "planes para", "el fin de semana", "el finde") && !h("ruta", "navega", "llevame") -> "plans"
+            h("se me esta haciendo largo", "se esta haciendo largo", "que largo", "no llegamos nunca", "esto no se acaba", "que pesadez de viaje") -> "longtrip"
+            h("eres listo", "eres inteligente", "eres tonto o que", "sabes mucho", "lo sabes todo") -> "smart"
             h("adivinanza", "acertijo", "adivina adivinanza") -> "riddle"
             h("refran", "refranes", "dicho popular", "frase celebre", "una cita", "una frase bonita", "frase motivadora", "frase del dia") -> "saying"
             h("preguntame algo", "hazme una pregunta", "pregunta algo", "preguntame lo que quieras", "preguntame tu") -> "question"
