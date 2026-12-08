@@ -56,8 +56,16 @@ object Cockpit {
     val Ok = Color(0xFF3DDC97)
 
     /** Efecto cristal de las tarjetas: blanco casi transparente y borde muy fino. */
-    val Glass: Color get() = if (Light) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.05f)
-    val GlassBorder: Color get() = if (Light) Ink.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f)
+    val Glass: Color get() = when {
+        DriveModes.idriveStyle -> if (Light) Color.White else Surface.copy(alpha = 0.85f)
+        Light -> Color.White.copy(alpha = 0.85f)
+        else -> Color.White.copy(alpha = 0.05f)
+    }
+    val GlassBorder: Color get() = when {
+        DriveModes.idriveStyle && Light -> Color(0xFFE2E4E8)
+        Light -> Ink.copy(alpha = 0.18f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
 
     /** Cobre metalizado y azul acero suave: acentos del menú lateral y de los marcadores. */
     val CopperDark: Color get() = DriveModes.palette.copperDark
@@ -96,6 +104,28 @@ private fun style(size: Int, weight: FontWeight, spacing: Float = 0f, family: Fo
         fontFeatureSettings = if (family == Saira) "tnum" else null,
     )
 
+/**
+ * Estilo iDrive limpio (skill bmw-ui): títulos en Inter ligera/regular con 0,02 em de aire entre
+ * letras, cifras Saira en seminegrita tabular. Los rótulos y el cuerpo siguen igual (≥ 15 sp).
+ */
+private val idriveTypography = Typography(
+    displayLarge = style(96, FontWeight.SemiBold, -1f, Saira),
+    displayMedium = style(64, FontWeight.SemiBold, 0f, Saira),
+    displaySmall = style(44, FontWeight.SemiBold, 0f, Saira),
+    headlineSmall = style(26, FontWeight.Normal, 0.5f),
+    titleLarge = style(24, FontWeight.Normal, 0.5f),
+    titleMedium = style(20, FontWeight.Normal, 0.4f),
+    bodyLarge = style(18, FontWeight.Normal),
+    bodyMedium = style(17, FontWeight.Normal),
+    labelLarge = style(16, FontWeight.Medium, 1.2f),
+    labelMedium = style(15, FontWeight.Medium, 0.4f),
+    headlineLarge = style(32, FontWeight.Light, 0.6f),
+    headlineMedium = style(28, FontWeight.Light, 0.6f),
+    titleSmall = style(17, FontWeight.Medium, 0.3f),
+    bodySmall = style(15, FontWeight.Normal),
+    labelSmall = style(15, FontWeight.Medium, 0.3f),
+)
+
 private val typography = Typography(
     // Los estilos display son para cifras grandes: van en Saira.
     displayLarge = style(96, FontWeight.Light, -1f, Saira),
@@ -109,6 +139,13 @@ private val typography = Typography(
     // Rótulos un poco más grandes y gruesos que antes: eran los que peor se leían conduciendo.
     labelLarge = style(16, FontWeight.SemiBold, 1.2f),
     labelMedium = style(15, FontWeight.SemiBold, 0.4f),
+    // Sin definir, estos roles caían en Roboto con los tamaños de Material (11–14 sp): ilegibles
+    // conduciendo. Ninguno baja de 15 sp (regla de DESIGN.md).
+    headlineLarge = style(32, FontWeight.SemiBold),
+    headlineMedium = style(28, FontWeight.SemiBold),
+    titleSmall = style(17, FontWeight.SemiBold, 0.2f),
+    bodySmall = style(15, FontWeight.Normal),
+    labelSmall = style(15, FontWeight.Medium, 0.3f),
 )
 
 @Composable
@@ -126,7 +163,7 @@ fun CockpitTheme(content: @Composable () -> Unit) {
             onSurface = Cockpit.Text,
             error = Cockpit.Alert,
         )),
-        typography = typography,
+        typography = if (DriveModes.idriveStyle) idriveTypography else typography,
     ) {
         // Sin Surface en la raíz, el Text sin color heredaría negro: lo fijamos aquí para toda la app.
         CompositionLocalProvider(LocalContentColor provides Cockpit.Text) {

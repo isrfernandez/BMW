@@ -18,7 +18,7 @@ import kotlin.math.sin
  */
 object NightDetector {
     /** Sol más bajo que esto (grados): ya es de noche a efectos de pantalla (crepúsculo civil). */
-    private const val SUN_DARK_DEG = -3.0
+    const val SUN_DARK_DEG = -3.0
     private const val LUX_DARK = 8f
     private const val LUX_LIGHT = 30f
     private const val LEAVE_MS = 20_000L
@@ -35,6 +35,7 @@ object NightDetector {
      */
     fun update(headlights: Boolean?, lux: Float?, lat: Double?, lon: Double?, useHeadlights: Boolean, now: ZonedDateTime = ZonedDateTime.now()): Boolean {
         if (lux != null) luxDark = if (luxDark) lux < LUX_LIGHT else lux < LUX_DARK
+        if (lat != null && lon != null) DriveModes.rememberPlace(lat, lon)
         val sunDark = if (lat != null && lon != null) sunElevation(lat, lon, now) < SUN_DARK_DEG
         else now.hour >= 21 || now.hour < 7
         val why = when {

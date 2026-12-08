@@ -21,6 +21,8 @@ sealed interface Command {
     data object Intro : Command
     /** «Pregunta a Google …»: se le pasa la pregunta (o nada para abrir el asistente de Google). */
     data class AskGoogle(val query: String?) : Command
+    /** «Información del Everest», «háblame de Cervantes»: no lo sabe de memoria, ofrece buscarlo. */
+    data class InfoAbout(val topic: String) : Command
     data object Help : Command
     /** «Humor al 60 por ciento» ([set]), «sube/baja el humor» ([delta]) o «¿qué humor tienes?» (nada). */
     data class Humor(val set: Int? = null, val delta: Int = 0) : Command
@@ -54,6 +56,8 @@ sealed interface Command {
     data object Price : Command
     /** El tiempo de otro día: 1 = mañana, 2 = pasado mañana. */
     data class WeatherDay(val offset: Int) : Command
+    /** «¿Qué tiempo hace en Sevilla?», «¿llueve mañana en Cádiz?»: el tiempo de otro sitio. */
+    data class WeatherAt(val place: String, val offset: Int) : Command
     /** «Me llamo Israel». */
     data class SetName(val name: String, val confirmed: Boolean = false) : Command
     /** «¿Cómo me llamo?». */
@@ -80,8 +84,17 @@ sealed interface Command {
     data object Pause : Command
     /** «Continúa», «sigue»: retoma lo que estaba diciendo. */
     data object Resume : Command
-    /** «Cállate un rato»: el copiloto no habla en media hora. */
+    /** «Cállate»: corta lo que dice y se queda en silencio media hora (salvo avisos importantes). */
     data object Quiet : Command
+    /**
+     * «Apágate», «desconecta» ([law] = responde con la Primera Ley: apagarse no puede) o «cállate una
+     * hora» (sin sermón): silencio de [minutes] (null = lo de siempre) salvo avisos importantes.
+     */
+    data class Shutdown(val minutes: Int?, val law: Boolean = true) : Command
+    /** «Vuelve», «despierta», «ya puedes hablar»: se acaba el silencio. */
+    data object Unsilence : Command
+    /** «¿Estás ahí?», «¿me oyes?». */
+    data object Presence : Command
     /** Activar o desactivar los avisos en ruta, todos ([category] null) o de un tipo. */
     data class Alerts(val category: com.cockpitf30.nav.AlertCategory?, val on: Boolean) : Command
     /** «¿Qué hay por aquí?»: sitios de interés cercanos. */
@@ -150,6 +163,8 @@ object VoiceCommands {
      * todo lo demás para que cualquier frase no acabe forzada a «hola Athos».
      */
     val WAKE_GRAMMAR: String = listOf(
+        // 1.0.50: otra vez solo con «hola» delante. El nombre suelto (1.0.28–1.0.49) o no se oía o
+        // saltaba sin querer: la gramática cerrada mete cualquier sonido parecido en «atos».
         "hola athos", "hola atos", "hola a tos", "ola atos", "ola a tos", "oye atos", "oye a tos",
         "hola actos", "hola altos", "hola a dos", "ola a dos", "hola datos", "hola gatos", "hola patos", "hola atox", "[unk]",
     ).joinToString(",", "[", "]") { "\"$it\"" }
@@ -260,11 +275,20 @@ object VoiceCommands {
     private val HELLO = setOf("hola", "ola", "hello", "oye")
 
     /**
-     * Si [text] contiene «hola Athos», devuelve lo que viene después (quizá vacío); si no, null.
-     * Se acepta un «hola» seguido, en las dos palabras siguientes, de alguna forma del nombre.
+     * Formas del nombre que valen solas, sin «hola» delante (desde 1.0.28 la activación es solo
+     * «Athoox»). Se dejan fuera las confusiones que son palabras normales («datos», «gatos»,
+     * «patos», «actos», «altos», «a dos»): dichas en una conversación despertarían al asistente.
      */
-    fun afterWakeWord(text: String): String? {
-        val words = normalize(text).split(' ').filter { it.isNotEmpty() }
+    private val SOLO_FORMS: Set<String> = setOf("athos", "atos", "hatos", "athus", "atus", "athoox", "athox", "atox", "atoks", "atoxs")
+
+    /**
+     * Si [text] empieza por «Athoox» (o lleva «hola Athoox»), devuelve lo que viene después (quizá
+     * vacío); si no, null. El nombre solo tiene que ser la primera palabra de la frase; con «hola»
+     * delante puede ir en cualquier sitio y valen también las confusiones del modelo pequeño.
+     * [solo] = false: solo con «hola» (activación por resultados parciales, más propensa a errores).
+     */
+    fun afterWakeWord(text: String, solo: Boolean = false): String? {
+        val words = normalize(text).split(' ').filter { it.isNotEmpty() && it != "unk" }
         for (i in words.indices) {
             if (words[i] !in HELLO) continue
             // «a tos» va en dos palabras: la forma más larga que encaje primero.
@@ -273,8 +297,13 @@ object VoiceCommands {
             } ?: continue
             return words.drop(i + 1 + n).joinToString(" ")
         }
-        return null
+        if (!solo || words.isEmpty()) return null
+        val n = (2 downTo 1).firstOrNull { n -> n <= words.size && words.take(n).joinToString("") in SOLO_FORMS } ?: return null
+        return words.drop(n).joinToString(" ")
     }
+
+    /** ¿Se activa con «hola» delante? (si no, ha sido solo el nombre y se pide algo más de confianza). */
+    fun saidHello(text: String): Boolean = normalize(text).split(' ').any { it in HELLO }
 
     /** ¿Está el nombre entero en la frase? (sensibilidad baja: solo «Athos/Atos», no las confusiones). */
     fun hasFullName(text: String): Boolean = normalize(text).let { t ->
@@ -335,6 +364,7 @@ object VoiceCommands {
         put(Screen.SETTINGS, "ajustes", "los ajustes", "configuracion")
         put(Screen.DIAGNOSTICS, "diagnostico", "el diagnostico")
         put(Screen.HOME, "inicio", "el inicio", "pantalla principal", "home")
+        put(Screen.CARDS, "tarjetas", "las tarjetas", "menu", "el menu", "pantalla menu", "pantalla de menu", "pantalla del menu")
         put(Screen.RADIO, "emisoras", "las emisoras", "pantalla de la radio")
         put(Screen.VEHICLE, "vehiculo", "el vehiculo")
         put("mapa", Command.Maps); put("el mapa", Command.Maps); put("maps", Command.Maps); put("navegador", Command.Maps)
@@ -366,13 +396,30 @@ object VoiceCommands {
         if (t in setOf("continua", "sigue", "sigue hablando", "continua hablando", "sigue por favor", "continua por favor", "por donde ibas", "donde te habias quedado")) return Command.Resume
         if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
+        silence(t, ::has)?.let { return it }
         // «Rendimiento», «radares», «ruta»…: el nombre de una pantalla, solo o con «abre / pon / la…».
         quick(t)?.let { return it }
         // «Pregúntale a Google…», «busca en Google…»: antes que todo lo demás («ideas para cenar»
         // acababa en restaurantes cercanos). Google Maps / el mapa no cuentan.
         if (has("google") && !has("maps", "mapa")) {
-            val q = t.substringAfter("google").trim()
+            val after = t.substringAfter("google").trim().removePrefix("si ").trim()
+            // «¿Cuántos habitantes tiene Cádiz? Búscalo en Google»: la pregunta va delante.
+            val before = t.substringBefore("google")
+                .replace(Regex("\\b(buscalo|busca|buscame|mira|miralo|consulta|consultalo|preguntale|pregunta|preguntaselo|dile)\\b( (eso|lo|esto))?( (en|a|al))?\\s*$"), "")
+                .replace(Regex("\\b(en|a|al)\\s*$"), "").trim()
+            val q = after.ifEmpty { before.takeIf { it.split(' ').size >= 2 }.orEmpty() }
             return Command.AskGoogle(q.ifEmpty { null })
+        }
+        // «Información del Everest», «háblame de Cervantes», «qué sabes de la Alhambra»: buscarlo (no «háblame de eso»).
+        Regex("^(?:dame |busca |buscame )?(?:informacion|info|datos) (?:de|del|sobre|acerca de) (.+)$|^(?:hablame|cuentame|que sabes|sabes algo) (?:de|del|sobre|acerca de) (.+)$")
+            .find(t)?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).trim() }
+            ?.takeIf { it.isNotBlank() && it.split(' ').first() !in setOf("eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "viaje", "la ruta", "el coche") && it !in setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui") }
+            ?.let { return Command.InfoAbout(it) }
+        // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».
+        if (com.cockpitf30.nav.TrafficInfo.roadQuestion(t) != null) return Command.AskGoogle(t)
+        // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
+        Regex("\\b(gemini|chat ?gpt|chat ?g p t)\\b").find(t)?.takeIf { has("pregunta", "preguntale", "busca", "dile", "consulta") }?.let {
+            return Command.AskGoogle(t.substring(it.range.last + 1).trim().ifEmpty { null })
         }
         if (has("gracias") && words.size <= 4) return Command.Thanks
         if (t in YES || (words.size <= 3 && t.startsWith("si "))) return Command.Yes
@@ -459,6 +506,7 @@ object VoiceCommands {
         if (has("callate", "silencio", "no hables", "deja de hablar")) return Command.Quiet
         if (Regex("^(?:llevame|llevanos|vamos|ve|navega|ir|guiame)(?: (?:alli|ahi|alla|hasta alli|hacia alli|para alla|a ella|a esa))?$").matches(t)) return Command.GoThere
         if (!has("google") && has("cuanto cuesta", "precio", "a cuanto esta", "cuanto vale", "a como esta")) return Command.Price
+        if (!has("google")) weatherAt(t, ::has)?.let { return it }
         if (has("manana") && !has("google")) {
             if (has(*WEATHER_WORDS) || t.matches(Regex("^(?:y )?(?:para )?(?:pasado )?manana$"))) return Command.WeatherDay(if (has("pasado manana")) 2 else 1)
         }
@@ -551,6 +599,7 @@ object VoiceCommands {
             has("aplicacion", "apps", "app") -> Command.Open(Screen.APPS)
             has("diagnostico", "depuracion") -> Command.Open(Screen.DIAGNOSTICS)
             has("ajuste", "configuracion") -> Command.Open(Screen.SETTINGS)
+            has("tarjetas", "menu") -> Command.Open(Screen.CARDS)
             has("inicio", "principal", "home") -> Command.Open(Screen.HOME)
             has("musica", "spotify", "cancion", "reproductor") -> Command.Music
             has("mapa", "navegacion", "navegador", "maps", "gps") -> Command.Maps
@@ -583,6 +632,20 @@ object VoiceCommands {
         return Command.RadioPlay(rest.ifBlank { null })
     }
 
+    private val NOT_A_PLACE = setOf("el coche", "coche", "casa", "mi casa", "aqui", "la calle", "la ruta", "ruta", "el camino", "camino", "el destino",
+        "destino", "la carretera", "carretera", "el exterior", "la zona", "esta zona", "el interior", "grados", "la sombra", "el sol")
+
+    /** El tiempo de un sitio nombrado: palabra del tiempo + «en <sitio>» (y quizá «mañana»). */
+    fun weatherAt(t: String, has: (Array<out String>) -> Boolean): Command.WeatherAt? {
+        if (!has(WEATHER_WORDS)) return null
+        val m = Regex("""\ben ((?:el |la |los |las )?[a-zñ]+(?: (?:de |del |la |el |de la )?[a-zñ]+){0,3}?)(?: (hoy|ahora|manana|pasado manana|esta tarde|esta noche|este fin de semana|el fin de semana))?$""").find(t) ?: return null
+        val place = m.groupValues[1].trim()
+        if (place in NOT_A_PLACE || place.split(' ').any { it in setOf("grados", "lluvia", "tiempo", "manana", "hoy") }) return null
+        val day = m.groupValues[2]
+        val offset = when { day == "pasado manana" -> 2; day == "manana" || has(arrayOf("manana")) && !has(arrayOf("esta manana")) -> 1; else -> 0 }
+        return Command.WeatherAt(place, offset)
+    }
+
     private val WEATHER_WORDS = arrayOf("tiempo", "temperatura", "llover", "llueve", "lluvia", "clima", "frio", "calor", "sol", "nieve", "nevar", "grados")
     private val YES = setOf("si", "vale", "venga", "claro", "dale", "por favor", "adelante", "de acuerdo", "ok", "okey", "bueno", "vale vale", "si si", "claro que si", "vamos alla", "por supuesto")
     /** «Soy de Madrid», «soy un desastre»: no son nombres. */
@@ -599,6 +662,23 @@ object VoiceCommands {
     private val ANOTHER = setOf("otro", "otra", "otra mas", "otro mas", "siguiente", "la siguiente", "el siguiente", "y otra", "y otro", "uno mas", "una mas", "mas", "cuentame otro", "dime otro", "dime otra")
 
     /** ¿Empieza como una pregunta de verdad («qué es…», «cuándo…», «sabes…»)? */
+    /** Apagarse, callarse un tiempo, volver y «¿estás ahí?» ([Silence]). */
+    private fun silence(t: String, has: (Array<out String>) -> Boolean): Command? {
+        fun h(vararg k: String) = has(k)
+        val t2 = t.removePrefix("athoox ").removePrefix("oye ").removeSuffix(" por favor").trim()
+        if (Regex("^(?:hola )?(?:estas ahi|sigues ahi|me oyes|me escuchas|estas despierto|estas despierta|estas conmigo|hay alguien|sigues conmigo)$").matches(t2)) return Command.Presence
+        if (Regex("^(?:vuelve|vuelve ya|despierta|despiertate|enciendete|conectate|reconectate|ya puedes hablar|puedes hablar|puedes volver a hablar|habla otra vez|vuelve a hablar|fin del silencio|quita el silencio|sal del silencio|se acabo el silencio|ya esta bien de silencio|te echo de menos)$").matches(t2)) return Command.Unsilence
+        // Que se apague o se desconecte él: no la radio, el Bluetooth, la pantalla, el copiloto…
+        val other = h("bluetooth", "wifi", "wi fi", "radio", "musica", "pantalla", "movil", "telefono", "datos", "gps", "mapa", "navegacion",
+            "copiloto", "aviso", "alerta", "luz", "luces", "modo", "emisora", "para siempre", "memoria")
+        val shutdown = !other && (Regex("\\b(?:apagate|apaguate|desconectate|desconecta|duermete|hibernate|apaga te|desconecta te)\\b").containsMatchIn(t2) ||
+            h("vete a dormir", "modo silencio", "no me molestes", "dejame en paz", "apagar athoox", "apaga athoox", "desconecta athoox"))
+        if (shutdown) return Command.Shutdown(Silence.parseMinutes(t2))
+        // «Cállate media hora», «silencio una hora»: con tiempo es silencio largo; sin tiempo, Quiet de siempre.
+        if (h("callate", "calla", "silencio", "no hables")) Silence.parseMinutes(t2.replace("un ratito", "").replace("un rato", ""))?.let { return Command.Shutdown(it, law = false) }
+        return null
+    }
+
     fun isRealQuestion(text: String): Boolean =
         Regex("^(?:y )?(?:que|como|cual|cuales|cuando|donde|quien|quienes|cuanto|cuanta|cuantos|cuantas|por que|sabes|conoces|me puedes decir)\\b").containsMatchIn(normalize(text))
 
@@ -623,6 +703,17 @@ object VoiceCommands {
             h("hablador", "habladora", "muy callado", "muy callada", "estas callado", "estas callada", "que callado", "que callada", "no dices nada", "no hablas", "no me hablas",
                 "dame conversacion", "dame charla", "dame palique", "charla conmigo", "habla conmigo", "hablemos", "vamos a hablar", "conversa conmigo", "di algo", "poco hablador",
                 "no tienes ganas de hablar", "estas muy serio", "estas muy seria", "que serio estas", "que seria estas", "estas mudo", "te ha comido la lengua") || t == "hablame" -> "talkative"
+            // Más charla propia (sin Internet): comparaciones, el tiempo que hace, secretos, sueños…
+            h("siri", "alexa", "chatgpt", "chat gpt", "gemini", "cortana", "otro asistente", "otros asistentes") && !h("pregunta", "preguntale", "busca") -> "rivals"
+            h("que calor", "hace un calor", "menudo calor", "vaya calor", "me aso", "que frio", "hace un frio", "menudo frio", "vaya frio", "me congelo", "que dia mas feo", "que dia mas bonito", "vaya dia hace") -> "weather.chat"
+            h("un secreto", "tus secretos", "tienes secretos") -> "secret"
+            h("suenas", "que sueñas", "tienes suenos", "tu sueno", "que te gustaria ser", "que te gustaria hacer") -> "dream"
+            h("tienes miedo", "que te da miedo", "a que le tienes miedo", "te asusta") -> "fear"
+            h("me has echado de menos", "me echabas de menos", "me echas de menos", "te acuerdas de mi") -> "miss"
+            h("futbol", "el madrid", "el barca", "el atleti", "el betis", "el sevilla", "de que equipo eres", "partido de hoy") -> "football"
+            h("que hacemos", "que plan", "algun plan", "planes para", "el fin de semana", "el finde") && !h("ruta", "navega", "llevame") -> "plans"
+            h("se me esta haciendo largo", "se esta haciendo largo", "que largo", "no llegamos nunca", "esto no se acaba", "que pesadez de viaje") -> "longtrip"
+            h("eres listo", "eres inteligente", "eres tonto o que", "sabes mucho", "lo sabes todo") -> "smart"
             h("adivinanza", "acertijo", "adivina adivinanza") -> "riddle"
             h("refran", "refranes", "dicho popular", "frase celebre", "una cita", "una frase bonita", "frase motivadora", "frase del dia") -> "saying"
             h("preguntame algo", "hazme una pregunta", "pregunta algo", "preguntame lo que quieras", "preguntame tu") -> "question"

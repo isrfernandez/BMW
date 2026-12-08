@@ -15,8 +15,8 @@ android {
         // Las unidades TopWay/ZQ suelen venir con Android 10–13.
         minSdk = 26
         targetSdk = 34
-        versionCode = 161
-        versionName = "1.0.26"
+        versionCode = 195
+        versionName = "1.0.60"
         // Vosk trae su librería nativa para cada arquitectura (~9 MB cada una): la radio y la tablet
         // son ARM. La de x86_64 (emulador del PC) solo va en la de depuración (ver buildTypes).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -86,6 +86,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-service:2.8.6")
+    // Instala el perfil de referencia (src/main/baseline-prof.txt) también en APK instaladas a mano.
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

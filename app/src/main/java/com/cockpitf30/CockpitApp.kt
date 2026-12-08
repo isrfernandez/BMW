@@ -25,7 +25,7 @@ class CockpitApp : Application() {
                 val limit = v.camera.maxspeed?.let { ", límite $it" } ?: ""
                 val what = if (v.camera.kind == "Tramo") "Tramo de radar" else "Radar"
                 val dist = com.cockpitf30.ui.components.radarDistance(v.meters).replace(" m", " metros").replace(" km", " kilómetros")
-                com.cockpitf30.assistant.VoiceAssistant.announce(urgent = true, text = "$what a $dist$limit")
+                com.cockpitf30.assistant.VoiceAssistant.announce(urgent = true, text = com.cockpitf30.assistant.Personality.addressed("$what a $dist$limit"))
             } else com.cockpitf30.assistant.VoiceAssistant.note("radar sin aviso: desactivado en Ajustes")
         }
     }

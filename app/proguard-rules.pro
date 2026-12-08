@@ -9,8 +9,6 @@
 # Se conservan enteras (y con sus nombres) para que el Diagnóstico siga diciendo lo mismo.
 -keep class com.cockpitf30.vehicle.probe.** { *; }
 -keep class com.cockpitf30.vehicle.source.** { *; }
--keep class com.cockpitf30.radio.FactoryTuner { *; }
--keep class com.cockpitf30.radio.FactoryTuner$* { *; }
 
 # Vosk usa JNA, que busca por nombre las clases, campos y métodos de Java desde código nativo.
 -keep class com.sun.jna.** { *; }

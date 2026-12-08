@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
                     // «Ver la intro» (Ajustes): la presentación otra vez, con su sonido.
                     val replay by com.cockpitf30.ui.components.Startup.replay.collectAsState()
                     if (replay > 0) androidx.compose.runtime.key(replay) { com.cockpitf30.ui.components.StartupSplash(replay = true) }
+                    // Negro de la demo (antes de la intro y al final de la grabación), encima de todo.
+                    com.cockpitf30.ui.components.DemoBlackout()
                 }
             }
         }
@@ -368,7 +370,15 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     // Radares: el aviso hablado lo pone CockpitApp (sigue aunque la pantalla de la app no esté).
     // Avisos en ruta (peligros, descanso, turismo, combustible): los dice el asistente.
     DisposableEffect(Unit) {
-        val deliver: (com.cockpitf30.nav.RouteAlert) -> Boolean = { VoiceAssistant.announceIfFree(it.speech) }
+        // Los avisos van dirigidos al conductor, al estilo TARS: «Capi, curva cerrada a la derecha…».
+        // Turismo y dónde comer son sugerencias largas: esos, sin nombre delante.
+        val deliver: (com.cockpitf30.nav.RouteAlert) -> Boolean = { a ->
+            val casual = a.category == com.cockpitf30.nav.AlertCategory.TOURISM || a.category == com.cockpitf30.nav.AlertCategory.FOOD
+            // Radares, peligros, viento y descanso se dicen aunque Athoox esté en silencio.
+            val important = a.category == com.cockpitf30.nav.AlertCategory.RADAR || a.category == com.cockpitf30.nav.AlertCategory.SAFETY ||
+                a.category == com.cockpitf30.nav.AlertCategory.WIND || a.category == com.cockpitf30.nav.AlertCategory.REST
+            VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech), important)
+        }
         com.cockpitf30.nav.RouteAlerts.deliver = deliver
         onDispose { if (com.cockpitf30.nav.RouteAlerts.deliver === deliver) com.cockpitf30.nav.RouteAlerts.deliver = null }
     }
@@ -417,7 +427,14 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     val context = LocalContext.current
     val sideItems = listOf(
         // Pulsación larga en Home: atajo a Diagnóstico.
-        SideItem("Home", SideArt.HOME, screen == Screen.HOME, onLongClick = { screen = Screen.DIAGNOSTICS }) { screen = Screen.HOME },
+        // Home lleva al cuadro en la vista Athoox. En pantalla completa, Home con el cuadro delante abre las tarjetas.
+        SideItem("Home", SideArt.HOME, screen == Screen.HOME || screen == Screen.CARDS, onLongClick = { screen = Screen.DIAGNOSTICS }) {
+            screen = if (com.cockpitf30.ui.theme.DriveModes.fullScreen && screen == Screen.HOME) Screen.CARDS else {
+                // Home siempre lleva a la vista Athoox del cuadro.
+                com.cockpitf30.ui.components.ClusterIntro.showAthos()
+                Screen.HOME
+            }
+        },
         SideItem("Navegación", SideArt.NAV, false) { openMaps(context) },
         SideItem("Rendimiento", SideArt.PERF, screen == Screen.PERFORMANCE) { screen = Screen.PERFORMANCE },
         SideItem("Música", SideArt.MUSIC, false) { openMusic(context) },
@@ -457,9 +474,12 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             label = "screen",
         ) { current ->
             when (current) {
-                Screen.HOME -> HomeScreen(onOpen = go)
-                // Vehículo abre el iDrive original (no es una pantalla de la app).
-                Screen.VEHICLE -> HomeScreen(onOpen = go)
+                Screen.HOME, Screen.VEHICLE -> HomeScreen(
+                    onOpen = go,
+                    part = if (com.cockpitf30.ui.theme.DriveModes.fullScreen) com.cockpitf30.ui.screens.HomePart.CLUSTER else com.cockpitf30.ui.screens.HomePart.CLASSIC,
+                )
+                Screen.CARDS -> if (com.cockpitf30.ui.theme.DriveModes.fullScreen) HomeScreen(onOpen = go, part = com.cockpitf30.ui.screens.HomePart.CARDS)
+                    else HomeScreen(onOpen = go)
                 Screen.TRIP -> TripScreen()
                 Screen.APPS -> AppsScreen()
                 // Diagnóstico (y el modo demo, que se arranca desde ahí) solo para el Capi.

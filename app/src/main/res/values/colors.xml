@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fondo de la ventana mientras arranca: el mismo gris carbón que la app (no negro puro). -->
+    <color name="charcoal">#FF121316</color>
+</resources>

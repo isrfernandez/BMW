@@ -45,6 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Diagnóstico y descubrir así qué clave es cada puerta o rueda.
  */
 class RadioCarSource(private val context: Context) : VehicleDataSource {
+    private val rangeEstimator = com.cockpitf30.vehicle.RangeEstimator(context)
     override val name = "Radio (CAN)"
 
     private var receiver: BroadcastReceiver? = null
@@ -91,14 +92,14 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
                         val mapped = CarKeyMapper.apply(st, all)
                         val liters = CarKeyMapper.toNumber(can["can.fuel_liters"])
                         if (liters != null && liters > 0 && tank > 0) {
-                            // La caja del F30 no manda la autonomía (trama 0x27): se calcula con los
-                            // litros y el consumo medio del último viaje, o 5,5 l/100 km de un 320d.
+                            // La caja del F30 no manda la autonomía (trama 0x27): se calcula estable con
+                            // los litros suavizados y el consumo aprendido a largo plazo (RangeEstimator).
                             val trips = com.cockpitf30.vehicle.trip.TripComputer.state.value
-                            val cons = (trips.current?.avgConsumption(tank) ?: trips.last?.avgConsumption(tank))
-                                ?.takeIf { it in 3f..15f } ?: DEFAULT_L_100KM
+                            val carCons = trips.current?.carConsumption
+                            val range = rangeEstimator.update(liters, mapped.speedKmh, carCons, now)
                             mapped.copy(
                                 fuelLevel = (liters / tank).toFloat().coerceIn(0f, 1f),
-                                rangeKm = mapped.rangeKm.takeIf { can["can.fuel_range"] != null } ?: (liters * 100 / cons).toInt(),
+                                rangeKm = mapped.rangeKm.takeIf { can["can.fuel_range"] != null } ?: range,
                             )
                         } else mapped
                     }
@@ -154,7 +155,6 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
         private const val POLL_MS = 300L
         private const val IDLE_PUBLISH_MS = 2000L
         private const val QUERY_MS = 100L
-        private const val DEFAULT_L_100KM = 5.5f
         private val BROADCASTS = listOf(
             "android.car.action.CANBUS_SPEED", "android.car.action.CANBUS_RPM", "android.car.action.OUT_TEMP",
             "android.car.action.OBD_STATE", "android.car.action.BRAKE_STATE",
@@ -241,6 +241,15 @@ class VendorCar private constructor(
     /** Escribe un ajuste de texto (CarDataManager.setString, como hace el propio sistema con SettingData). */
     fun setString(key: String, value: String): Boolean =
         data.javaClass.getMethod("setString", String::class.java, String::class.java).invoke(data, key, value) as? Boolean ?: false
+
+    /** Ajuste numérico del almacén del fabricante (CarDataManager.getInt), o [def]. */
+    fun getInt(key: String, def: Int): Int = runCatching {
+        data.javaClass.getMethod("getInt", String::class.java, Int::class.javaPrimitiveType).invoke(data, key, def) as Int
+    }.getOrDefault(def)
+
+    /** Escribe un ajuste numérico (CarDataManager.setInt), p. ej. los interruptores de fábrica data.factory.*. */
+    fun setInt(key: String, value: Int): Boolean =
+        data.javaClass.getMethod("setInt", String::class.java, Int::class.javaPrimitiveType).invoke(data, key, value) as? Boolean ?: false
 
     /** Claves que empiezan por cualquiera de [prefixes] (p. ej. "data.radio.") con su valor. */
     fun read(prefixes: List<String>): Map<String, Any?> {

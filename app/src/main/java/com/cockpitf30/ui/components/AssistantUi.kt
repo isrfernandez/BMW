@@ -164,9 +164,14 @@ fun AssistantCardBody() {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
         Text("ASISTENTE DE VOZ", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
         Box(Modifier.weight(1f))
-        Text("Hola Athoox", style = MaterialTheme.typography.headlineSmall)
+        Text("Athoox", style = MaterialTheme.typography.headlineSmall)
+        // En silencio («desconecta»): se ve hasta cuándo, salvo mientras escucha o habla.
+        val silentUntil by com.cockpitf30.assistant.Silence.until.collectAsStateWithLifecycle()
+        val silent = !s.active && silentUntil > now
         Text(
-            assistantStatus(s, now), style = MaterialTheme.typography.bodyMedium,
+            if (silent) "En silencio hasta las " + java.time.Instant.ofEpochMilli(silentUntil).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                .let { "%d:%02d".format(it.hour, it.minute) } + " · solo avisos" else assistantStatus(s, now),
+            style = MaterialTheme.typography.bodyMedium,
             color = if (s.active) Cockpit.Text else Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

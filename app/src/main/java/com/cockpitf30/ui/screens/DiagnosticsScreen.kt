@@ -58,6 +58,17 @@ import com.cockpitf30.ui.theme.appliedDesignDensity
 @Composable
 fun DiagnosticsScreen() {
     val context = LocalContext.current
+    // Grabar la demo: Android pide permiso para grabar la pantalla; con el sí, arranca el servicio
+    // de grabación y la demo (que espera en negro a que la grabación haya empezado).
+    val recordLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { r ->
+        val data = r.data
+        if (r.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            com.cockpitf30.service.DemoRecordService.start(context, r.resultCode, data)
+            com.cockpitf30.ui.components.DemoTour.start(context, record = true)
+        } else android.widget.Toast.makeText(context, "Grabación cancelada", android.widget.Toast.LENGTH_SHORT).show()
+    }
     // Los registros de depuración solo se preparan mientras esta pantalla está abierta.
     androidx.compose.runtime.DisposableEffect(Unit) {
         com.cockpitf30.system.DiagnosticsGate.enter()
@@ -117,7 +128,14 @@ fun DiagnosticsScreen() {
                         "Sport, Night y diurno y un repaso rápido de Ajustes, con datos de demostración (unos " +
                         "${com.cockpitf30.ui.components.DemoTour.totalSeconds.let { "%d:%02d".format(it / 60, it % 60) }} min). " +
                         "Arriba se ve qué es cada paso; «Detener» o atrás la para. Nada se guarda: al acabar todo vuelve a como estaba.", Cockpit.TextDim)
-                    ChipRow(listOf("Empezar demo"), -1, Modifier.focusRequester(first)) { com.cockpitf30.ui.components.DemoTour.start(context) }
+                    Info("«Grabar demo en vídeo» pide permiso para grabar la pantalla y graba todo, desde un segundo en negro y la intro " +
+                        "hasta el final, con el sonido de la app (voz de Athoox, radio). El vídeo queda en Películas/Athoox.", Cockpit.TextDim)
+                    ChipRow(listOf("Empezar demo", "Grabar demo en vídeo"), -1, Modifier.focusRequester(first)) {
+                        if (it == 0) com.cockpitf30.ui.components.DemoTour.start(context)
+                        else runCatching {
+                            recordLauncher.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
+                        }.onFailure { e -> android.widget.Toast.makeText(context, "No se puede grabar la pantalla: ${e.message}", android.widget.Toast.LENGTH_LONG).show() }
+                    }
                 }
             }
             item {

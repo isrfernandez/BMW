@@ -148,6 +148,41 @@ object Personality {
         return if (q.startsWith("=")) q.drop(1) else "${plain.trimEnd('.')}. $q"
     }
 
+    /**
+     * Confirmación al estilo TARS antes de una orden: «Entendido, Capi», «Ahora mismo, Israel».
+     * Con poco humor, sobria; con mucho, más variada. Sin nombre conocido, sin nombre. Sin punto
+     * final: va seguida de la acción («…, pongo ajustes»). La broma (si toca) la pone [spice] aparte.
+     */
+    fun ack(humor: Int, name: String? = userName, random: Random = Random.Default): String {
+        val pool = when {
+            humor < 30 -> listOf("Entendido", "Hecho")
+            humor < 80 -> listOf("Entendido", "Ahora mismo", "Hecho", "Recibido")
+            else -> listOf("Entendido", "Ahora mismo", "Recibido", "A la orden", "Marchando", "Afirmativo")
+        }
+        val word = recent.choose(pool.map { "ack.$it" }, random)?.removePrefix("ack.") ?: pool.first()
+        return if (name.isNullOrBlank()) word else "$word, $name"
+    }
+
+    /** «Entendido, Capi, abro los ajustes» a partir de la confirmación y de la respuesta normal. */
+    fun acknowledged(reply: String, humor: Int, name: String? = userName, random: Random = Random.Default): String =
+        "${ack(humor, name, random)}, ${lowerFirst(reply)}"
+
+    /**
+     * Un aviso dicho al conductor: «Capi, radar a 500 metros». Sin nombre, o si ya lo lleva
+     * delante, tal cual.
+     */
+    fun addressed(text: String, name: String? = userName): String {
+        if (name.isNullOrBlank() || text.isBlank() || text.startsWith(name, ignoreCase = true)) return text
+        return "$name, ${lowerFirst(text)}"
+    }
+
+    /** Primera letra en minúscula, salvo siglas o nombres propios evidentes («iDrive», «BMW», «A-6»). */
+    internal fun lowerFirst(t: String): String {
+        val first = t.takeWhile { !it.isWhitespace() && it != ',' && it != '.' }
+        val acronym = first.length > 1 && first.drop(1).any { it.isUpperCase() || it.isDigit() }
+        return if (t.isEmpty() || acronym || !t[0].isUpperCase()) t else t[0].lowercaseChar() + t.substring(1)
+    }
+
     /** Parte de las bromas que salen del montón genérico en vez del de cada tipo de respuesta. */
     private const val GENERIC_SHARE = 0.2
 

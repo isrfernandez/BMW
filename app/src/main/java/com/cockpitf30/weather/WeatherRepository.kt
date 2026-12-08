@@ -22,7 +22,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
 /**
@@ -78,6 +77,24 @@ object WeatherRepository {
         }
     }
 
+    /**
+     * Previsión de otro sitio por su nombre («Sevilla»), sin cambiar la localidad de la pantalla.
+     * Prefiere los resultados de España. Devuelve (sitio, previsión) o null si no lo encuentra.
+     */
+    suspend fun forecastFor(name: String): Pair<Place, Forecast>? {
+        val places = runCatching { search(name) }.getOrNull().orEmpty()
+        val place = places.firstOrNull { it.country == "España" } ?: places.firstOrNull() ?: return null
+        val json = httpGet(
+            "https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}" +
+                "&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m" +
+                "&hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,precipitation," +
+                "wind_speed_10m,wind_direction_10m,wind_gusts_10m,relative_humidity_2m" +
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum," +
+                "precipitation_probability_max,wind_speed_10m_max&timezone=auto&forecast_days=7",
+        )
+        return place to parseForecast(json)
+    }
+
     /** Busca localidades por nombre (geocoding de Open-Meteo, en español). */
     suspend fun search(query: String): List<Place> {
         if (query.isBlank()) return emptyList()
@@ -121,7 +138,9 @@ object WeatherRepository {
             suspendCancellableCoroutine { cont ->
                 val signal = androidx.core.os.CancellationSignal()
                 cont.invokeOnCancellation { signal.cancel() }
-                LocationManagerCompat.getCurrentLocation(lm, provider, signal, Executors.newSingleThreadExecutor()) { loc ->
+                // Ejecutor del hilo principal: solo reanuda la corrutina. Antes se creaba un hilo nuevo en cada
+                // petición que nunca se cerraba (se iban acumulando hilos parados).
+                LocationManagerCompat.getCurrentLocation(lm, provider, signal, androidx.core.content.ContextCompat.getMainExecutor(context)) { loc ->
                     if (cont.isActive) cont.resume(loc)
                 }
             }

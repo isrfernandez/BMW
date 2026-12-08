@@ -62,7 +62,7 @@ object RouteTracker {
     val state: StateFlow<RouteState> = _state
 
     private var started = false
-    private val listener = LocationListener { onLocation(it) }
+    private val listener = com.cockpitf30.system.locationListener { onLocation(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watchdog: Job? = null
     private var lastKnownNanos = 0L
@@ -149,6 +149,20 @@ object RouteTracker {
         val lastGps = s.fix?.takeIf { it.fromGps }
         if (!fromGps && s.live && lastGps != null && now - lastGps.elapsedMs < 10_000) return
         val p = GeoPoint(loc.latitude, loc.longitude)
+        val acc = if (loc.hasAccuracy()) loc.accuracy else null
+        // Red muy imprecisa (antena a kilómetros) con una posición reciente: mejor seguir estimando.
+        val lastAny = s.fix
+        if (!fromGps && s.live && lastAny != null && now - lastAny.elapsedMs < 180_000 && (acc == null || acc > 1500f)) return
+        // Saltos imposibles (más de 300 km/h desde la última posición real): una posición mala del GPS.
+        if (s.live && !s.estimated && lastAny != null && s.position != null) {
+            val dtS = ((now - lastAny.elapsedMs) / 1000.0).coerceAtLeast(1.0)
+            val jump = distance(s.position, p)
+            if (jump > 200 && jump / dtS > 85.0 && (acc == null || acc > 20f || !fromGps)) {
+                rejected++
+                if (rejected < 5) return
+            }
+        }
+        rejected = 0
         val bearing = when {
             loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f -> loc.bearing
             else -> s.position?.takeIf { distance(it, p) > 8 }?.let { bearingBetween(it, p) } ?: s.bearing
@@ -173,12 +187,14 @@ object RouteTracker {
     }
 
     private var demoMeters = 0.0
+    /** Posiciones seguidas descartadas por salto imposible (a la quinta se acepta: igual la mala era la anterior). */
+    private var rejected = 0
 
     /** Metros recorridos a ciegas desde la última posición real. */
     @Volatile var blindMeters = 0.0
         private set
     /** Tope de la estimación a ciegas: más allá el error ya no compensa. */
-    private const val MAX_BLIND_M = 5000.0
+    private const val MAX_BLIND_M = 8000.0
 
     /**
      * Túnel o sin GPS: avanza la posición con la velocidad del coche ([speedKmh], del CAN) por el

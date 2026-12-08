@@ -20,6 +20,18 @@ class VoiceCommandsTest {
     }
 
     @Test
+    fun onlyHelloAthooxWakesIt() {
+        // 1.0.50: el nombre suelto ya no activa (no se oía o saltaba sin querer).
+        assertNull(VoiceCommands.afterWakeWord("Athoox"))
+        assertNull(VoiceCommands.afterWakeWord("Athoox, pon la radio"))
+        assertNull(VoiceCommands.afterWakeWord("datos de viaje"))
+        assertNull(VoiceCommands.afterWakeWord("le dije a atos que viniera"))
+        assertEquals("", VoiceCommands.afterWakeWord("hola athos"))
+        assertEquals("pon la radio", VoiceCommands.afterWakeWord("hola a tos pon la radio"))
+        assertEquals("ajustes", VoiceCommands.afterWakeWord("oye atos ajustes"))
+    }
+
+    @Test
     fun wakeGrammarPhrasesAreAccepted() {
         Regex("\"([^\"]+)\"").findAll(VoiceCommands.WAKE_GRAMMAR).map { it.groupValues[1] }.filter { it != "[unk]" }.forEach {
             assertEquals(it, "", VoiceCommands.afterWakeWord(it))

@@ -35,9 +35,11 @@ data class ModePalette(
     val dim: Float,
     /** Tema diurno: fondos claros y letra oscura, para leer a pleno sol. */
     val light: Boolean = false,
-    val background: Color = Color(0xFF0B0C10),
-    val surface: Color = Color(0xFF121212),
-    val surfaceHigh: Color = Color(0xFF1C1F26),
+    // Gris carbón y no negro: en el IPS de la radio el negro puro se ve gris azulado por la fuga de
+    // luz; un carbón muy oscuro con letra blanca engaña al ojo y da más profundidad.
+    val background: Color = Color(0xFF121316),
+    val surface: Color = Color(0xFF181A1F),
+    val surfaceHigh: Color = Color(0xFF22252C),
     val track: Color = Color(0xFF262B33),
     /** Color base de líneas, rayas y bordes finos (se usa con transparencia). */
     val ink: Color = Color.White,
@@ -52,6 +54,26 @@ enum class DayTheme(val label: String) {
     ON("Siempre"),
 }
 
+/**
+ * Estilo visual de toda la app. Athoox es el de siempre (metal y cristal biselado). iDrive limpio
+ * prueba las reglas de la skill bmw-ui: superficies planas grafito, borde de 1 dp con poca opacidad,
+ * esquinas de 12–16 dp, títulos ligeros con más aire entre letras y cifras en seminegrita.
+ */
+enum class UiStyle(val label: String, val subtitle: String) {
+    ATHOOX("Athoox", "Metal y cristal"),
+    IDRIVE("iDrive limpio", "Plano, bordes finos"),
+}
+
+/**
+ * Diseño del Inicio. Clásico: cuadro arriba y fila de tarjetas abajo. Pantalla completa: sin la
+ * botonera inferior, el cuadro ocupa toda la altura y las tarjetas pasan a su propia pantalla, más
+ * grandes, que abre el botón Home (y Home, desde cualquier otra pantalla, vuelve al cuadro).
+ */
+enum class HomeLayout(val label: String) {
+    CLASSIC("Cuadro y tarjetas"),
+    FULL("Pantalla completa"),
+}
+
 /** Tamaño de la letra de toda la app (multiplica todos los textos sin mover el resto). */
 enum class TextSize(val label: String, val scale: Float) {
     NORMAL("Normal", 1.0f),
@@ -64,7 +86,7 @@ object DriveModes {
         blue = Color(0xFF1C69D8), blueLight = Color(0xFF4FA3FF),
         copperDark = Color(0xFF4A2412), copper = Color(0xFFC0764A), copperLight = Color(0xFFF2BC96),
         steelDark = Color(0xFF16263A), steel = Color(0xFF6D90B5), steelLight = Color(0xFFC3D7EC),
-        text = Color(0xFFFFFFFF), textDim = Color(0xFFA7AFBA), tint = null, dim = 0f,
+        text = Color(0xFFFFFFFF), textDim = Color(0xFFB6BEC9), tint = null, dim = 0f,
     )
 
     /** Rojo intenso con titanio en lugar del cobre, como un M. */
@@ -77,7 +99,8 @@ object DriveModes {
 
     /** Ámbar de los cuadros clásicos de BMW, con bronce, y todo un poco más apagado. */
     val NIGHT_PALETTE = ModePalette(
-        blue = Color(0xFFD9820A), blueLight = Color(0xFFFFB238),
+        // Ámbar-naranja de los cuadros de BMW (#FF6B00).
+        blue = Color(0xFFFF6B00), blueLight = Color(0xFFFF9A40),
         copperDark = Color(0xFF33200C), copper = Color(0xFF9C6A34), copperLight = Color(0xFFE8C08C),
         steelDark = Color(0xFF3A2608), steel = Color(0xFFD08A2A), steelLight = Color(0xFFFFD9A0),
         text = Color(0xFFFFF1DC), textDim = Color(0xFFC2B096), tint = Color(0xFFFF9A10), dim = 0.18f,
@@ -100,6 +123,44 @@ object DriveModes {
     val NORMAL_DAY = daylight(NORMAL_PALETTE, Color(0xFF0B5CD5), Color(0xFF0A4DB3), Color(0xFF8A5634), Color(0xFF5E3519))
     val SPORT_DAY = daylight(SPORT_PALETTE, Color(0xFFD0160C), Color(0xFFB00F07), Color(0xFF59616C), Color(0xFF2E343C))
 
+    /**
+     * Retoque de la paleta para el estilo iDrive limpio: fondos y tarjetas de la skill bmw-ui
+     * (negro #0A0A0C / antracita #16181D; de día gris humo #F4F5F7, blanco y bordes #E2E4E8). Los
+     * acentos de cada modo (azul, rojo Sport, ámbar Night) no cambian.
+     */
+    private fun idrive(p: ModePalette): ModePalette = when {
+        p.light -> p.copy(
+            background = Color(0xFFF4F5F7), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFFFFFFF),
+            track = Color(0xFFE2E4E8),
+        )
+        else -> p.copy(background = Color(0xFF121212), surface = Color(0xFF16181D), surfaceHigh = Color(0xFF1E2128))
+    }
+
+    /** Diseño del Inicio elegido en Ajustes. */
+    var homeLayout by mutableStateOf(HomeLayout.CLASSIC)
+        private set
+
+    /** Diseño impuesto por el modo demo (null = el del conductor). No se guarda. */
+    var demoLayout by mutableStateOf<HomeLayout?>(null)
+
+    val fullScreen: Boolean get() = (demoLayout ?: homeLayout) == HomeLayout.FULL
+
+    fun setHomeLayout(context: Context, layout: HomeLayout) {
+        homeLayout = layout
+        prefs(context).edit().putString(KEY_HOME_LAYOUT, layout.name).apply()
+    }
+
+    /** Estilo visual elegido en Ajustes. */
+    var uiStyle by mutableStateOf(UiStyle.ATHOOX)
+        private set
+
+    val idriveStyle: Boolean get() = uiStyle == UiStyle.IDRIVE
+
+    fun setUiStyle(context: Context, style: UiStyle) {
+        uiStyle = style
+        prefs(context).edit().putString(KEY_UI_STYLE, style.name).apply()
+    }
+
     /** El modo que eligió el conductor. */
     var selected by mutableStateOf(DriveMode.NORMAL)
         private set
@@ -111,8 +172,20 @@ object DriveModes {
             // Al hacerse de día se olvida que el conductor quitó Night: el próximo anochecer vuelve solo.
             if (!value) nightOverridden = false
             darkState = value
+            darkDecided = true
         }
     private var darkState by mutableStateOf(false)
+    private var darkDecided = false
+    private var appContext: Context? = null
+    private var savedLat = Double.NaN
+    private var savedLon = Double.NaN
+
+    /** Última posición conocida, guardada para saber al arrancar si es de noche antes de tener GPS. */
+    fun rememberPlace(lat: Double, lon: Double) {
+        if (!savedLat.isNaN() && Math.abs(lat - savedLat) < 0.2 && Math.abs(lon - savedLon) < 0.2) return
+        savedLat = lat; savedLon = lon
+        appContext?.let { prefs(it).edit().putFloat(KEY_LAT, lat.toFloat()).putFloat(KEY_LON, lon.toFloat()).apply() }
+    }
 
     /** El conductor eligió Normal estando oscuro: manda él hasta que vuelva a haber luz y oscuridad. */
     private var nightOverridden by mutableStateOf(false)
@@ -160,7 +233,7 @@ object DriveModes {
             DriveMode.NORMAL -> if (daylight) NORMAL_DAY else NORMAL_PALETTE
             DriveMode.SPORT -> if (daylight) SPORT_DAY else SPORT_PALETTE
             DriveMode.NIGHT -> NIGHT_PALETTE
-        }
+        }.let { if (idriveStyle) idrive(it) else it }
 
     /** Paleta oscura del modo actual (para lo que sigue oscuro con el tema diurno). */
     val darkPalette: ModePalette
@@ -181,8 +254,12 @@ object DriveModes {
     }
 
     /** Solo para las capturas de prueba (Paparazzi no tiene preferencias). */
-    fun testDaylight(on: Boolean, size: TextSize = TextSize.LARGE) {
+    fun testDaylight(
+        on: Boolean, size: TextSize = TextSize.LARGE, style: UiStyle = UiStyle.ATHOOX, layout: HomeLayout = HomeLayout.CLASSIC,
+    ) {
         textSize = size
+        uiStyle = style
+        homeLayout = layout
         selected = DriveMode.NORMAL
         darkState = false
         dayTheme = if (on) DayTheme.ON else DayTheme.OFF
@@ -198,6 +275,20 @@ object DriveModes {
         nightWithHeadlights = prefs.getBoolean(KEY_NIGHT_LIGHTS, true)
         dayTheme = runCatching { DayTheme.valueOf(prefs.getString(KEY_DAY_THEME, null) ?: "") }.getOrDefault(DayTheme.AUTO)
         textSize = runCatching { TextSize.valueOf(prefs.getString(KEY_TEXT_SIZE, null) ?: "") }.getOrDefault(TextSize.LARGE)
+        homeLayout = runCatching { HomeLayout.valueOf(prefs.getString(KEY_HOME_LAYOUT, null) ?: "") }.getOrDefault(HomeLayout.CLASSIC)
+        uiStyle = runCatching { UiStyle.valueOf(prefs.getString(KEY_UI_STYLE, null) ?: "") }.getOrDefault(UiStyle.ATHOOX)
+        appContext = context.applicationContext
+        // Arrancar ya en el tema que toca: antes empezaba siempre claro (aún no se sabía si era de
+        // noche) y a los pocos segundos pasaba a oscuro. Se calcula con la última posición guardada
+        // (o el centro de España) y la hora; luego el detector manda.
+        if (!darkDecided) {
+            savedLat = prefs.getFloat(KEY_LAT, Float.NaN).toDouble()
+            savedLon = prefs.getFloat(KEY_LON, Float.NaN).toDouble()
+            val lat = savedLat.takeUnless { it.isNaN() } ?: 40.4
+            val lon = savedLon.takeUnless { it.isNaN() } ?: -3.7
+            darkState = runCatching { NightDetector.sunElevation(lat, lon, java.time.ZonedDateTime.now()) < NightDetector.SUN_DARK_DEG }.getOrDefault(false)
+            darkDecided = true
+        }
     }
 
     fun select(context: Context?, mode: DriveMode) {
@@ -226,4 +317,8 @@ object DriveModes {
     private const val KEY_NIGHT_LIGHTS = "night_headlights"
     private const val KEY_DAY_THEME = "day_theme"
     private const val KEY_TEXT_SIZE = "text_size"
+    private const val KEY_UI_STYLE = "ui_style"
+    private const val KEY_HOME_LAYOUT = "home_layout"
+    private const val KEY_LAT = "night_lat"
+    private const val KEY_LON = "night_lon"
 }

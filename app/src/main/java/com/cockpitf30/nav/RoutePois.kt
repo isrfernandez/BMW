@@ -90,8 +90,9 @@ object RoutePois {
     fun start(context: Context, scope: CoroutineScope) {
         if (job != null) return
         val ctx = context.applicationContext
-        loadCache(ctx)
         job = scope.launch {
+            // Leer y descifrar el JSON guardado fuera del hilo principal (antes, en onCreate del servicio).
+            loadCache(ctx)
             while (isActive) {
                 val route = RouteTracker.state.value
                 // Sin fijo de GPS (parado, en garaje, emulador): la última posición conocida de la radio.
