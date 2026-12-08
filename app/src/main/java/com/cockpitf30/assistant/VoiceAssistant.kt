@@ -228,6 +228,8 @@ object VoiceAssistant {
         // Convivir con Google Maps: si Maps empieza a hablar mientras ella habla algo que no es urgente,
         // se calla y retoma la frase cuando Maps termina.
         scope.launch { com.cockpitf30.radio.NavDuck.guidance.collect { if (it) yieldToMaps() } }
+        // La lista de modelos de Gemini se pide ya, para que la primera pregunta no la espere.
+        runCatching { settings().let { WebAnswer.warmUp(it.assistantAnswerKey ?: it.assistantCloudKey) } }
     }
 
     /** ¿Está hablando Google Maps (o lo ha hecho hace menos de [afterMs])? */
@@ -2229,14 +2231,35 @@ object VoiceAssistant {
         // «¿Hay atasco en la A-4?»: la DGT lo sabe mejor que una búsqueda.
         com.cockpitf30.nav.TrafficInfo.roadQuestion(q)?.let { return askTraffic(it) }
         val seq = hushSeq
-        scope.launch {
+        val started = System.currentTimeMillis()
+        val job = scope.launch {
             val a = withContext(Dispatchers.IO) { runCatching { webAnswer(q) }.getOrNull() }
-            logState("respuesta web (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
-            sayLater(a?.text ?: "No he encontrado una respuesta clara a eso. Prueba a preguntarlo de otra forma.", seq)
+            val secs = (System.currentTimeMillis() - started) / 1000
+            logState("respuesta web en $secs s (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
+            // Si ha tardado, se avisa de que es la respuesta a lo de antes (puede que ya estuvieras a otra cosa).
+            val lead = if (secs >= 6) READY.random() + " " else ""
+            sayLater(a?.text?.let { lead + it } ?: "No he encontrado una respuesta clara a eso. Prueba a preguntarlo de otra forma.", seq)
         }
-        // Se repite lo que se busca: si el reconocedor lo ha oído mal, lo sabes antes de la respuesta.
-        return "Busco: ${q.trimEnd('?', '.')}."
+        // Si tarda mucho, una sola vez: que sepas que sigue en ello.
+        scope.launch {
+            delay(9_000)
+            if (job.isActive && seq == hushSeq) sayLater(STILL.random(), seq)
+        }
+        // Dice a quién lo pregunta y repite lo que ha oído: si el reconocedor lo ha oído mal, lo sabes antes.
+        val st = settings()
+        val who = when {
+            (st.assistantAnswerKey ?: st.assistantCloudKey) != null -> "Gemini"
+            st.assistantSerpKey != null -> "Google"
+            else -> "la Wikipedia"
+        }
+        return ASKING.random().format(who, q.trimEnd('?', '.')) + " " + WILL_TELL.random()
     }
+
+    /** Aviso de consulta externa: «Se lo pregunto a Gemini: …». %1$s = a quién, %2$s = la pregunta. */
+    private val ASKING = listOf("Se lo pregunto a %1\$s: %2\$s.", "Consulto a %1\$s: %2\$s.", "Le pregunto a %1\$s: %2\$s.")
+    private val WILL_TELL = listOf("Te aviso en cuanto lo tenga.", "Te lo cuento en cuanto conteste.", "En unos segundos te digo.")
+    private val STILL = listOf("Sigue buscando, un momento.", "Está tardando un poco, sigo esperando.", "Todavía nada, dame un segundo más.")
+    private val READY = listOf("Ya lo tengo.", "Ya está.", "Ya ha contestado.")
 
     /** Pregunta con las claves de Ajustes (SerpApi con su tope mensual, Gemini, Wikipedia). Bloquea. */
     private fun webAnswer(q: String): WebAnswer.Answer? {
@@ -2296,7 +2319,7 @@ object VoiceAssistant {
             (car.rangeKm?.let { ", autonomía $it km" } ?: "") +
             (com.cockpitf30.nav.DestinationProgress.spoken(dest)?.let { ", destino: $it" } ?: "") + "."
         val seq = hushSeq
-        scope.launch {
+        val chat = scope.launch {
             val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(text, history, context, persona, key, st.assistantAnswerModel) }.getOrNull() }
             logState("charla Gemini (${if (a != null) "ok" else WebAnswer.lastError ?: "sin respuesta"})")
             // Si Gemini falla (clave sin la API de Gemini activada, cuota…), se busca como «pregunta a Google».
@@ -2304,6 +2327,7 @@ object VoiceAssistant {
                 ?: Personality.line(unknownKey(text))
             sayLater(reply, seq, listenAfter = if (st.assistantFollowUp) maxOf(followMs(), ASKED_MS) else 0L)
         }
+        scope.launch { delay(9_000); if (chat.isActive && seq == hushSeq) sayLater(STILL.random(), seq) }
         return THINKING.random()
     }
 

@@ -30,7 +30,9 @@ object WebAnswer {
      */
     private fun models(model: String, key: String): List<String> {
         val found = available(key)
-        val first = if (model == DEFAULT_MODEL) listOfNotNull(suggested) + found + model else listOf(model) + listOfNotNull(suggested) + found
+        // El último que contestó va delante: así no se repiten cada vez los intentos que fallan.
+        val first = if (model == DEFAULT_MODEL) listOfNotNull(lastModel, suggested) + found + model
+            else listOf(model) + listOfNotNull(lastModel, suggested) + found
         return (first + SPARE_MODELS).distinct().take(6)
     }
 
@@ -69,6 +71,15 @@ object WebAnswer {
         }.sortedWith(compareBy<Triple<String, Double, Boolean>> { it.third }.thenByDescending { it.second }.thenBy { it.first.length })
             .map { it.first }.distinct()
     }
+    /** Modelos que no admiten thinkingBudget (400): se les llama directamente sin él. */
+    private val noBudget = java.util.Collections.synchronizedSet(HashSet<String>())
+    private fun budgets(m: String) = if (m in noBudget) listOf(false) else listOf(true, false)
+    /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
+    private const val GEMINI_DEADLINE_MS = 14_000L
+
+    /** Prepara la lista de modelos en segundo plano (al arrancar o al guardar la clave), para no esperarla al preguntar. */
+    fun warmUp(key: String?) { if (key != null) Thread { runCatching { available(key) } }.start() }
+
     /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
     private fun busy(code: Int) = code == 404 || code == 429 || code in 500..599
     private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -95,16 +106,14 @@ object WebAnswer {
         serpKey: String? = null, allowSerp: Boolean = true, onSerpSearch: () -> Unit = {}, serpBudgetLeft: Int = 0,
     ): Answer? {
         val q = query.trim().trimEnd('?', '.', ' ').ifEmpty { return null }
-        if (serpKey != null && allowSerp) {
-            val facts = runCatching { serp(q, serpKey, onSerpSearch, serpBudgetLeft > 10) }.getOrElse { serpError = it.message; null }
-            if (facts != null) {
-                // Con clave de Gemini, que lo resuma; si no, lo que dé Google ya va corto.
-                val sum = key?.let { summarize(q, facts, it, model) }
-                return Answer(sum ?: clean(facts), "Google")
-            }
-        }
+        // Con clave de Gemini, Gemini con búsqueda de Google va primero: una sola llamada (2–4 s), frente a
+        // SerpApi + resumen (dos o tres llamadas seguidas). SerpApi queda de reserva y gasta menos cupo.
         if (key != null) {
-            gemini(q, key, model)?.let { return Answer(it, "Google") }
+            gemini(q, key, model)?.let { return Answer(it, "Gemini") }
+        }
+        if (serpKey != null && allowSerp) {
+            val facts = runCatching { serp(q, serpKey, onSerpSearch, serpBudgetLeft > 10 && key == null) }.getOrElse { serpError = it.message; null }
+            if (facts != null) return Answer(clean(facts), "Google")
         }
         return wikipedia(q)?.let { Answer(it, "Wikipedia") }
     }
@@ -179,8 +188,9 @@ object WebAnswer {
     private fun summarize(q: String, facts: String, key: String, model: String): String? {
         val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
         for (m in models(model, key)) {
-            for (thinkingOff in listOf(true, false)) {
+            for (thinkingOff in budgets(m)) {
                 val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
+                if (r.code == 400 && thinkingOff) noBudget += m
                 if (r.text != null) return clean(r.text)
                 if (r.code != 400) break
             }
@@ -210,17 +220,19 @@ object WebAnswer {
             "Si no lo sabes con seguridad, dilo en una frase.\nPregunta: $q"
 
     private fun gemini(q: String, key: String, model: String): String? {
+        val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
         models@ for (m in models(model, key)) {
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
             for (grounded in listOf(true, false)) {
-                for (thinkingOff in listOf(true, false)) {
+                for (thinkingOff in budgets(m)) {
+                    if (System.currentTimeMillis() > until) return null
                     val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
                     if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
                     lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
                     if (r.code == 404) learnFrom(r.error)
                     if (busy(r.code)) continue@models
                     when (r.code) {
-                        400 -> if (thinkingOff) continue else break   // quizá no admite thinkingBudget
+                        400 -> if (thinkingOff) { noBudget += m; continue } else break   // no admite thinkingBudget
                         401, 403 -> if (!grounded) return null else break  // clave sin permiso: sin búsqueda o nada
                         404 -> break
                         429 -> break
@@ -245,7 +257,7 @@ object WebAnswer {
             })
         }
         val c = URL("$ENDPOINT$model:generateContent").openConnection() as HttpURLConnection
-        c.connectTimeout = 8_000; c.readTimeout = 20_000
+        c.connectTimeout = 6_000; c.readTimeout = 12_000
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -275,9 +287,11 @@ object WebAnswer {
             contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", reply))))
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
+        val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
         models@ for (m in models(model, key)) {
             for (grounded in listOf(true, false)) {
-                for (thinkingOff in listOf(true, false)) {
+                for (thinkingOff in budgets(m)) {
+                    if (System.currentTimeMillis() > until) return null
                     val body = JSONObject().apply {
                         put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
                         put("contents", contents)
@@ -294,7 +308,7 @@ object WebAnswer {
                     if (r.code == 404) learnFrom(r.error)
                     if (r.code == 0) return null
                     if (busy(r.code)) continue@models
-                    if (r.code == 400 && thinkingOff) continue
+                    if (r.code == 400 && thinkingOff) { noBudget += m; continue }
                     if ((r.code == 401 || r.code == 403) && !grounded) return null
                     break
                 }
@@ -305,7 +319,7 @@ object WebAnswer {
 
     private fun post(model: String, key: String, body: JSONObject): Result {
         val c = URL("$ENDPOINT$model:generateContent").openConnection() as HttpURLConnection
-        c.connectTimeout = 8_000; c.readTimeout = 20_000
+        c.connectTimeout = 6_000; c.readTimeout = 12_000
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json; charset=utf-8")

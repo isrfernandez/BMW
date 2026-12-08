@@ -395,7 +395,7 @@ private fun AssistantSettings() {
         ActionRow("Clave de Gemini",
             (if (answerKey == null) {
                 "Gratis en aistudio.google.com › Get API key." + (if (cloudFallback) " Mientras, se prueba la clave de la voz en la nube." else " Sin clave contesta con Wikipedia.")
-            } else "Guardada (…${answerKey!!.takeLast(4)}). Busca en Google y resume.") +
+            } else "Guardada (…${answerKey!!.takeLast(4)}). Va primero: busca en Google y resume en una sola consulta.") +
                 (com.cockpitf30.assistant.WebAnswer.lastModel?.let { " Modelo: $it." } ?: "") +
                 (com.cockpitf30.assistant.WebAnswer.lastError?.let { " Último error: $it" } ?: ""),
             if (answerKey == null) "Añadir" else "Cambiar") { editAnswerKey = true }
@@ -403,7 +403,7 @@ private fun AssistantSettings() {
         var editSerpKey by remember { mutableStateOf(false) }
         ActionRow("Clave de SerpApi",
             (if (serpKey == null) "Resultados reales de Google (plan gratuito en serpapi.com, unas 100 búsquedas al mes)."
-            else "Guardada (…${serpKey!!.takeLast(4)}). Va primero; con clave de Gemini, Gemini lo resume.") +
+            else "Guardada (…${serpKey!!.takeLast(4)}). De reserva si Gemini falla (sin clave de Gemini, va primero).") +
                 (com.cockpitf30.assistant.WebAnswer.serpError?.let { " Último error: $it" } ?: ""),
             if (serpKey == null) "Añadir" else "Cambiar") { editSerpKey = true }
         if (serpKey != null) {
