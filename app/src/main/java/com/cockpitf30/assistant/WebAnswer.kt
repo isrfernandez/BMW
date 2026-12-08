@@ -22,14 +22,63 @@ object WebAnswer {
     const val DEFAULT_MODEL = "gemini-2.5-flash"
     private const val FALLBACK_MODEL = "gemini-flash-latest"
     /** Si el modelo elegido está saturado (503) o sin cuota (429), se prueban estos, más ligeros y con más capacidad libre. */
-    private val SPARE_MODELS = listOf("gemini-2.5-flash-lite", FALLBACK_MODEL, "gemini-flash-lite-latest", "gemini-2.0-flash")
-    private fun models(model: String) = (listOf(model) + SPARE_MODELS).distinct()
+    private val SPARE_MODELS = listOf(FALLBACK_MODEL, "gemini-flash-lite-latest", "gemini-2.5-flash-lite")
+    /**
+     * Orden de modelos a probar. Google retira modelos cada pocos meses (404 «no longer available»),
+     * así que se pregunta a la API cuáles hay para esta clave y se usan los Flash estables más nuevos.
+     * Si el usuario ha elegido un modelo concreto en Ajustes, va el primero.
+     */
+    private fun models(model: String, key: String): List<String> {
+        val found = available(key)
+        val first = if (model == DEFAULT_MODEL) listOfNotNull(suggested) + found + model else listOf(model) + listOfNotNull(suggested) + found
+        return (first + SPARE_MODELS).distinct().take(6)
+    }
+
+    /** Modelo que Google sugiere en un 404 («Please update your code to use models/gemini-…»). */
+    @Volatile private var suggested: String? = null
+    private fun learnFrom(error: String?) {
+        Regex("use models/([a-z0-9.\\-]+[a-z0-9])").find(error ?: return)?.groupValues?.get(1)?.let { suggested = it }
+    }
+
+    @Volatile private var listKey: String? = null
+    @Volatile private var listAt = 0L
+    @Volatile private var listed: List<String> = emptyList()
+
+    /** Modelos Flash de texto que admite generateContent con esta clave, más nuevos primero (6 h en caché). */
+    fun available(key: String): List<String> {
+        val now = System.currentTimeMillis()
+        if (key == listKey && now - listAt < 6 * 3600_000L) return listed
+        val body = runCatching { get(ENDPOINT.removeSuffix("/") + "?pageSize=1000&key=" + URLEncoder.encode(key, "UTF-8")) }.getOrNull()
+        val names = body?.let { runCatching { flashModels(JSONObject(it)) }.getOrNull() }
+        listKey = key; listAt = if (names == null) now - 5 * 3600_000L else now   // si falla, reintenta en 1 h
+        listed = names ?: emptyList()
+        return listed
+    }
+
+    /** De la respuesta de models.list: «gemini-N(.M)-flash(-lite)», estables, mayor versión primero y Lite detrás. */
+    fun flashModels(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("models") ?: return emptyList()
+        val re = Regex("^gemini-(\\d+(?:\\.\\d+)?)-flash(-lite)?(?:-(?:latest|\\d{3}))?$")
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name").removePrefix("models/")
+            val methods = o.optJSONArray("supportedGenerationMethods")
+            if (methods != null && (0 until methods.length()).none { methods.optString(it) == "generateContent" }) return@mapNotNull null
+            val m = re.find(name) ?: return@mapNotNull null
+            Triple(name, m.groupValues[1].toDouble(), m.groupValues[2].isNotEmpty())
+        }.sortedWith(compareBy<Triple<String, Double, Boolean>> { it.third }.thenByDescending { it.second }.thenBy { it.first.length })
+            .map { it.first }.distinct()
+    }
     /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
     private fun busy(code: Int) = code == 404 || code == 429 || code in 500..599
     private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/"
 
     /** Último error de Gemini, para Ajustes. */
     @Volatile var lastError: String? = null
+        private set
+
+    /** Último modelo de Gemini que ha contestado, para Ajustes. */
+    @Volatile var lastModel: String? = null
         private set
 
     /** Último error de SerpApi, para Ajustes. */
@@ -129,7 +178,7 @@ object WebAnswer {
     /** Resumen hablado de lo que ha dado Google, con Gemini sin búsqueda (lo barato). */
     private fun summarize(q: String, facts: String, key: String, model: String): String? {
         val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
-        for (m in models(model)) {
+        for (m in models(model, key)) {
             for (thinkingOff in listOf(true, false)) {
                 val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
                 if (r.text != null) return clean(r.text)
@@ -161,13 +210,14 @@ object WebAnswer {
             "Si no lo sabes con seguridad, dilo en una frase.\nPregunta: $q"
 
     private fun gemini(q: String, key: String, model: String): String? {
-        models@ for (m in models(model)) {
+        models@ for (m in models(model, key)) {
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
             for (grounded in listOf(true, false)) {
                 for (thinkingOff in listOf(true, false)) {
                     val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
-                    if (r.text != null) { lastError = null; return clean(r.text) }
+                    if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
                     lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
+                    if (r.code == 404) learnFrom(r.error)
                     if (busy(r.code)) continue@models
                     when (r.code) {
                         400 -> if (thinkingOff) continue else break   // quizá no admite thinkingBudget
@@ -225,7 +275,7 @@ object WebAnswer {
             contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", reply))))
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
-        models@ for (m in models(model)) {
+        models@ for (m in models(model, key)) {
             for (grounded in listOf(true, false)) {
                 for (thinkingOff in listOf(true, false)) {
                     val body = JSONObject().apply {
@@ -239,8 +289,9 @@ object WebAnswer {
                         })
                     }
                     val r = runCatching { post(m, key, body) }.getOrElse { Result(0, null, it.message) }
-                    if (r.text != null) { lastError = null; return clean(r.text) }
+                    if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
                     lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
+                    if (r.code == 404) learnFrom(r.error)
                     if (r.code == 0) return null
                     if (busy(r.code)) continue@models
                     if (r.code == 400 && thinkingOff) continue

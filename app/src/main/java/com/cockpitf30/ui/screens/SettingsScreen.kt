@@ -396,6 +396,7 @@ private fun AssistantSettings() {
             (if (answerKey == null) {
                 "Gratis en aistudio.google.com › Get API key." + (if (cloudFallback) " Mientras, se prueba la clave de la voz en la nube." else " Sin clave contesta con Wikipedia.")
             } else "Guardada (…${answerKey!!.takeLast(4)}). Busca en Google y resume.") +
+                (com.cockpitf30.assistant.WebAnswer.lastModel?.let { " Modelo: $it." } ?: "") +
                 (com.cockpitf30.assistant.WebAnswer.lastError?.let { " Último error: $it" } ?: ""),
             if (answerKey == null) "Añadir" else "Cambiar") { editAnswerKey = true }
         var serpKey by remember { mutableStateOf(settings.assistantSerpKey) }

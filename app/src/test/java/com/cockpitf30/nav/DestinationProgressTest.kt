@@ -70,3 +70,16 @@ class InfoAboutTest {
         org.junit.Assert.assertTrue(com.cockpitf30.assistant.VoiceCommands.parse("háblame de eso") !is com.cockpitf30.assistant.Command.AskGoogle)
     }
 }
+
+class GeminiModelsTest {
+    @Test fun picksNewestStableFlash() {
+        val j = org.json.JSONObject("""{"models":[
+            {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent","countTokens"]},
+            {"name":"models/gemini-3.8-flash-lite","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-3.9-flash-preview-05","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-3.8-flash-tts","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}""")
+        org.junit.Assert.assertEquals(listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.8-flash-lite"), com.cockpitf30.assistant.WebAnswer.flashModels(j))
+    }
+}
