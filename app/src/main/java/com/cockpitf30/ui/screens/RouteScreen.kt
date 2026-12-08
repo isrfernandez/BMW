@@ -76,6 +76,7 @@ fun RouteScreen() {
     val settings = remember { AppSettings(context) }
     val cams by SpeedCameras.state.collectAsStateWithLifecycle()
     val route by RouteWeather.state.collectAsStateWithLifecycle()
+    val progress by com.cockpitf30.nav.DestinationProgress.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var voice by remember { mutableStateOf(settings.radarVoice) }
     var query by remember { mutableStateOf("") }
@@ -152,7 +153,8 @@ fun RouteScreen() {
                 Column(Modifier.weight(1f).fillMaxHeight().glassPanel(16.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PanelTitle("Tiempo en ruta", trailing = {
                         Text(
-                            route.destination?.let { "Hasta ${it.name}" } ?: "Hacia donde vas (10, 25 y 50 km)",
+                            route.destination?.let { d -> "Hasta ${d.name}" + (com.cockpitf30.nav.DestinationProgress.short(progress)?.let { " · $it" } ?: "") }
+                                ?: "Hacia donde vas (10, 25 y 50 km)",
                             style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim,
                         )
                     })

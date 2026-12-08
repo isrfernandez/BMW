@@ -98,7 +98,14 @@ fun FocusTile(
             .shadow(if (focused) 28.dp else 0.dp, shape, ambientColor = Cockpit.BlueLight, spotColor = FocusEdge)
             .clip(shape)
             // Base opaca al enfocar para que el brillo no se transparente dentro de la tarjeta.
-            .background(if (focused) Cockpit.Background else Cockpit.Background.copy(alpha = 0.55f))
+            .background(
+                when {
+                    focused -> Cockpit.Background
+                    // iDrive limpio de día: botón blanco sobre gris humo, que se distinga del fondo.
+                    com.cockpitf30.ui.theme.DriveModes.idriveStyle && Cockpit.Light -> Color.White
+                    else -> Cockpit.Background.copy(alpha = 0.55f)
+                },
+            )
             .background(
                 if (focused) Brush.verticalGradient(listOf(Cockpit.Blue.copy(alpha = 0.38f), Cockpit.Blue.copy(alpha = 0.12f)))
                 else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f))),
@@ -107,7 +114,14 @@ fun FocusTile(
             // encima, un filo luminoso y ancho para el enfocado o el seleccionado: se ve con sol.
             .drawWithContent {
                 drawContent()
-                tileBevel(lit = focused || selected)
+                if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) {
+                    // iDrive limpio: sin bisel de metal, solo un borde de 1 dp con poca opacidad.
+                    val b = 1.dp.toPx()
+                    drawRoundRect(
+                        if (Cockpit.Light) Color(0xFFE2E4E8) else Color.White.copy(alpha = 0.10f),
+                        Offset(b / 2, b / 2), Size(size.width - b, size.height - b), CornerRadius(12.dp.toPx() - b / 2), style = Stroke(b),
+                    )
+                } else tileBevel(lit = focused || selected)
                 if (border.alpha > 0f) {
                     val w = (if (focused) 3.5.dp else 2.5.dp).toPx()
                     drawRoundRect(border, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(12.dp.toPx() - w / 2), style = Stroke(w))

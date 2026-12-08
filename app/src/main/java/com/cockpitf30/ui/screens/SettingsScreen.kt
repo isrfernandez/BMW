@@ -71,6 +71,8 @@ import com.cockpitf30.ui.theme.DriveMode
 import com.cockpitf30.ui.theme.DriveModes
 import com.cockpitf30.ui.theme.DayTheme
 import com.cockpitf30.ui.theme.TextSize
+import com.cockpitf30.ui.theme.UiStyle
+import com.cockpitf30.ui.theme.HomeLayout
 import com.cockpitf30.ui.theme.NightDetector
 import com.cockpitf30.ui.theme.numeric
 import com.cockpitf30.vehicle.trip.TripComputer
@@ -84,7 +86,7 @@ object SettingsNav {
 
 enum class SettingsSection(val title: String, val hint: String) {
     DISPLAY("Pantalla e iluminación", "Modo diurno, tamaño de letra, Night y luz ambiente"),
-    ASSISTANT("Asistente de voz", "«Athoox», voz y personalidad"),
+    ASSISTANT("Asistente de voz", "«Hola Athoox», voz y personalidad"),
     USERS("Usuarios", "Conductores, sus preferencias y borrar"),
     DRIVING("Conducción", "Copiloto, briefing, resumen y cambio"),
     ALERTS("Avisos en ruta", "Radares, peligros, descanso, turismo, comer y dormir"),
@@ -176,6 +178,7 @@ fun SettingsScreen(onOpen: (Screen) -> Unit = {}, initialSection: SettingsSectio
 private fun DisplaySettings() {
     val ctx = LocalContext.current
     val settings = remember { AppSettings(ctx) }
+    PanelSettings()
     SettingGroup("Modo de conducción") {
         ChoiceRow(
             "Colores de la pantalla",
@@ -197,6 +200,16 @@ private fun DisplaySettings() {
         }
     }
     SettingGroup("Legibilidad") {
+        ChoiceRow(
+            "Diseño de la pantalla",
+            "Pantalla completa: sin la fila de tarjetas de abajo, el cuadro se ve más grande. Las tarjetas se abren con el botón Home; desde cualquier pantalla, Home vuelve al cuadro.",
+            HomeLayout.entries.map { it.label }, DriveModes.homeLayout.ordinal,
+        ) { DriveModes.setHomeLayout(ctx, HomeLayout.entries[it]) }
+        ChoiceRow(
+            "Estilo visual",
+            "Athoox: tarjetas de metal y cristal. iDrive limpio: tarjetas planas grafito con borde fino y títulos ligeros.",
+            UiStyle.entries.map { it.label }, DriveModes.uiStyle.ordinal,
+        ) { DriveModes.setUiStyle(ctx, UiStyle.entries[it]) }
         ChoiceRow(
             "Modo diurno",
             "Fondos claros y letra oscura para leer a pleno sol. Automático: de día sí, al oscurecer pasa a Night. También por voz («modo diurno»).",
@@ -223,9 +236,9 @@ private fun AssistantSettings() {
     val assistant = VoiceAssistant
     val voice by assistant.state.collectAsStateWithLifecycle()
 
-    SettingGroup("«Athoox»") {
+    SettingGroup("«Hola Athoox»") {
         var on by remember { mutableStateOf(settings.assistantEnabled) }
-        ToggleRow("Asistente de voz", "Escucha «Athoox» para pedir el tiempo, navegar, llamar, poner la radio…", on) {
+        ToggleRow("Asistente de voz", "Escucha «Hola Athoox» para pedir el tiempo, navegar, llamar, poner la radio…", on) {
             on = it; assistant.setEnabled(ctx, it)
         }
         var talks by remember { mutableStateOf(settings.assistantSpeaks) }
@@ -243,17 +256,17 @@ private fun AssistantSettings() {
             )
         }
         var over by remember { mutableStateOf(settings.assistantVoiceOver) }
-        ToggleRow("Callarse si le hablas encima (experimental)", "Desactivado, se corta con «Athoox», «para» o «cancela», tocando la tarjeta o con el botón de voz del volante. Activado, también al oír tu voz por encima de la suya, pero con los altavoces del coche puede cortarse sola.", over, enabled = on) {
+        ToggleRow("Callarse si le hablas encima (experimental)", "Desactivado, se corta con «Hola Athoox», «para» o «cancela», tocando la tarjeta o con el botón de voz del volante. Activado, también al oír tu voz por encima de la suya, pero con los altavoces del coche puede cortarse sola.", over, enabled = on) {
             over = it; settings.assistantVoiceOver = it; VoiceAssistant.restartListening(ctx)
         }
         var follow by remember { mutableStateOf(settings.assistantFollowUp) }
-        ToggleRow("Sigue escuchando tras responder", "Puedes decir «otra», «¿y mañana?» o «repite» sin volver a decir «Athoox».", follow, enabled = on) {
+        ToggleRow("Sigue escuchando tras responder", "Puedes decir «otra», «¿y mañana?» o «repite» sin volver a decir «Hola Athoox».", follow, enabled = on) {
             follow = it; settings.assistantFollowUp = it
         }
         if (follow) {
             var secs by remember { mutableStateOf(settings.assistantFollowSeconds) }
             val opts = listOf(3, 5, 8, 12)
-            ChoiceRow("Tiempo de escucha tras responder", "Lo que espera tu respuesta antes de volver a «Athoox». Si empiezas a hablar, espera a que acabes.", opts.map { "$it s" }, opts.indexOf(secs).let { if (it < 0) 1 else it }) {
+            ChoiceRow("Tiempo de escucha tras responder", "Lo que espera tu respuesta antes de volver a «Hola Athoox». Si empiezas a hablar, espera a que acabes.", opts.map { "$it s" }, opts.indexOf(secs).let { if (it < 0) 1 else it }) {
                 secs = opts[it]; settings.assistantFollowSeconds = secs
             }
         }
@@ -261,14 +274,14 @@ private fun AssistantSettings() {
         val hasGoogle = remember { assistant.googleAvailable() }
         ChoiceRow(
             "Entender las órdenes con",
-            if (hasGoogle) "Google entiende el habla normal mucho mejor (necesita conexión o el idioma descargado). «Athoox» lo sigue oyendo el reconocedor sin conexión."
+            if (hasGoogle) "Google entiende el habla normal mucho mejor (necesita conexión o el idioma descargado). «Hola Athoox» lo sigue oyendo el reconocedor sin conexión."
             else "Esta radio no tiene el reconocedor de Google: se usa el de sin conexión.",
             listOf("Google", "Sin conexión"), if (withGoogle && hasGoogle) 0 else 1,
         ) {
             withGoogle = it == 0; settings.commandsWithGoogle = withGoogle
         }
         var sens by remember { mutableStateOf(settings.wakeSensitivity) }
-        ChoiceRow("Sensibilidad al oír «Athoox»", "Alta lo oye mejor con ruido, pero salta más veces sin querer.", listOf("Baja", "Normal", "Alta"), 2 - sens) {
+        ChoiceRow("Sensibilidad al oír «Hola Athoox»", "Alta lo oye mejor con ruido, pero salta más veces sin querer.", listOf("Baja", "Normal", "Alta"), 2 - sens) {
             sens = 2 - it; settings.wakeSensitivity = sens
         }
     }
@@ -372,6 +385,53 @@ private fun AssistantSettings() {
                 assistant.installSpanishVoice(ctx)
             }
             else -> Unit
+        }
+    }
+
+    SettingGroup("Preguntas a Google") {
+        // «Pregunta a Google…» lee la respuesta en dos o tres frases, sin abrir nada en pantalla.
+        var answerKey by remember { mutableStateOf(settings.assistantAnswerKey) }
+        var editAnswerKey by remember { mutableStateOf(false) }
+        val cloudFallback = settings.assistantCloudKey != null
+        ActionRow("Clave de Gemini",
+            (if (answerKey == null) {
+                "Gratis en aistudio.google.com › Get API key." + (if (cloudFallback) " Mientras, se prueba la clave de la voz en la nube." else " Sin clave contesta con Wikipedia.")
+            } else "Guardada (…${answerKey!!.takeLast(4)}). Va primero: busca en Google y resume en una sola consulta.") +
+                (com.cockpitf30.assistant.WebAnswer.lastModel?.let { " Modelo: $it." } ?: "") +
+                (com.cockpitf30.assistant.WebAnswer.lastError?.let { " Último error: $it" } ?: ""),
+            if (answerKey == null) "Añadir" else "Cambiar") { editAnswerKey = true }
+        var serpKey by remember { mutableStateOf(settings.assistantSerpKey) }
+        var editSerpKey by remember { mutableStateOf(false) }
+        ActionRow("Clave de SerpApi",
+            (if (serpKey == null) "Resultados reales de Google (plan gratuito en serpapi.com, unas 100 búsquedas al mes)."
+            else "Guardada (…${serpKey!!.takeLast(4)}). De reserva si Gemini falla (sin clave de Gemini, va primero).") +
+                (com.cockpitf30.assistant.WebAnswer.serpError?.let { " Último error: $it" } ?: ""),
+            if (serpKey == null) "Añadir" else "Cambiar") { editSerpKey = true }
+        if (serpKey != null) {
+            var serpCap by remember { mutableStateOf(settings.serpMonthlyCap) }
+            var serpUsed by remember { mutableStateOf(settings.serpSearchesThisMonth) }
+            LaunchedEffect(Unit) { while (true) { serpUsed = settings.serpSearchesThisMonth; kotlinx.coroutines.delay(3_000) } }
+            StepperRow("Búsquedas al mes", "Usadas $serpUsed este mes. Al llegar al tope, Gemini o Wikipedia hasta el mes siguiente.", "$serpCap",
+                onMinus = { serpCap = (serpCap - 20).coerceAtLeast(20); settings.serpMonthlyCap = serpCap },
+                onPlus = { serpCap = (serpCap + 20).coerceAtMost(5000); settings.serpMonthlyCap = serpCap })
+        }
+        if (editSerpKey) TextDialog("Clave de SerpApi", serpKey.orEmpty(), onDismiss = { editSerpKey = false }, keyboard = androidx.compose.ui.text.input.KeyboardType.Text) { v ->
+            val k = v.trim()
+            when {
+                k.isEmpty() -> { settings.assistantSerpKey = null; serpKey = null; editSerpKey = false; null }
+                !Regex("^[0-9a-fA-F]{40,80}$").matches(k) -> "No parece una clave de SerpApi (64 letras y números, en serpapi.com › API Key)."
+                else -> { settings.assistantSerpKey = k; serpKey = k; editSerpKey = false; assistant.testWebAnswer(ctx); null }
+            }
+        }
+        ActionRow("Tráfico", "«¿Hay atasco en la A-4?» lo contesta la DGT (gratis, sin clave; no cubre Cataluña ni el País Vasco).", "Probar") { assistant.testTraffic(ctx) }
+        ActionRow("Probar", "Pregunta qué tiempo hará mañana en Chipiona y lee la respuesta.", "Probar") { assistant.testWebAnswer(ctx) }
+        if (editAnswerKey) TextDialog("Clave de API de Gemini", answerKey.orEmpty(), onDismiss = { editAnswerKey = false }, keyboard = androidx.compose.ui.text.input.KeyboardType.Text) { v ->
+            val k = v.trim()
+            when {
+                k.isEmpty() -> { settings.assistantAnswerKey = null; answerKey = null; editAnswerKey = false; null }
+                k.length < 30 || k.contains(' ') -> "No parece una clave de API (suelen empezar por AIza…)."
+                else -> { settings.assistantAnswerKey = k; answerKey = k; editAnswerKey = false; assistant.testWebAnswer(ctx); null }
+            }
         }
     }
 
@@ -825,7 +885,7 @@ private fun MapsSettings() {
         }
         var listen by remember { mutableStateOf(settings.listenOutsideApp) }
         ToggleRow(
-            "«Athoox» también con Maps delante",
+            "«Hola Athoox» también con Maps delante",
             "El micrófono sigue abierto fuera de la app. Las preguntas se contestan sin quitar el mapa; «abre la radio» o «vuelve al inicio» traen la app.",
             listen,
         ) {
@@ -910,12 +970,111 @@ private fun SystemSettings(onOpen: (Screen) -> Unit) {
             if (ok) "Hecho" else "Permitir",
         ) { BatteryOptimization.request(ctx) }
     }
+    if (com.cockpitf30.system.Profiles.current(ctx).capi) RadioSlimSettings()
     SettingGroup("Acerca de") {
         if (com.cockpitf30.system.Profiles.current(ctx).capi) {
             ActionRow("Athoox ${installedVersion(ctx)}", "Información técnica, datos del CAN, informe para depurar y modo demo.", "Diagnóstico ›") {
                 onOpen(Screen.DIAGNOSTICS)
             }
         } else Labels("Athoox ${installedVersion(ctx)}", "Diagnóstico y modo demo: solo para Zeus.", true, Modifier.fillMaxWidth())
+    }
+}
+
+/**
+ * «Aligerar la radio» (solo Zeus): apaga apps de fábrica a través del servicio del coche, que es
+ * quien tiene permiso para deshabilitarlas. Todo es reversible desde aquí mismo.
+ */
+@Composable
+private fun RadioSlimSettings() {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var states by remember { mutableStateOf<List<com.cockpitf30.system.RadioSlim.State>?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    suspend fun reload() {
+        states = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.RadioSlim.states(ctx) }
+    }
+    LaunchedEffect(Unit) { reload() }
+    SettingGroup("Aligerar la radio") {
+        Hint("Apaga apps de fábrica que Athoox ya sustituye para que la radio vaya más suelta. Lo hace el propio servicio del coche y se puede volver a encender aquí cuando quieras.")
+        val list = states
+        when {
+            list == null -> Hint("Mirando qué apps tiene la radio…")
+            list.isEmpty() -> Hint("No se ha encontrado ninguna app de fábrica que se pueda apagar desde aquí.")
+            else -> list.forEach { st ->
+                val working = busy == st.item.key
+                ToggleRow(
+                    st.item.label,
+                    when {
+                        working -> "Aplicando…"
+                        st.enabled -> st.item.note
+                        else -> "Desactivada. ${st.item.note}"
+                    },
+                    st.enabled,
+                    enabled = busy == null,
+                ) { on ->
+                    if (busy != null) return@ToggleRow
+                    busy = st.item.key
+                    scope.launch {
+                        message = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.RadioSlim.set(ctx, st.item, on) }
+                        // La radio aplica el cambio enseguida, pero no avisa: se vuelve a mirar un par de veces.
+                        for (i in 0 until 5) {
+                            kotlinx.coroutines.delay(600)
+                            reload()
+                            if (states?.firstOrNull { it.item.key == st.item.key }?.enabled == on) break
+                        }
+                        busy = null
+                    }
+                }
+            }
+        }
+        message?.let { Hint(it) }
+        Hint("Los launchers alternativos y las herramientas de MediaTek no los gestiona la radio: esos solo se quitan por ADB desde el PC.")
+    }
+}
+
+/**
+ * Brillo, contraste y color del panel (los del menú oculto de fábrica), a través del servicio del
+ * coche. Solo se mueven alrededor del valor de fábrica y se pueden restaurar.
+ */
+@Composable
+private fun PanelSettings() {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var states by remember { mutableStateOf<List<com.cockpitf30.system.PanelTuning.State>?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    suspend fun reload() {
+        states = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.states(ctx) }
+    }
+    LaunchedEffect(Unit) { reload() }
+    fun change(st: com.cockpitf30.system.PanelTuning.State, value: Int) {
+        if (value < st.min || value > st.max) { message = "${st.item.label}: es el límite (no se aleja más del valor de fábrica)."; return }
+        scope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.set(ctx, st, value) }
+            message = if (ok) null else "La radio no ha aceptado el cambio de ${st.item.label}."
+            reload()
+        }
+    }
+    SettingGroup("Panel de la pantalla") {
+        val list = states
+        when {
+            list == null -> Hint("Leyendo los ajustes del panel…")
+            list.isEmpty() -> Hint("Esta radio no deja leer el brillo ni el contraste del panel desde fuera (servicio del coche no disponible).")
+            else -> {
+                list.forEach { st ->
+                    StepperRow(st.item.label, st.item.note + " Fábrica: ${st.original}.", "${st.value}",
+                        onMinus = { change(st, st.value - st.step) }, onPlus = { change(st, st.value + st.step) })
+                }
+                ActionRow("Valores de fábrica", "Deja brillo, contraste y color como venían.", "Restaurar") {
+                    scope.launch {
+                        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.restore(ctx) }
+                        message = "Restaurados $n ajustes."
+                        reload()
+                    }
+                }
+            }
+        }
+        message?.let { Hint(it) }
     }
 }
 

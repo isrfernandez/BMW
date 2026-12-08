@@ -1,6 +1,16 @@
 package com.cockpitf30.ui.components
 
 import android.content.Context
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import com.cockpitf30.service.DemoRecordService
+import com.cockpitf30.system.ScreenRecorder
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +52,7 @@ import com.cockpitf30.ui.screens.Screen
 import com.cockpitf30.ui.screens.SettingsSection
 import com.cockpitf30.ui.theme.DriveMode
 import com.cockpitf30.ui.theme.DriveModes
+import com.cockpitf30.ui.theme.HomeLayout
 import com.cockpitf30.ui.theme.numeric
 import com.cockpitf30.vehicle.VehicleRepository
 import com.cockpitf30.vehicle.source.DemoDrive
@@ -87,6 +98,8 @@ object DemoTour {
         val daylight: Boolean = false,
         /** Vista del centro del cuadro del Inicio: −1 Athos, 0 coche, 1 mapa. */
         val clusterPage: Int? = null,
+        /** Diseño del Inicio que se enseña (cuadro y tarjetas, o pantalla completa). */
+        val layout: HomeLayout = HomeLayout.CLASSIC,
         val run: (suspend Cue.() -> Unit)? = null,
     )
 
@@ -116,6 +129,9 @@ object DemoTour {
         Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: acero, cobre y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
         Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
+        Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 6,
+            clusterPage = -1, layout = HomeLayout.FULL),
+        Step(Screen.CARDS, "Pantalla completa · tarjetas", "Con Home (o diciendo «menú») se abren las tarjetas en grande; Home vuelve al cuadro.", 6, layout = HomeLayout.FULL),
         Step(Screen.HOME, "Barra lateral", "Mantén pulsado un botón y arrástralo (o OK mantenido y ruleta) para cambiar el orden. La demo no lo guarda.", 7, clusterPage = 1) {
             delay(800)
             val id = SidebarMove.order?.invoke()?.lastOrNull() ?: return@Step
@@ -202,10 +218,13 @@ object DemoTour {
         Step(Screen.HOME, "Modo Night", "Ámbar y más apagado: se pone solo al anochecer, en túneles o con los faros.", 5, mode = DriveMode.NIGHT, clusterPage = -1),
         Step(Screen.HOME, "Modo diurno", "Fondos claros y letra oscura para leer a pleno sol.", 5, daylight = true, clusterPage = 1),
         Step(Screen.FUEL, "Modo diurno · Gasolineras", "Todas las pantallas tienen el tema diurno.", 4, daylight = true),
+        // Ajustes: un repaso rápido de cada sección.
         *SettingsSection.entries.map { s ->
-            Step(Screen.SETTINGS, "Ajustes · ${s.title}", s.hint, 5, section = s)
+            Step(Screen.SETTINGS, "Ajustes · ${s.title}", s.hint, 2, section = s)
         }.toTypedArray(),
-        Step(Screen.DIAGNOSTICS, "Diagnóstico", "Lo técnico: fuente de datos, GPS, voz, avisos y este modo demo. Fin de la demo.", 5),
+        Step(Screen.DIAGNOSTICS, "Diagnóstico", "Lo técnico: fuente de datos, GPS, voz, avisos y este modo demo.", 3),
+        // Final: de vuelta a la vista Athoox y fundido a negro.
+        Step(Screen.HOME, "Athoox", "Fin de la demo. Gracias por mirar.", 4, clusterPage = -1),
     )
 
     /** Duración total en segundos. */
@@ -238,7 +257,23 @@ object DemoTour {
     /** Fila de Ajustes que está enseñando su cambio (−1 ninguna); la mueve la pantalla de Ajustes. */
     var settingsFlip by mutableIntStateOf(-1)
 
-    val running: Boolean get() = current != null
+    /** Antes del primer paso: negro y la intro (para poder grabar la demo desde el principio). */
+    var preparing by mutableStateOf(false)
+        private set
+
+    /** Velo negro encima de todo (0 = nada, 1 = negro): al empezar y al acabar la demo. */
+    var blackout by mutableFloatStateOf(0f)
+        private set
+
+    /** Duración del fundido a negro: 0 al empezar (negro de golpe), lento al acabar. */
+    var blackoutFadeMs = 0
+        private set
+
+    /** La demo se está grabando en vídeo. */
+    var recording by mutableStateOf(false)
+        private set
+
+    val running: Boolean get() = current != null || preparing
     val step: Step? get() = current?.let { steps.getOrNull(it) }
 
     /** Sección de Ajustes que debe enseñarse ahora (null fuera de la demo). */
@@ -253,13 +288,24 @@ object DemoTour {
 
     private data class Saved(val source: SourceMode)
 
-    fun start(context: Context) {
+    /**
+     * Empieza la demo. Primero [BLACK_MS] en negro y la intro con su sonido, como al arrancar la
+     * radio, para que se pueda grabar desde el principio. Con [record] (el usuario ya concedió
+     * grabar la pantalla y el servicio está arrancando), al acabar se funde a negro, se para la
+     * grabación y el vídeo se guarda en Películas/Athoox.
+     */
+    fun start(context: Context, record: Boolean = false) {
         if (running) return
         val app = context.applicationContext
         val settings = AppSettings(app)
-        saved = Saved(settings.sourceMode)
+        // Al acabar se vuelve a la fuente de antes; si ya estaba en Demo (una demo que quedó a
+        // medias), se vuelve a Auto: la demo nunca deja la app en modo demo.
+        val before = settings.sourceMode.takeIf { it != SourceMode.DEMO } ?: SourceMode.AUTO
+        saved = Saved(before)
         // Si la app se cierra a medias, al volver a abrirla se recupera la fuente de datos.
-        settings.demoRestoreSource = settings.sourceMode.name
+        settings.demoRestoreSource = before.name
+        // Durante la demo el asistente no escucha: solo se para al final o con «Detener».
+        VoiceAssistant.setDemoHold(true)
         if (settings.sourceMode != SourceMode.DEMO) {
             settings.sourceMode = SourceMode.DEMO
             VehicleService.restart(app)
@@ -268,8 +314,25 @@ object DemoTour {
         RouteTracker.setDemoOverride(true)
         WeatherRepository.demoPlace = MADRID
         scope.launch { runCatching { WeatherRepository.refresh(app) } }
+        preparing = true
+        recording = record
+        blackoutFadeMs = 0
+        blackout = 1f
+        navigator?.invoke(Screen.HOME)
+        clusterPage = -1
         job = scope.launch {
+            var ended = false
             try {
+                // La grabación tarda un momento en arrancar (servicio y codificador): se espera en negro.
+                if (record) withTimeoutOrNull(4_000) { while (!ScreenRecorder.recording) delay(50) }
+                delay(BLACK_MS)
+                // La intro empieza en negro (su propio velo) y termina fundiéndose al Inicio.
+                Startup.replay.value++
+                withTimeoutOrNull(3_000) { Startup.replaying.first { it } }
+                blackout = 0f
+                withTimeoutOrNull(25_000) { Startup.replaying.first { !it } }
+                delay(INTRO_REVEAL_MS)
+                preparing = false
                 var left = totalSeconds * 1000L
                 for ((i, s) in steps.withIndex()) {
                     current = i
@@ -277,6 +340,7 @@ object DemoTour {
                     DemoDrive.target = null
                     DriveModes.demoMode = s.mode
                     DriveModes.demoDaylight = s.daylight
+                    DriveModes.demoLayout = s.layout
                     s.clusterPage?.let { clusterPage = it }
                     navigator?.invoke(s.screen)
                     val cue = s.run?.let { r -> launch { Cue(app, this).r() } }
@@ -288,11 +352,41 @@ object DemoTour {
                         delay(TICK_MS)
                         t += TICK_MS
                     }
+                    // No se pasa de escena con Athoox hablando: se espera a que acabe la frase (con
+                    // un tope), y un respiro corto antes de cambiar.
+                    progress = 1f
+                    var extra = 0L
+                    if (assistantTalking()) {
+                        while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
+                        delay(AFTER_SPEECH_MS)
+                    }
                     cue?.cancel()
                     left -= total
                 }
+                // Final: fundido a negro sobre la vista Athoox (también sin grabar).
+                current = null
+                preparing = true
+                blackoutFadeMs = END_FADE_MS
+                blackout = 1f
+                delay(END_BLACK_MS)
+                ended = true
             } finally {
-                finish(app)
+                withContext(NonCancellable) {
+                    if (record) {
+                        // Final de la grabación: se quita el rótulo, se funde a negro y se para.
+                        if (!ended) {
+                            current = null
+                            preparing = true
+                            blackoutFadeMs = END_FADE_MS
+                            blackout = 1f
+                            delay(END_BLACK_MS)
+                        }
+                        val result = withContext(Dispatchers.IO) { ScreenRecorder.stop(app) }
+                        DemoRecordService.stop(app)
+                        result?.let { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                    finish(app)
+                }
             }
         }
     }
@@ -306,6 +400,10 @@ object DemoTour {
         saved = null
         job = null
         current = null
+        preparing = false
+        recording = false
+        blackout = 0f
+        VoiceAssistant.setDemoHold(false)
         progress = 0f
         caption = null
         clusterPage = null
@@ -314,6 +412,7 @@ object DemoTour {
         DemoDrive.target = null
         DriveModes.demoMode = null
         DriveModes.demoDaylight = null
+        DriveModes.demoLayout = null
         TripComputer.dismissSummary()
         RouteAlerts.hide()
         DragTimes.demo = false
@@ -341,7 +440,7 @@ object DemoTour {
         val settings = AppSettings(context)
         val name = settings.demoRestoreSource ?: return
         settings.demoRestoreSource = null
-        val source = runCatching { SourceMode.valueOf(name) }.getOrNull() ?: return
+        val source = runCatching { SourceMode.valueOf(name) }.getOrNull()?.takeIf { it != SourceMode.DEMO } ?: SourceMode.AUTO
         if (settings.sourceMode != source) settings.sourceMode = source
     }
 
@@ -359,6 +458,38 @@ object DemoTour {
     }
 
     private const val TICK_MS = 100L
+    /** Lo más que espera una escena a que Athoox termine de hablar. */
+    private const val MAX_WAIT_SPEECH_MS = 25_000L
+    /** Respiro tras la frase antes de cambiar de escena. */
+    private const val AFTER_SPEECH_MS = 700L
+    /** Fundido a negro del final. */
+    private const val END_FADE_MS = 1_200
+
+    private fun assistantTalking(): Boolean {
+        val st = VoiceAssistant.state.value
+        return st.speaking || st.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
+    }
+    /** Negro antes de la intro (el usuario pidió al menos un segundo para empezar a grabar). */
+    private const val BLACK_MS = 1_500L
+    /** Lo que tarda el fundido de la intro al Inicio. */
+    private const val INTRO_REVEAL_MS = 1_300L
+    /** Fundido a negro y negro al final de la grabación. */
+    private const val END_BLACK_MS = 2_000L
+}
+
+/** Velo negro de la demo (al empezar y al acabar), encima de todo, incluida la barra lateral. */
+@Composable
+fun DemoBlackout() {
+    val target = DemoTour.blackout
+    val a by androidx.compose.animation.core.animateFloatAsState(
+        target, if (target > 0.5f) androidx.compose.animation.core.tween(DemoTour.blackoutFadeMs) else androidx.compose.animation.core.snap(),
+        label = "demoBlack",
+    )
+    if (a <= 0.001f) return
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = a }.background(Color.Black)
+            .pointerInput(Unit) { detectTapGestures { } },
+    )
 }
 
 /** Rótulo de la demo, arriba (abajo van los subtítulos del asistente): qué es, para qué sirve y cuánto queda. */

@@ -22,6 +22,8 @@ data class CopilotSnapshot(
     val destName: String? = null,
     /** Distancia en línea recta al destino elegido en Ruta. */
     val destKm: Double? = null,
+    /** Hora de llegada ya calculada (Maps o ruta por carretera): manda sobre la estimación. */
+    val destArrival: String? = null,
     val weatherKind: WeatherKind? = null,
     val weatherText: String? = null,
     val tempC: Int? = null,
@@ -231,11 +233,12 @@ object Copilot {
         }
     }
 
-    /** Hora de llegada estimada (línea recta, a la media del viaje o a 80 km/h). */
+    /** Hora de llegada: la de Maps o la ruta si la hay; si no, a la media del viaje o a 80 km/h. */
     private fun eta(s: CopilotSnapshot, destKm: Double): String? {
+        s.destArrival?.let { return it }
         val speed = (s.tripAvgKmh ?: s.speedKmh)?.takeIf { it >= 20 } ?: 80
-        // La carretera es más larga que la línea recta: +25 %.
-        val minutes = (destKm * 1.25 / speed * 60).roundToInt()
+        // destKm ya es por carretera (o la línea recta +25 %).
+        val minutes = (destKm / speed * 60).roundToInt()
         val total = s.hour * 60 + s.minute + minutes
         return "${(total / 60) % 24}:${"%02d".format(total % 60)}"
     }

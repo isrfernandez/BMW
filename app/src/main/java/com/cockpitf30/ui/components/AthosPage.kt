@@ -185,7 +185,7 @@ private val Dim = Color.White.copy(alpha = 0.55f)
  * Pinta la vista Athos en [b] (ya recortada a la forma del panel) encima del vídeo del cristal
  * ([AthosVideo], otra capa debajo): aquí solo van las lecturas, el anillo y el efecto de la voz.
  */
-internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st: AthosText) {
+internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st: AthosText, edgeInset: Float = 0f) {
     val t = feed.clock.longValue
     val w = b.width; val h = b.height
 
@@ -255,7 +255,9 @@ internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st:
 
     // 4) Cabecera (los laterales del panel ya llevan las cifras del cuadro): estado de los
     //    sistemas a la izquierda; reloj y la última lectura del registro a la derecha.
-    val pad = w * 0.075f
+    // Las esquinas de arriba del panel están recortadas en diagonal ([edgeInset]): con el cuadro a
+    // pantalla completa el corte es mayor y la cabecera se metía debajo de las barras.
+    val pad = maxOf(w * 0.075f, edgeInset + 22f * density)
     val top = b.top + h * 0.075f
     val tel = Telemetry.state.value
     val cams = SpeedCameras.state.value
@@ -287,40 +289,8 @@ internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st:
     textRight(tm, feed.text("clock") { java.time.LocalTime.now().withNano(0).toString() }!!, st.label, Dim, Offset(b.right - pad, top))
     feed.log.firstOrNull()?.let { textRight(tm, it, st.mono, AthosBlue, Offset(b.right - pad, top + 20f)) }
 
-    // 5) Etiquetas alrededor del anillo, unidas a él con una línea: cada una con su gráfica.
-    val vs = VehicleRepository.state.value
-    fun tag(angleDeg: Float, dx: Float, dy: Float, label: String, value: String, ring: AthosFeed.Ring?, color: Color) {
-        val a = Math.toRadians(angleDeg.toDouble()).toFloat()
-        val anchor = Offset(c.x + cos(a) * r, c.y + sin(a) * r)
-        val right = dx > 0
-        val at = Offset(c.x + dx, c.y + dy)
-        val elbow = Offset(at.x - (if (right) 14f else -14f), at.y + 10f)
-        drawLine(color.copy(alpha = 0.6f), anchor, elbow, 1.2f)
-        drawCircle(color, 3f, anchor)
-        val lLay = tm.measure(label, st.label.copy(color = Dim))
-        val vLay = tm.measure(value, st.hud.copy(color = Color.White, fontSize = 19.sp))
-        val tw = maxOf(lLay.size.width, vLay.size.width).toFloat()
-        val x0 = if (right) at.x else at.x - tw
-        // Fondo oscuro detrás de la etiqueta para leerla sobre la imagen.
-        drawRoundRect(
-            Color.Black.copy(alpha = 0.45f), Offset(x0 - 8f, at.y - lLay.size.height - 4f),
-            Size(tw + 16f, lLay.size.height + vLay.size.height + 26f), androidx.compose.ui.geometry.CornerRadius(6f),
-        )
-        drawText(lLay, topLeft = Offset(x0, at.y - lLay.size.height))
-        drawText(vLay, topLeft = Offset(x0, at.y))
-        if (ring != null && ring.count > 1) {
-            val sw2 = w * 0.075f
-            val sx0 = if (right) x0 else at.x - sw2
-            spark(ring, Rect(sx0, at.y + vLay.size.height + 3f, sx0 + sw2, at.y + vLay.size.height + 20f), color)
-        }
-    }
-    val spd = vs.speedKmh ?: route.fix?.speedKmh?.roundToInt()
-    val gNow = sqrt(tel.longG * tel.longG + tel.latG * tel.latG)
-    tag(-150f, -r * 1.55f, -r * 0.55f, feed.text("gpsL") { "GPS ±${route.fix?.accuracyM?.roundToInt() ?: "—"} m" }!!,
-        feed.text("gpsV") { route.position?.let { "%.4f  %.4f".format(Locale.US, it.lat, it.lon) } ?: "SIN POSICIÓN" }!!, feed.speed, AthosBlue)
-    tag(-30f, r * 1.55f, -r * 0.55f, "FUERZA G", feed.text("g") { "%.2f g".format(Locale.US, gNow).replace('.', ',') }!!, feed.g, AthosBlue)
-    tag(165f, -r * 1.5f, r * 0.25f, "ALTITUD", feed.text("alt") { tel.altitudeM?.roundToInt()?.let { "$it m" } ?: "— m" }!!, feed.alt, AthosCopper)
-    tag(15f, r * 1.5f, r * 0.25f, feed.text("canL") { "CAN · ${spd ?: "—"} km/h" }!!, feed.text("canV") { "${feed.canRate.roundToInt()} tramas/s" }!!, feed.rpm, AthosCopper)
+    // 5) GPS, fuerza G, altitud y CAN ya no van alrededor del anillo: son fichas como las de
+    //    consumo y depósito, en las esquinas de abajo (AthosChips en Cluster.kt), para dejar el vídeo libre.
 }
 
 /** Pasadas del destello (grosor px, opacidad): anchas y tenues por fuera, finas por dentro = difuminado. */
