@@ -81,6 +81,9 @@ object WebAnswer {
     /** Modelos que no admiten thinkingBudget (400): se les llama directamente sin él. */
     private val noBudget = java.util.Collections.synchronizedSet(HashSet<String>())
     private fun budgets(m: String) = if (m in noBudget) listOf(false) else listOf(true, false)
+    /** Modelos cuyo cupo de búsqueda de Google se agotó: una hora sin búsqueda, directos. */
+    private val noGroundingUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun groundings(m: String) = if ((noGroundingUntil[m] ?: 0L) > System.currentTimeMillis()) listOf(false) else listOf(true, false)
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
     private const val GEMINI_DEADLINE_MS = 14_000L
 
@@ -229,12 +232,12 @@ object WebAnswer {
 
     private fun gemini(q: String, key: String, model: String): String? {
         val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>()
+        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0
         models@ while (queue.isNotEmpty()) {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
-            for (grounded in listOf(true, false)) {
+            for (grounded in groundings(m)) {
                 for (thinkingOff in budgets(m)) {
                     if (System.currentTimeMillis() > until) return null
                     val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
@@ -242,6 +245,10 @@ object WebAnswer {
                     lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
                     // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
                     if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
+                    // 429 con búsqueda: suele ser el cupo de «búsqueda de Google», aparte; se prueba el mismo modelo sin ella.
+                    if (r.code == 429 && grounded) { noGroundingUntil[m] = System.currentTimeMillis() + 3600_000L; break }
+                    // Cada intento gasta cupo por minuto: tras tres 429 se deja Gemini (pasa a SerpApi/Wikipedia).
+                    if (r.code == 429 && ++quota429 >= 3) return null
                     if (busy(r.code)) continue@models
                     when (r.code) {
                         400 -> if (thinkingOff) { noBudget += m; continue } else break   // no admite thinkingBudget
@@ -300,11 +307,11 @@ object WebAnswer {
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
         val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>()
+        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0
         models@ while (queue.isNotEmpty()) {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
-            for (grounded in listOf(true, false)) {
+            for (grounded in groundings(m)) {
                 for (thinkingOff in budgets(m)) {
                     if (System.currentTimeMillis() > until) return null
                     val body = JSONObject().apply {
@@ -323,6 +330,10 @@ object WebAnswer {
                     // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
                     if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
                     if (r.code == 0) return null
+                    // 429 con búsqueda: suele ser el cupo de «búsqueda de Google», aparte; se prueba el mismo modelo sin ella.
+                    if (r.code == 429 && grounded) { noGroundingUntil[m] = System.currentTimeMillis() + 3600_000L; break }
+                    // Cada intento gasta cupo por minuto: tras tres 429 se deja Gemini (pasa a SerpApi/Wikipedia).
+                    if (r.code == 429 && ++quota429 >= 3) return null
                     if (busy(r.code)) continue@models
                     if (r.code == 400 && thinkingOff) { noBudget += m; continue }
                     if ((r.code == 401 || r.code == 403) && !grounded) return null
