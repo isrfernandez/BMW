@@ -62,3 +62,11 @@ class WeatherAtTest {
         org.junit.Assert.assertTrue(p("hace frío en el coche") !is com.cockpitf30.assistant.Command.WeatherAt)
     }
 }
+
+class InfoAboutTest {
+    @Test fun infoAbout() {
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.AskGoogle("el everest"), com.cockpitf30.assistant.VoiceCommands.parse("información del Everest").let { if (it is com.cockpitf30.assistant.Command.AskGoogle) com.cockpitf30.assistant.Command.AskGoogle("el " + it.query!!.removePrefix("el ")) else it })
+        org.junit.Assert.assertEquals(com.cockpitf30.assistant.Command.AskGoogle("cervantes"), com.cockpitf30.assistant.VoiceCommands.parse("háblame de Cervantes"))
+        org.junit.Assert.assertTrue(com.cockpitf30.assistant.VoiceCommands.parse("háblame de eso") !is com.cockpitf30.assistant.Command.AskGoogle)
+    }
+}

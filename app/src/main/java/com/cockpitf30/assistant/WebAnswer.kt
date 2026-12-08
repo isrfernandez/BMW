@@ -21,6 +21,11 @@ object WebAnswer {
 
     const val DEFAULT_MODEL = "gemini-2.5-flash"
     private const val FALLBACK_MODEL = "gemini-flash-latest"
+    /** Si el modelo elegido está saturado (503) o sin cuota (429), se prueban estos, más ligeros y con más capacidad libre. */
+    private val SPARE_MODELS = listOf("gemini-2.5-flash-lite", FALLBACK_MODEL, "gemini-flash-lite-latest", "gemini-2.0-flash")
+    private fun models(model: String) = (listOf(model) + SPARE_MODELS).distinct()
+    /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
+    private fun busy(code: Int) = code == 404 || code == 429 || code in 500..599
     private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/"
 
     /** Último error de Gemini, para Ajustes. */
@@ -124,7 +129,7 @@ object WebAnswer {
     /** Resumen hablado de lo que ha dado Google, con Gemini sin búsqueda (lo barato). */
     private fun summarize(q: String, facts: String, key: String, model: String): String? {
         val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
-        for (m in listOf(model, FALLBACK_MODEL).distinct()) {
+        for (m in models(model)) {
             for (thinkingOff in listOf(true, false)) {
                 val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
                 if (r.text != null) return clean(r.text)
@@ -156,14 +161,14 @@ object WebAnswer {
             "Si no lo sabes con seguridad, dilo en una frase.\nPregunta: $q"
 
     private fun gemini(q: String, key: String, model: String): String? {
-        val models = listOf(model, FALLBACK_MODEL).distinct()
-        for (m in models) {
+        models@ for (m in models(model)) {
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
             for (grounded in listOf(true, false)) {
                 for (thinkingOff in listOf(true, false)) {
                     val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
                     if (r.text != null) { lastError = null; return clean(r.text) }
-                    lastError = "HTTP ${r.code}${r.error?.let { ": ${it.take(120)}" } ?: ""}"
+                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
+                    if (busy(r.code)) continue@models
                     when (r.code) {
                         400 -> if (thinkingOff) continue else break   // quizá no admite thinkingBudget
                         401, 403 -> if (!grounded) return null else break  // clave sin permiso: sin búsqueda o nada
@@ -220,7 +225,7 @@ object WebAnswer {
             contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", reply))))
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
-        for (m in listOf(model, FALLBACK_MODEL).distinct()) {
+        models@ for (m in models(model)) {
             for (grounded in listOf(true, false)) {
                 for (thinkingOff in listOf(true, false)) {
                     val body = JSONObject().apply {
@@ -235,8 +240,9 @@ object WebAnswer {
                     }
                     val r = runCatching { post(m, key, body) }.getOrElse { Result(0, null, it.message) }
                     if (r.text != null) { lastError = null; return clean(r.text) }
-                    lastError = "HTTP ${r.code}${r.error?.let { ": ${it.take(120)}" } ?: ""}"
+                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
                     if (r.code == 0) return null
+                    if (busy(r.code)) continue@models
                     if (r.code == 400 && thinkingOff) continue
                     if ((r.code == 401 || r.code == 403) && !grounded) return null
                     break

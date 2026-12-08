@@ -2299,7 +2299,9 @@ object VoiceAssistant {
         scope.launch {
             val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(text, history, context, persona, key, st.assistantAnswerModel) }.getOrNull() }
             logState("charla Gemini (${if (a != null) "ok" else WebAnswer.lastError ?: "sin respuesta"})")
-            val reply = a ?: Personality.line(unknownKey(text))
+            // Si Gemini falla (clave sin la API de Gemini activada, cuota…), se busca como «pregunta a Google».
+            val reply = a ?: withContext(Dispatchers.IO) { runCatching { webAnswer(text) }.getOrNull() }?.text
+                ?: Personality.line(unknownKey(text))
             sayLater(reply, seq, listenAfter = if (st.assistantFollowUp) maxOf(followMs(), ASKED_MS) else 0L)
         }
         return THINKING.random()

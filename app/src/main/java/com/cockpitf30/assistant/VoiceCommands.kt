@@ -408,6 +408,11 @@ object VoiceCommands {
             val q = after.ifEmpty { before.takeIf { it.split(' ').size >= 2 }.orEmpty() }
             return Command.AskGoogle(q.ifEmpty { null })
         }
+        // «Información del Everest», «háblame de Cervantes», «qué sabes de la Alhambra»: buscarlo (no «háblame de eso»).
+        Regex("^(?:dame |busca |buscame )?(?:informacion|info|datos) (?:de|del|sobre|acerca de) (.+)$|^(?:hablame|cuentame|que sabes|sabes algo) (?:de|del|sobre|acerca de) (.+)$")
+            .find(t)?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).trim() }
+            ?.takeIf { it.isNotBlank() && it.split(' ').first() !in setOf("eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "viaje", "la ruta", "el coche") && it !in setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui") }
+            ?.let { return Command.AskGoogle(it) }
         // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».
         if (com.cockpitf30.nav.TrafficInfo.roadQuestion(t) != null) return Command.AskGoogle(t)
         // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
