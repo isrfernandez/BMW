@@ -33,14 +33,18 @@ object WebAnswer {
         // El último que contestó va delante: así no se repiten cada vez los intentos que fallan.
         val first = if (model == DEFAULT_MODEL) listOfNotNull(lastModel, suggested) + found + model
             else listOf(model) + listOfNotNull(lastModel, suggested) + found
-        return (first + SPARE_MODELS).distinct().take(6)
+        return (first + SPARE_MODELS).distinct().filter { it !in gone }.take(6)
     }
 
     /** Modelo que Google sugiere en un 404 («Please update your code to use models/gemini-…»). */
     @Volatile private var suggested: String? = null
-    private fun learnFrom(error: String?) {
-        Regex("use models/([a-z0-9.\\-]+[a-z0-9])").find(error ?: return)?.groupValues?.get(1)?.let { suggested = it }
+    private fun learnFrom(error: String?): String? {
+        if (error == null) return null
+        return Regex("use models/([a-z0-9.\\-]+[a-z0-9])").find(error)?.groupValues?.get(1)?.also { suggested = it }
     }
+
+    /** Modelos que han dado 404 (retirados o cerrados a claves nuevas): no se vuelven a probar. */
+    private val gone = java.util.Collections.synchronizedSet(HashSet<String>())
 
     @Volatile private var listKey: String? = null
     @Volatile private var listAt = 0L
@@ -60,15 +64,18 @@ object WebAnswer {
     /** De la respuesta de models.list: «gemini-N(.M)-flash(-lite)», estables, mayor versión primero y Lite detrás. */
     fun flashModels(json: JSONObject): List<String> {
         val arr = json.optJSONArray("models") ?: return emptyList()
-        val re = Regex("^gemini-(\\d+(?:\\.\\d+)?)-flash(-lite)?(?:-(?:latest|\\d{3}))?$")
+        // También las «preview»: los modelos nuevos salen así y los estables viejos se cierran a claves nuevas.
+        val re = Regex("^gemini-(\\d+(?:\\.\\d+)?)-flash(-lite)?(?:-(?:latest|\\d{3}|preview(?:-[0-9a-z-]+)?))?$")
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val name = o.optString("name").removePrefix("models/")
             val methods = o.optJSONArray("supportedGenerationMethods")
             if (methods != null && (0 until methods.length()).none { methods.optString(it) == "generateContent" }) return@mapNotNull null
             val m = re.find(name) ?: return@mapNotNull null
+            if (Regex("tts|image|live|audio|thinking|exp").containsMatchIn(name)) return@mapNotNull null
             Triple(name, m.groupValues[1].toDouble(), m.groupValues[2].isNotEmpty())
-        }.sortedWith(compareBy<Triple<String, Double, Boolean>> { it.third }.thenByDescending { it.second }.thenBy { it.first.length })
+        }.sortedWith(compareBy<Triple<String, Double, Boolean>> { it.third }.thenByDescending { it.second }
+            .thenBy { "preview" in it.first }.thenBy { it.first.length })
             .map { it.first }.distinct()
     }
     /** Modelos que no admiten thinkingBudget (400): se les llama directamente sin él. */
@@ -188,6 +195,7 @@ object WebAnswer {
     private fun summarize(q: String, facts: String, key: String, model: String): String? {
         val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
         for (m in models(model, key)) {
+            if (m in gone) continue
             for (thinkingOff in budgets(m)) {
                 val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
                 if (r.code == 400 && thinkingOff) noBudget += m
@@ -221,15 +229,19 @@ object WebAnswer {
 
     private fun gemini(q: String, key: String, model: String): String? {
         val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        models@ for (m in models(model, key)) {
+        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>()
+        models@ while (queue.isNotEmpty()) {
+            val m = queue.removeFirst()
+            if (m in gone || !tried.add(m)) continue
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
             for (grounded in listOf(true, false)) {
                 for (thinkingOff in budgets(m)) {
                     if (System.currentTimeMillis() > until) return null
                     val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
                     if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
-                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
-                    if (r.code == 404) learnFrom(r.error)
+                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
+                    // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
+                    if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
                     if (busy(r.code)) continue@models
                     when (r.code) {
                         400 -> if (thinkingOff) { noBudget += m; continue } else break   // no admite thinkingBudget
@@ -288,7 +300,10 @@ object WebAnswer {
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
         val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        models@ for (m in models(model, key)) {
+        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>()
+        models@ while (queue.isNotEmpty()) {
+            val m = queue.removeFirst()
+            if (m in gone || !tried.add(m)) continue
             for (grounded in listOf(true, false)) {
                 for (thinkingOff in budgets(m)) {
                     if (System.currentTimeMillis() > until) return null
@@ -304,8 +319,9 @@ object WebAnswer {
                     }
                     val r = runCatching { post(m, key, body) }.getOrElse { Result(0, null, it.message) }
                     if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
-                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(120)}" } ?: ""}"
-                    if (r.code == 404) learnFrom(r.error)
+                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
+                    // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
+                    if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
                     if (r.code == 0) return null
                     if (busy(r.code)) continue@models
                     if (r.code == 400 && thinkingOff) { noBudget += m; continue }

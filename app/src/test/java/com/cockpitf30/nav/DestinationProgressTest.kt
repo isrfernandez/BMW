@@ -80,6 +80,6 @@ class GeminiModelsTest {
             {"name":"models/gemini-3.9-flash-preview-05","supportedGenerationMethods":["generateContent"]},
             {"name":"models/gemini-3.8-flash-tts","supportedGenerationMethods":["generateContent"]},
             {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}""")
-        org.junit.Assert.assertEquals(listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.8-flash-lite"), com.cockpitf30.assistant.WebAnswer.flashModels(j))
+        org.junit.Assert.assertEquals(listOf("gemini-3.9-flash-preview-05", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.8-flash-lite"), com.cockpitf30.assistant.WebAnswer.flashModels(j))
     }
 }
