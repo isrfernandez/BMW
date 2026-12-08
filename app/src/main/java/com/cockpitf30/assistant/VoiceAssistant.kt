@@ -1268,7 +1268,10 @@ object VoiceAssistant {
         lastActivityAt = now
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
         val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
-        var reply = perform(command, now)
+        // Charla abierta («¿qué opinas…?», «estoy cansado», la respuesta a una pregunta suya): con Gemini
+        // contesta a lo que has dicho de verdad en vez de una frase de repertorio.
+        val open = command is Command.Chat && command.key in OPEN_CHAT && (settings().assistantAnswerKey ?: settings().assistantCloudKey) != null
+        var reply = perform(if (open) Command.Unknown(text) else command, now)
         // Orden rápida: la confirmación corta y sin broma, para poder decir enseguida la siguiente.
         // Al estilo TARS: «Entendido, Capi, pongo ajustes».
         if (quick && command is Command.Open && !denied) shortName(command.screen)?.let { reply = Personality.ack(humor()) + ", pongo " + Personality.lowerFirst(it) }
@@ -1604,7 +1607,7 @@ object VoiceAssistant {
      * Una respuesta que llega después (p. ej. el resumen de Wikipedia que se estaba descargando):
      * espera a que acabe lo que está diciendo, sin cortarlo, y no se mete si ya se está con otra orden.
      */
-    private fun sayLater(text: String, seq: Int = hushSeq) = scope.launch {
+    private fun sayLater(text: String, seq: Int = hushSeq, listenAfter: Long = 0L) = scope.launch {
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
         var waited = 0L
         while (waited < ANNOUNCE_WAIT_MS && _state.value.phase == AssistantPhase.ANSWERING) { delay(300); waited += 300 }
@@ -1613,8 +1616,9 @@ object VoiceAssistant {
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
         if (p == AssistantPhase.WAITING || p == AssistantPhase.NO_MODEL || (p == AssistantPhase.LISTENING && followUp && _state.value.heard == null)) {
             conversation.record(null, Command.TourInfo, text, System.currentTimeMillis())
-            // Tras una explicación larga no se queda escuchando: «Hola Athos» si quieres algo más.
-            say(text)
+            // Tras una explicación larga no se queda escuchando: «Hola Athoox» si quieres algo más
+            // (salvo en la charla, que sigue escuchando como una conversación).
+            say(text, listenAfter = listenAfter)
         }
     }
 
@@ -1841,11 +1845,10 @@ object VoiceAssistant {
         }
         Command.Honesty -> "Sinceridad al noventa por ciento. El diez restante es por tu bien."
         is Command.Unknown -> com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text)?.let { askTraffic(it) }
-            ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) {
-            // Una pregunta que no sabe contestar: se ofrece preguntársela a Google (con un «sí»).
-            conversation.ask(Pending.Confirm(Command.AskGoogle(c.text)), now)
-            Personality.line("unknown.question")
-        } else Personality.line(unknownKey(c.text))
+            ?: chatWithGemini(c.text)
+            // Sin Gemini, una pregunta de verdad se busca directamente (antes preguntaba «¿se lo pregunto a Google?»).
+            ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) askWeb(c.text)
+            else Personality.line(unknownKey(c.text))
     }
 
     /**
@@ -2252,6 +2255,54 @@ object VoiceAssistant {
             sayLater(text ?: "No he podido consultar la DGT ahora mismo.", seq)
         }
         return "Miro la DGT en la $road."
+    }
+
+    /** Claves de charla que pasan a Gemini si hay clave (los chistes, adivinanzas y refranes siguen siendo propios). */
+    private val OPEN_CHAT = setOf("chat.answer", "talkative", "chatty", "sad", "happy", "stressed", "angry", "lonely", "advice", "opinion",
+        "question", "feelings", "friend", "aboutme", "favorite", "alive", "cheer", "sorry", "driving", "car")
+
+    /** Muletillas mientras piensa la respuesta de Gemini (no cuentan como historial). */
+    private val THINKING = listOf("A ver…", "Déjame pensar.", "Mmm, buena pregunta.", "Un segundo.", "Vamos a ver.")
+
+    /**
+     * Charla libre con Gemini cuando no es una orden (con clave y conexión): contesta como Athoox, con
+     * lo que se ha hablado y los datos del momento, y sigue escuchando. Sin clave devuelve null.
+     */
+    private fun chatWithGemini(text: String): String? {
+        val st = settings()
+        val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return null
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val online = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }.getOrDefault(false)
+        if (!online) return null
+        // La muletilla y la respuesta que llegó después son un solo turno: (lo que dijiste, lo que contestó).
+        val turns = conversation.history()
+        val history = ArrayList<Pair<String?, String>>()
+        var i = 0
+        while (i < turns.size) {
+            val t = turns[i]
+            if (t.reply in THINKING && i + 1 < turns.size && turns[i + 1].heard == null) { history += t.heard to turns[i + 1].reply; i += 2 }
+            else { if (t.reply !in THINKING) history += t.heard to t.reply; i++ }
+        }
+        val persona = "Eres Athoox, el copiloto de voz de un BMW Serie 3 (F30) diésel, con la personalidad de TARS (Interstellar): " +
+            "seco, leal, ingenioso, sinceridad al 90 % y humor al ${humor()} %. Hablas español de España y tuteas" +
+            (st.assistantUserName?.let { " a $it" } ?: "") + ". Te escucha conduciendo: contesta en una o dos frases cortas " +
+            "(como mucho 40 palabras), naturales, sin listas, sin emojis, sin markdown. Puedes devolver una pregunta si viene a cuento. " +
+            "No inventes datos del coche; si te piden algo que no puedes hacer, dilo con gracia. La seguridad al volante va primero."
+        val car = VehicleRepository.state.value
+        val dest = com.cockpitf30.nav.DestinationProgress.state.value
+        val context = "Datos del momento: son las ${java.time.LocalTime.now().let { "%d:%02d".format(it.hour, it.minute) }}" +
+            (WeatherRepository.state.value.placeName?.let { ", zona de $it" } ?: "") +
+            (car.speedKmh?.let { ", vamos a $it km/h" } ?: "") +
+            (car.rangeKm?.let { ", autonomía $it km" } ?: "") +
+            (com.cockpitf30.nav.DestinationProgress.spoken(dest)?.let { ", destino: $it" } ?: "") + "."
+        val seq = hushSeq
+        scope.launch {
+            val a = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(text, history, context, persona, key, st.assistantAnswerModel) }.getOrNull() }
+            logState("charla Gemini (${if (a != null) "ok" else WebAnswer.lastError ?: "sin respuesta"})")
+            val reply = a ?: Personality.line(unknownKey(text))
+            sayLater(reply, seq, listenAfter = if (st.assistantFollowUp) maxOf(followMs(), ASKED_MS) else 0L)
+        }
+        return THINKING.random()
     }
 
     /** Prueba de Ajustes: el tráfico en la A-4. */

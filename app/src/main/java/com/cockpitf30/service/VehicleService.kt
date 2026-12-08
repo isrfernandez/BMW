@@ -88,9 +88,10 @@ class VehicleService : LifecycleService() {
             }.isSuccess
             if (ok) return
         }
-        // Antes de Android 14 el tipo specialUse no existe: basta con el del manifiesto (0 = todos los declarados,
-        // y en Android 10-13 el micrófono solo se concede si se arrancó con la app en pantalla).
-        val type = if (Build.VERSION.SDK_INT >= 34) special else 0
+        // OJO (1.0.52): en Android 10-13 un 0 aquí NO es «los del manifiesto» sino «ningún tipo»
+        // (FOREGROUND_SERVICE_TYPE_NONE): el servicio quedaba sin tipo «location» y, con Maps delante, la app
+        // se quedaba sin GPS hasta cerrarlo (y el mini Athoox sin datos). Se pasa el tipo explícito.
+        val type = special
         val ok = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type) }.isSuccess
         if (!ok && location != 0) runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, special and location.inv()) }
     }

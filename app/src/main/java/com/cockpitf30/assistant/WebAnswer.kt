@@ -207,6 +207,64 @@ object WebAnswer {
         } finally { c.disconnect() }
     }
 
+    /**
+     * Charla libre con Gemini (si hay clave): lo que no es una orden ni una pregunta que se sepa
+     * contestar. [history] = turnos anteriores (conductor, Athoox); [context] = datos del momento
+     * (hora, sitio, velocidad…). Con búsqueda de Google por si pregunta algo actual. Bloquea.
+     */
+    fun chat(text: String, history: List<Pair<String?, String>>, context: String, persona: String, key: String, model: String = DEFAULT_MODEL): String? {
+        val system = persona + "\n" + context
+        val contents = JSONArray()
+        for ((heard, reply) in history.takeLast(6)) {
+            heard?.takeIf { it.isNotBlank() }?.let { contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", it)))) }
+            contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", reply))))
+        }
+        contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text))))
+        for (m in listOf(model, FALLBACK_MODEL).distinct()) {
+            for (grounded in listOf(true, false)) {
+                for (thinkingOff in listOf(true, false)) {
+                    val body = JSONObject().apply {
+                        put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+                        put("contents", contents)
+                        if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                        put("generationConfig", JSONObject().apply {
+                            put("temperature", 0.8)
+                            put("maxOutputTokens", 300)
+                            if (thinkingOff) put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        })
+                    }
+                    val r = runCatching { post(m, key, body) }.getOrElse { Result(0, null, it.message) }
+                    if (r.text != null) { lastError = null; return clean(r.text) }
+                    lastError = "HTTP ${r.code}${r.error?.let { ": ${it.take(120)}" } ?: ""}"
+                    if (r.code == 0) return null
+                    if (r.code == 400 && thinkingOff) continue
+                    if ((r.code == 401 || r.code == 403) && !grounded) return null
+                    break
+                }
+            }
+        }
+        return null
+    }
+
+    private fun post(model: String, key: String, body: JSONObject): Result {
+        val c = URL("$ENDPOINT$model:generateContent").openConnection() as HttpURLConnection
+        c.connectTimeout = 8_000; c.readTimeout = 20_000
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        c.setRequestProperty("x-goog-api-key", key)
+        return try {
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val err = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                val msg = err?.let { runCatching { JSONObject(it).optJSONObject("error")?.optString("message") }.getOrNull() }
+                return Result(code, null, msg)
+            }
+            Result(code, parse(c.inputStream.bufferedReader().use { it.readText() }), null)
+        } finally { c.disconnect() }
+    }
+
     /** Texto de la primera respuesta de generateContent. */
     fun parse(json: String): String? {
         val parts = JSONObject(json).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return null
