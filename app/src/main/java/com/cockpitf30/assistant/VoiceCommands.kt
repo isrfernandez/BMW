@@ -28,6 +28,10 @@ sealed interface Command {
     data class Humor(val set: Int? = null, val delta: Int = 0) : Command
     /** «¿Cuál es tu nivel de sinceridad?» */
     data object Honesty : Command
+    /** «Sube el brillo», «habla más despacio», «activa interrumpir»… (ver [VoiceSettings]). */
+    data class Setting(val key: VoiceSetting, val op: SettingOp, val value: Int? = null) : Command
+    /** «Abre los ajustes de voz». */
+    data class OpenSettings(val section: com.cockpitf30.ui.screens.SettingsSection) : Command
     data object Cancel : Command
     /** «Llama a Manuel»: [who] es lo dicho tras «llama a» (nombre o número). */
     data class Call(val who: String) : Command
@@ -397,6 +401,8 @@ object VoiceCommands {
         if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
         silence(t, ::has)?.let { return it }
+        // Ajustes por voz: antes que las pantallas («brillo», «ajustes de voz») y que la charla («habla más rápido»).
+        VoiceSettings.parse(t, ::has, ::number)?.let { return it }
         // «Rendimiento», «radares», «ruta»…: el nombre de una pantalla, solo o con «abre / pon / la…».
         quick(t)?.let { return it }
         // «Pregúntale a Google…», «busca en Google…»: antes que todo lo demás («ideas para cenar»
@@ -553,8 +559,9 @@ object VoiceCommands {
         // Viento: «¿de dónde sopla el viento?», «¿cómo viene el viento?», «¿tenemos viento en contra?».
         if (has("viento", "barlovento", "sotavento", "de donde sopla", "como sopla") && !has("pon ", "cancion", "emisora")) return Command.Info(InfoTopic.WIND)
 
-        // Preguntas: se contestan en voz alta (y se abre la pantalla que corresponda).
-        if (question || has("autonomia", "cuanto queda")) {
+        // Preguntas: se contestan en voz alta (y se abre la pantalla que corresponda). Las de cultura
+        // general («¿a qué hora cierra el Prado?») no son la hora ni el viaje.
+        if ((question || has("autonomia", "cuanto queda")) && !isGeneralQuestion(t)) {
             when {
                 has("gasolinera") -> return Command.Info(InfoTopic.FUEL_NEAR)
                 has("autonomia", "combustible", "gasoil", "gasoleo", "diesel", "deposito", "gasolina", "kilometros me quedan", "queda") -> return Command.Info(InfoTopic.RANGE)
@@ -567,7 +574,10 @@ object VoiceCommands {
             }
         }
 
-        chatKey(t, ::has)?.let { return Command.Chat(it) }
+        // Una pregunta de cultura general («¿cuál es el equipo con más ligas?», «¿quién inventó el coche?»)
+        // no es charla ni una pantalla: se ofrece preguntarlo a Google.
+        val general = isGeneralQuestion(t)
+        chatKey(t, ::has)?.let { k -> if (!general || k.startsWith("law.") || k in OWN_TOPICS) return Command.Chat(k) }
 
         // Modos de conducción: «modo sport», «pon el modo noche», «modo normal».
         if (has("modo")) {
@@ -583,6 +593,7 @@ object VoiceCommands {
             }
         }
 
+        if (general) return Command.Unknown(t)
         // Abrir pantallas (con o sin «abre», «muestra», «pon», «ver»…).
         return when {
             has("gasolinera") && has("cercana", "cerca", "proxima") -> Command.Info(InfoTopic.FUEL_NEAR)
@@ -679,8 +690,56 @@ object VoiceCommands {
         return null
     }
 
+    /** Suena a indicación de Google Maps («en 300 metros, gire a la derecha», «toma la segunda salida»). */
+    fun looksLikeGuidance(text: String): Boolean {
+        val t = normalize(text)
+        return GUIDANCE.containsMatchIn(t)
+    }
+
+    private val GUIDANCE = Regex(
+        "\\ben (?:\\d+|[a-z]+) (?:metros|kilometros|km|m)\\b|\\b(?:gire|gira|giro|tuerce|tuerza) (?:a la|ligeramente|a mano)|" +
+            "\\b(?:toma|tome|coge|coja|sal|salga|usa|use) (?:la|el) (?:primera|segunda|tercera|cuarta|quinta|salida|carril)|\\ben la rotonda\\b|" +
+            "\\b(?:continua|continue|sigue|siga) (?:recto|todo recto|por la|por el|en direccion)|\\b(?:mantente|mantengase|mantenga|manten) (?:a la|en el|el carril)|" +
+            "\\b(?:incorporate|incorporese|incorporarse)\\b|\\b(?:has|ha) llegado\\b|\\b(?:tu|su) destino (?:esta|se encuentra)|\\bcambia de sentido\\b|\\bhaz un cambio de sentido\\b|" +
+            "\\bcalculando (?:la )?ruta\\b|\\bruta (?:mas rapida|alternativa) disponible\\b|\\bcamara de velocidad\\b"
+    )
+
+    /**
+     * Pregunta de cultura general: empieza como pregunta, tiene al menos 4 palabras y no va sobre
+     * nosotros (yo, tú, el viaje, aquí). Esas no las sabe de memoria: se ofrece buscarlas.
+     */
+    fun isGeneralQuestion(text: String): Boolean {
+        val t0 = normalize(text)
+        if (!isRealQuestion(t0)) return false
+        // «¿Me puedes decir…?», «¿sabes…?»: la cortesía del principio no la hace personal.
+        val t = t0.replace(Regex("^(?:(?:oye|y|pero|a ver|dime) )*(?:me puedes decir|puedes decirme|me podrias decir|podrias decirme|me dices|sabes|sabrias decirme|sabrias|tu sabes) "), "")
+        val w = t.split(' ').filter { it.isNotBlank() }
+        if (w.size < 3 || t0.split(' ').size < 4) return false
+        if (WEATHER_WORDS.any { k -> w.any { it.startsWith(k) } }) return false
+        // Lo del coche y el viaje lo sabe él.
+        if (CAR_WORDS.any { k -> w.any { it.startsWith(k) } }) return false
+        return w.none { it in PERSONAL_WORDS } && !Regex("\\b(?:el coche|mi coche|nuestro coche|la ruta|el viaje|de aqui|por aqui|cerca|cercan[oa]s?|proxim[oa]s?|gasolinera|gasolineras)\\b").containsMatchIn(t)
+    }
+
+    private val CAR_WORDS = listOf("neumatic", "presion", "rueda", "puerta", "maletero", "capo", "deposito", "gasoil", "gasoleo", "combustible",
+        "autonomia", "consumo", "velocidad", "radar", "kilometros", "giro", "llegada", "llego", "llegamos", "emisora", "aparcad")
+
+    /** Charla sobre él mismo o la vida que tiene respuesta propia aunque suene a pregunta general. */
+    private val OWN_TOPICS = setOf("creator", "whoareyou", "age", "alive", "feelings", "where", "sleep", "life", "rivals", "dream", "fear", "secret", "smart", "fact", "riddle", "saying")
+
+    private val PERSONAL_WORDS = setOf(
+        "me", "mi", "mis", "nos", "nuestro", "nuestra", "tengo", "llevo", "voy", "vamos", "estoy", "estamos", "queda", "quedan",
+        "tu", "tus", "te", "eres", "estas", "tienes", "puedes", "contigo", "conmigo", "athoox", "atox", "aqui",
+    )
+
     fun isRealQuestion(text: String): Boolean =
-        Regex("^(?:y )?(?:que|como|cual|cuales|cuando|donde|quien|quienes|cuanto|cuanta|cuantos|cuantas|por que|sabes|conoces|me puedes decir)\\b").containsMatchIn(normalize(text))
+        REAL_QUESTION.containsMatchIn(normalize(text))
+
+    private val REAL_QUESTION = Regex(
+        "^(?:(?:oye|oiga|y|pero|a ver|vale|bueno|dime|una pregunta|te pregunto|athoox|atox)\\s+){0,3}" +
+            "(?:(?:a|en|de|desde|para|por|con|hasta|sobre|entre) )?" +
+            "(?:que|como|cual|cuales|cuando|donde|adonde|quien|quienes|cuanto|cuanta|cuantos|cuantas|por que|porque|sabes|sabrias|conoces|me puedes decir|puedes decirme|me dices|explicame)\\b"
+    )
 
     /** Charla: devuelve la clave de [Lines.CHAT] o null. */
     private fun chatKey(t: String, has: (Array<out String>) -> Boolean): String? {

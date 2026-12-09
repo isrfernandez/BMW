@@ -47,13 +47,20 @@ object CarKey {
 
     fun has(ctx: Context, profileId: String) = samples(ctx, profileId).isNotEmpty()
 
-    /** «Asociar la llave de este arranque»: empieza de cero con la huella de ahora. Quita esa llave a los demás. */
+    /**
+     * «Asociar la llave de este arranque». Si el conductor ya tenía huellas de esta misma llave, se
+     * añade a ellas (así se aprende qué bytes cambian de un arranque a otro); si no, empieza de cero.
+     * Solo se quita la llave a otro conductor si la huella es exactamente la suya.
+     */
     fun associate(ctx: Context, profileId: String): Boolean {
         val fp = current()
         if (fp.isEmpty()) return false
-        // La misma llave no puede ser de dos conductores.
-        Profiles.list(ctx).filter { it.id != profileId }.forEach { p -> if (identify(listOf(p.id to samples(ctx, p.id)), fp)?.first == p.id) forget(ctx, p.id) }
-        save(ctx, profileId, listOf(fp))
+        val others = Profiles.list(ctx).filter { it.id != profileId }
+        val all = Profiles.list(ctx).map { it.id to samples(ctx, it.id) }
+        others.forEach { p -> if (exact(stable(samples(ctx, p.id)), fp, noise(all))) forget(ctx, p.id) }
+        val mine = samples(ctx, profileId)
+        val same = mine.isNotEmpty() && mismatches(stable(mine), fp, noise(all)) <= 2
+        save(ctx, profileId, if (same) (mine + listOf(fp)).takeLast(MAX_SAMPLES) else listOf(fp))
         return true
     }
 
@@ -71,6 +78,9 @@ object CarKey {
         prefs(ctx).edit().putString(KEY + profileId, a.toString()).apply()
     }
 
+    /** Hay al menos un conductor con llave asociada (si no, una llave desconocida no dice nada). */
+    fun anyAssociated(ctx: Context): Boolean = Profiles.list(ctx).any { has(ctx, it.id) }
+
     /** El conductor de esta llave y con qué seguridad (1 = todos los bytes que distinguen coinciden). */
     fun identify(ctx: Context): Pair<Profile, Double>? {
         val fp = current()
@@ -80,31 +90,60 @@ object CarKey {
         return all.firstOrNull { it.id == hit.first }?.let { it to hit.second }
     }
 
+    /**
+     * Otro conductor cuya llave da la misma huella que la de [profileId]: la caja no las distingue.
+     * null si son distintas (o si falta alguna).
+     */
+    fun indistinguishableFrom(ctx: Context, profileId: String): Profile? {
+        val all = Profiles.list(ctx).map { it to samples(ctx, it.id) }.filter { it.second.isNotEmpty() }
+        val mine = all.firstOrNull { it.first.id == profileId }?.second ?: return null
+        val n = noise(all.map { it.first.id to it.second })
+        val m = stable(mine)
+        return all.firstOrNull { (p, s) -> p.id != profileId && differing(m, stable(s), n).isEmpty() }?.first
+    }
+
+    /** Para Diagnóstico: qué bytes distinguen las llaves guardadas («46:2 64≠65»). */
+    fun distinguishing(ctx: Context): String {
+        val all = Profiles.list(ctx).map { it to samples(ctx, it.id) }.filter { it.second.isNotEmpty() }
+        if (all.size < 2) return if (all.isEmpty()) "ninguna llave asociada" else "solo hay una llave asociada"
+        val n = noise(all.map { it.first.id to it.second })
+        val st = all.map { it.first.name.ifBlank { "?" } to stable(it.second) }
+        val keys = st.map { it.second.keys }.reduce { a, b -> a intersect b }.filter { it !in n }
+        val diff = keys.filter { k -> st.map { it.second[k] }.toSet().size > 1 }
+        return if (diff.isEmpty()) "las llaves dan la misma huella: la caja no las distingue"
+        else diff.take(6).joinToString("  ") { k -> "$k " + st.joinToString("/") { "%02X".format(it.second[k]) } }
+    }
+
     /** Bytes que no cambian entre los arranques guardados de una llave. */
     internal fun stable(samples: List<Map<String, Int>>): Map<String, Int> {
         if (samples.isEmpty()) return emptyMap()
         return samples.first().filter { (k, v) -> samples.all { it[k] == v } }
     }
 
-    /** Lógica pura (tests): [keys] = (perfil, huellas guardadas). */
+    /** Bytes que han cambiado entre arranques de la MISMA llave (de cualquier conductor): ruido. */
+    internal fun noise(keys: List<Pair<String, List<Map<String, Int>>>>): Set<String> =
+        keys.flatMap { (_, s) -> s.firstOrNull()?.keys?.filter { k -> s.any { it[k] != s.first()[k] } } ?: emptyList() }.toSet()
+
+    private fun differing(a: Map<String, Int>, b: Map<String, Int>, noise: Set<String>) =
+        a.keys.filter { it in b && it !in noise && a[it] != b[it] }
+
+    private fun mismatches(m: Map<String, Int>, fp: Map<String, Int>, noise: Set<String>) = differing(m, fp, noise).size
+
+    private fun exact(m: Map<String, Int>, fp: Map<String, Int>, noise: Set<String>) =
+        m.keys.count { it in fp && it !in noise } >= 3 && mismatches(m, fp, noise) == 0
+
+    /**
+     * Lógica pura (tests): [keys] = (perfil, huellas guardadas). Una llave solo es de alguien si
+     * TODOS sus bytes estables coinciden (menos los que se sabe que cambian entre arranques): la
+     * diferencia entre dos llaves puede ser un único byte entre cuarenta, así que «casi igual» es
+     * otra llave. Si dos conductores encajan igual, la caja no distingue sus llaves: nadie.
+     */
     internal fun identify(keys: List<Pair<String, List<Map<String, Int>>>>, fp: Map<String, Int>): Pair<String, Double>? {
         val st = keys.map { (id, s) -> id to stable(s) }.filter { it.second.isNotEmpty() }
         if (st.isEmpty()) return null
-        if (st.size == 1) {
-            // Una sola llave guardada: tiene que coincidir casi todo lo estable.
-            val (id, m) = st.first()
-            val common = m.keys.filter { it in fp }
-            if (common.size < 3) return null
-            val ok = common.count { fp[it] == m[it] }.toDouble() / common.size
-            return if (ok >= 0.95) id to ok else null
-        }
-        // Varias: solo cuentan los bytes estables en todas que tienen valores distintos entre llaves.
-        val shared = st.map { it.second.keys }.reduce { a, b -> a intersect b }.filter { it in fp }
-        val distinct = shared.filter { k -> st.map { it.second[k] }.toSet().size > 1 }
-        if (distinct.isEmpty()) return null
-        val scores = st.map { (id, m) -> id to distinct.count { fp[it] == m[it] }.toDouble() / distinct.size }.sortedByDescending { it.second }
-        val best = scores[0]
-        return if (best.second >= 0.75 && best.second > scores[1].second) best else null
+        val n = noise(keys)
+        val hits = st.filter { (_, m) -> exact(m, fp, n) }
+        return if (hits.size == 1) hits[0].first to 1.0 else null
     }
 
     /** Para Diagnóstico: las tramas de la llave de este arranque. */

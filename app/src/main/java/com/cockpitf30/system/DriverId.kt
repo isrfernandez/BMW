@@ -87,7 +87,7 @@ object DriverId {
      * la caja, mira la llave ([CarKey]). Si es la de otro conductor, pasa a su perfil y lo dice.
      * Ya no se pregunta ni se escucha la voz (en la radio cortaba y creaba usuarios por error).
      */
-    fun onStart(context: Context, scope: CoroutineScope, ask: () -> Unit, identified: (Profile, How) -> Unit) {
+    fun onStart(context: Context, scope: CoroutineScope, ask: () -> Unit, unknown: () -> Unit = {}, identified: (Profile, How) -> Unit) {
         if (started) return
         started = true
         val ctx = context.applicationContext
@@ -106,11 +106,22 @@ object DriverId {
                 if (score >= 0.999) CarKey.reinforce(ctx, p.id, CarKey.current())
                 if (p.id != Profiles.current(ctx).id) identified(p, How.KEY)
                 else greeting.value = Greeting(p.id, p.name, p.capi, How.KEY)
+            } else if (hit == null && !answered && CarKey.available() && CarKey.anyAssociated(ctx)) {
+                // Llave que no es de nadie: NUNCA se sigue con el perfil anterior (podía ser el de Zeus).
+                // Se entra como invitado; el conductor elige su perfil en Ajustes › Usuarios.
+                unknownKey = true
+                unknown()
             }
             delay(14_000)
             recordStart(ctx)
         }
     }
+
+    /** Se ha arrancado con una llave que no es de ningún conductor (se entró como invitado). */
+    @Volatile var unknownKey = false
+
+    /** Nombre del perfil de invitado: ajustes de fábrica, sin rol Zeus. */
+    const val GUEST_NAME = "Invitado"
 
     /** Diagnóstico: tramas de la llave de este arranque y a quién se parecen. */
     @Volatile var keyNote: String? = null

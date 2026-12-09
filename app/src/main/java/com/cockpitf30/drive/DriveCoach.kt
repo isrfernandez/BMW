@@ -76,6 +76,8 @@ object DriveCoach {
         val ctx = context.applicationContext
         com.cockpitf30.system.DriverId.onStart(ctx, scope, ask = {
             scope.launch(kotlinx.coroutines.Dispatchers.Main) { com.cockpitf30.assistant.VoiceAssistant.askWho(ctx, atStart = true) }
+        }, unknown = {
+            scope.launch(kotlinx.coroutines.Dispatchers.Main) { com.cockpitf30.assistant.VoiceAssistant.unknownKey(ctx) }
         }) { p, how ->
             scope.launch(kotlinx.coroutines.Dispatchers.Main) { com.cockpitf30.assistant.VoiceAssistant.identified(ctx, p, how) }
         }

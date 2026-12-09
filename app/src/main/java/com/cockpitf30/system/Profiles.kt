@@ -54,6 +54,12 @@ object Profiles {
         "radio_auto_play", "card_order", "sidebar_order", "home_map", "drive_mode", "day_theme", "text_size", "ui_style", "home_layout",
         "auto_night", "night_headlights", "shift_indicator", "trip_summary", "start_sound", "athos_view_sound",
         "weather_recent_places",
+        // Asistente (1.0.61): todo lo de Ajustes › Asistente y Voz es de cada conductor. Las claves de
+        // pago (Gemini, SerpApi, Cloud TTS) y sus topes siguen siendo del coche.
+        "assistant_enabled", "assistant_speech_rate", "assistant_pitch", "assistant_home_greeting", "assistant_voice_over",
+        "assistant_cloud_voice", "assistant_cloud_voice_name", "assistant_net_voice_v2", "listen_outside_app",
+        "radio_duck_assistant", "radio_duck_nav", "ambient_light", "mini_cockpit", "mini_cockpit_compact", "split_screen_maps",
+        "ui_contrast", "ui_saturation",
     )
     private val PERSONAL_PREFIX = listOf("alert_", "weather_place_")
 
