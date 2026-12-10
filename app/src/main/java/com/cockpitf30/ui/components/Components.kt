@@ -33,6 +33,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -81,6 +85,9 @@ fun FocusTile(
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    // Orden de la ruleta (ver FocusOrder).
+    val order = remember { FocusOrder.Entry() }
+    DisposableEffect(order) { FocusOrder.add(order); onDispose { FocusOrder.remove(order) } }
     val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "scale")
     val border by animateColorAsState(
         when {
@@ -127,7 +134,15 @@ fun FocusTile(
                     drawRoundRect(border, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(12.dp.toPx() - w / 2), style = Stroke(w))
                 }
             }
-            .onFocusChanged { focused = it.isFocused }
+            .onGloballyPositioned { c ->
+                val root = c.findRootCoordinates()
+                val p = c.positionInRoot()
+                order.rect = androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + c.size.width, p.y + c.size.height)
+                order.rootWidth = root.size.width.toFloat()
+                order.root = root
+            }
+            .focusRequester(order.requester)
+            .onFocusChanged { focused = it.isFocused; order.focused = it.isFocused }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         content(focused)

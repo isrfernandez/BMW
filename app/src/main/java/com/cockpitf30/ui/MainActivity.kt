@@ -298,6 +298,8 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             }
             // Abajo en el último elemento de la barra lateral (o en una fila sin nada debajo)
             // sigue al siguiente elemento en orden, como el giro de la ruleta.
+            // Girar la ruleta: en orden de lectura (barra lateral, luego filas), no en el del código.
+            if (direction == null && com.cockpitf30.ui.components.FocusOrder.step(dir)) return@collect
             val moved = direction?.let { d -> focusManager.moveFocus(d) } ?: false
             if (!moved && !focusManager.moveFocus(if (dir > 0) FocusDirection.Next else FocusDirection.Previous)) {
                 // Nada se movió: probablemente el foco se perdió al cambiar de pantalla. Lo recolocamos.

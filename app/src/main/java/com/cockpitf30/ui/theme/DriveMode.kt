@@ -256,11 +256,12 @@ object DriveModes {
     /** Solo para las capturas de prueba (Paparazzi no tiene preferencias). */
     fun testDaylight(
         on: Boolean, size: TextSize = TextSize.LARGE, style: UiStyle = UiStyle.ATHOOX, layout: HomeLayout = HomeLayout.CLASSIC,
+        mode: DriveMode = DriveMode.NORMAL,
     ) {
         textSize = size
         uiStyle = style
         homeLayout = layout
-        selected = DriveMode.NORMAL
+        selected = mode
         darkState = false
         dayTheme = if (on) DayTheme.ON else DayTheme.OFF
     }
