@@ -769,17 +769,20 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     // (lo de los modos oscuros de las webs): el negro pasa a ser el fondo claro de la pantalla y el
     // cristal se ve como un dibujo azul oscuro, con su mismo matiz.
     val light = DriveModes.palette.light
-    // De noche el negro del vídeo se sube al gris carbón del fondo (si no, se vería un rectángulo negro).
-    val videoBg = DriveModes.palette.background
-    LaunchedEffect(visible, resumed, light, videoBg) {
+    // 1.0.64: el vídeo viene ya «horneado» con el fondo (gris carbón de noche, negativo sobre el gris
+    // claro de día). Antes se le aplicaba un filtro de color en cada fotograma, y la GPU de la radio
+    // (PowerVR GE8320) no daba abasto: en la tablet iba suave y en la radio a tirones. Callado, sin
+    // filtro ninguno; solo al hablar se aplica el destello.
+    val videoBg = if (light) VIDEO_DAY_BG else VIDEO_NIGHT_BG
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.
+    val surface = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
+    LaunchedEffect(visible, resumed, light, surface) {
         val tv = texture[0]
-        val lift = liftMatrix(videoBg)
-        val base = android.graphics.Paint().apply {
-            colorFilter = android.graphics.ColorMatrixColorFilter(if (light) dayVideoMatrix(videoBg, 1f) else lift)
-        }
-        tv?.isOpaque = !light
-        if (!visible || !resumed || tv == null) { tv?.setLayerPaint(base); glow.floatValue = 0f; return@LaunchedEffect }
-        tv.setLayerPaint(base)
+        val base: android.graphics.Paint? = null
+        tv?.isOpaque = true
+        if (!visible || !resumed || (!surface && tv == null)) { tv?.setLayerPaint(base); glow.floatValue = 0f; return@LaunchedEffect }
+        tv?.setLayerPaint(base)
         val paint = android.graphics.Paint()
         val cm = android.graphics.ColorMatrix()
         var shown = 0f
@@ -800,10 +803,20 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 glow.floatValue = if (next < 0.02f) 0f else next
                 if (kotlin.math.abs(next - shown) < 0.01f && !(next < 0.02f && shown >= 0.02f)) continue
                 shown = next
+                // Vídeo ligero: no hay capa a la que aplicar filtro; el destello son solo los rayos.
+                if (surface || tv == null) continue
                 if (shown < 0.02f) { tv.setLayerPaint(base); continue }
                 if (light) {
-                    // De día el destello es más contraste (el dibujo se oscurece y se aviva con la voz).
-                    paint.colorFilter = android.graphics.ColorMatrixColorFilter(dayVideoMatrix(videoBg, 1f + 0.6f * shown))
+                    // De día el destello es más contraste alrededor del fondo (el dibujo se oscurece con la voz).
+                    val k = 1f + 0.6f * shown
+                    val b = floatArrayOf(videoBg.red * 255f, videoBg.green * 255f, videoBg.blue * 255f)
+                    cm.set(floatArrayOf(
+                        k, 0f, 0f, 0f, b[0] * (1 - k),
+                        0f, k, 0f, 0f, b[1] * (1 - k),
+                        0f, 0f, k, 0f, b[2] * (1 - k),
+                        0f, 0f, 0f, 1f, 0f,
+                    ))
+                    paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
                     tv.setLayerPaint(paint)
                     continue
                 }
@@ -816,17 +829,27 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                     0f, 0f, k * 1.08f, 0f, 44f * shown,
                     0f, 0f, 0f, 1f, 0f,
                 ))
-                cm.postConcat(lift)
                 paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
                 tv.setLayerPaint(paint)
             }
-        } finally { tv.setLayerPaint(base); glow.floatValue = 0f }
+        } finally { tv?.setLayerPaint(base); glow.floatValue = 0f }
     }
     Box(
         Modifier.fillMaxSize().drawWithContent {
             if (page() >= 0f) return@drawWithContent
-            val (panel, _, _) = panelShape(geoCache.get(g, this))
-            clipPath(panel) { this@drawWithContent.drawContent() }
+            val (panel, box, _) = panelShape(geoCache.get(g, this))
+            if (surface) {
+                // Vídeo ligero: el SurfaceView no se puede recortar con una forma (y recortar cada
+                // fotograma es justo lo caro). Se pinta entero y se tapan las esquinas del hexágono con
+                // el color de fondo; mientras se desliza la página no se ve (aparece al pararse).
+                if (page() > -0.999f) return@drawWithContent
+                drawContent()
+                val mask = androidx.compose.ui.graphics.Path().apply {
+                    addRect(Rect(box.left - 2f, box.top - 2f, box.right + 2f, box.bottom + 2f))
+                    op(this, panel, androidx.compose.ui.graphics.PathOperation.Difference)
+                }
+                drawPath(mask, videoBg)
+            } else clipPath(panel) { this@drawWithContent.drawContent() }
         },
     ) {
         Box(
@@ -834,13 +857,14 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
                 .background(videoBg),
         ) {
-            LoopVideo(
-                R.raw.athoox_core, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
+            androidx.compose.runtime.key(surface) { LoopVideo(
+                if (light) R.raw.athoox_core_day else R.raw.athoox_core_night, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
                 modifier = Modifier.fillMaxSize(), focus = CORE_FOCUS,
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
-                onView = { texture[0] = it; it.isOpaque = !DriveModes.palette.light },
+                onView = { texture[0] = it; it.isOpaque = true },
+                surface = surface,
                 onFirstFrame = { firstFrame.value = true },
-            )
+            ) }
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 val a = glow.floatValue
                 if (a < 0.02f) return@Canvas
@@ -865,6 +889,13 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
  * escalado para que el negro del vídeo quede exactamente del color de fondo [bg]. [k] > 1 acentúa
  * el dibujo (al hablar).
  */
+/** «Vídeo de Athoox ligero» elegido en Ajustes (null = aún sin leer de las preferencias). */
+object AthooxVideoMode { val light = androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+
+/** Fondos con los que se han horneado los vídeos de la vista Athoox (athoox_core_night/day). */
+private val VIDEO_NIGHT_BG = Color(0xFF121316)
+private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
+
 /** Sube el negro del vídeo a [bg] sin tocar el blanco: c' = c·(1 − bg) + bg. */
 internal fun liftMatrix(bg: Color): android.graphics.ColorMatrix {
     val b = floatArrayOf(bg.red * 255f, bg.green * 255f, bg.blue * 255f)

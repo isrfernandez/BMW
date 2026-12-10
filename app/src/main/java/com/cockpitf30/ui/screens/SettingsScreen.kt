@@ -1089,6 +1089,10 @@ private fun PanelSettings() {
         StepperRow("Color de Athoox", "Más vivo o más apagado. 100 = sin tocar.", "${look.saturation}",
             onMinus = { P.setLook(ctx, saturation = look.saturation - 10) }, onPlus = { P.setLook(ctx, saturation = look.saturation + 10) })
         if (!look.neutral) ActionRow("Contraste y color", "Vuelve a como se diseñó.", "Restaurar") { P.setLook(ctx, 100, 100) }
+        var lightVideo by remember { mutableStateOf(AppSettings(ctx).athooxVideoLight) }
+        ToggleRow("Vídeo de Athoox ligero", "Para la radio: el vídeo va directo a la pantalla, como la presentación, sin filtros ni recortes. Al hablar solo salen los rayos (sin destello del cristal) y al deslizar de página aparece al pararse.", lightVideo) {
+            lightVideo = it; AppSettings(ctx).athooxVideoLight = it; com.cockpitf30.ui.components.AthooxVideoMode.light.value = it
+        }
         Hint("La nitidez y el contraste del propio panel los fija la radio al encender (configuración de fábrica) y ninguna app los puede cambiar.")
         message?.let { Hint(it) }
     }
