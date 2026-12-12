@@ -725,7 +725,7 @@ object VoiceCommands {
         "autonomia", "consumo", "velocidad", "radar", "kilometros", "giro", "llegada", "llego", "llegamos", "emisora", "aparcad")
 
     /** Charla sobre él mismo o la vida que tiene respuesta propia aunque suene a pregunta general. */
-    private val OWN_TOPICS = setOf("creator", "whoareyou", "age", "alive", "feelings", "where", "sleep", "life", "rivals", "dream", "fear", "secret", "smart", "fact", "riddle", "saying")
+    private val OWN_TOPICS = setOf("creator", "whoareyou", "age", "alive", "feelings", "where", "sleep", "life", "rivals", "dream", "fear", "secret", "smart", "fact", "riddle", "saying", "story", "games", "musictalk", "season", "tonguetwister")
 
     private val PERSONAL_WORDS = setOf(
         "me", "mi", "mis", "nos", "nuestro", "nuestra", "tengo", "llevo", "voy", "vamos", "estoy", "estamos", "queda", "quedan",
@@ -773,6 +773,20 @@ object VoiceCommands {
             h("que hacemos", "que plan", "algun plan", "planes para", "el fin de semana", "el finde") && !h("ruta", "navega", "llevame") -> "plans"
             h("se me esta haciendo largo", "se esta haciendo largo", "que largo", "no llegamos nunca", "esto no se acaba", "que pesadez de viaje") -> "longtrip"
             h("eres listo", "eres inteligente", "eres tonto o que", "sabes mucho", "lo sabes todo") -> "smart"
+            // Temas de charla nuevos (1.0.65), todos sin Internet.
+            h("cuentame una historia", "cuentame un cuento", "cuentame una batallita", "cuentame una anecdota",
+                "una historia", "un cuento", "una batallita", "una anecdota", "cuentame historias") -> "story"
+            h("juguemos", "jugamos a algo", "vamos a jugar", "quiero jugar", "podemos jugar", "un juego", "jugamos",
+                "veo veo", "piedra papel tijera", "echamos una partida") -> "games"
+            h("un trabalenguas", "trabalenguas", "dime un trabalenguas") -> "tonguetwister"
+            h("feliz navidad", "felices fiestas", "feliz ano", "feliz ano nuevo", "feliz anno", "felices pascuas",
+                "feliz cumpleanos", "es mi cumpleanos", "hoy es mi cumpleanos") -> "holiday"
+            h("recomiendame musica", "que musica me pongo", "que pongo de musica", "aconsejame musica", "que escucho",
+                "que cancion pongo", "que musica pongo", "recomiendame una cancion") -> "musictalk"
+            h("tu estacion favorita", "que estacion te gusta", "que estacion prefieres", "te gusta el verano",
+                "te gusta el invierno", "te gusta el otono", "te gusta la primavera", "estacion del ano favorita") -> "season"
+            h("te repites", "siempre dices lo mismo", "eres muy repetitivo", "siempre la misma frase", "ya me lo has dicho", "eres monotono") -> "boringrobot"
+            h("donde estamos", "donde nos encontramos", "en que punto estamos") -> "whereweare"
             h("adivinanza", "acertijo", "adivina adivinanza") -> "riddle"
             h("refran", "refranes", "dicho popular", "frase celebre", "una cita", "una frase bonita", "frase motivadora", "frase del dia") -> "saying"
             h("preguntame algo", "hazme una pregunta", "pregunta algo", "preguntame lo que quieras", "preguntame tu") -> "question"

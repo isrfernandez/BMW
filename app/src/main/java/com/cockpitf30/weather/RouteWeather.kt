@@ -41,6 +41,12 @@ data class RouteWeatherState(
     val updatedAt: Long = 0,
     /** Resumen corto: «Lluvia en 25 km (70 %)» o «Sin lluvia en ruta». */
     val summary: String? = null,
+    /**
+     * El conductor ha pedido ir a este destino en esta sesión (por voz o en la pantalla), no es solo
+     * el que quedó guardado de un viaje anterior. El copiloto solo avisa del itinerario si es true:
+     * si no se ha pedido ir a ningún sitio, no se habla del trayecto anterior.
+     */
+    val requested: Boolean = false,
 )
 
 /**
@@ -68,7 +74,7 @@ object RouteWeather {
         if (place == null) e.remove("route_dest_name") else e.putString("route_dest_name", place.name).putString("route_dest_region", place.region)
             .putFloat("route_dest_lat", place.lat.toFloat()).putFloat("route_dest_lon", place.lon.toFloat())
         e.apply()
-        _state.value = _state.value.copy(destination = place, points = emptyList())
+        _state.value = _state.value.copy(destination = place, points = emptyList(), requested = place != null)
         refresh(context, force = true)
     }
 

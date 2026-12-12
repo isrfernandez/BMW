@@ -57,12 +57,12 @@ object Cockpit {
 
     /** Efecto cristal de las tarjetas: blanco casi transparente y borde muy fino. */
     val Glass: Color get() = when {
-        DriveModes.idriveStyle -> if (Light) Color.White else Surface.copy(alpha = 0.85f)
+        DriveModes.idriveStyle -> if (Light) Color.White.copy(alpha = 0.82f) else Color(0xFF101622).copy(alpha = 0.62f)
         Light -> Color.White.copy(alpha = 0.85f)
         else -> Color.White.copy(alpha = 0.05f)
     }
     val GlassBorder: Color get() = when {
-        DriveModes.idriveStyle && Light -> Color(0xFFE2E4E8)
+        DriveModes.idriveStyle -> if (Light) Ink.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.10f)
         Light -> Ink.copy(alpha = 0.18f)
         else -> Color.White.copy(alpha = 0.08f)
     }
@@ -94,6 +94,29 @@ val Saira = FontFamily(
     Font(R.font.saira_bold, FontWeight.Bold),
 )
 
+/** Plus Jakarta Sans (OFL): textos del estilo iDrive Lux. */
+val Jakarta = FontFamily(
+    Font(R.font.jakarta_400, FontWeight.Normal),
+    Font(R.font.jakarta_500, FontWeight.Medium),
+    Font(R.font.jakarta_600, FontWeight.SemiBold),
+    Font(R.font.jakarta_700, FontWeight.Bold),
+    Font(R.font.jakarta_800, FontWeight.ExtraBold),
+)
+
+/** Orbitron (OFL): cifras grandes del estilo iDrive Lux (velocidad, rpm, marcha). Solo 500 y 700. */
+val Orbitron = FontFamily(
+    Font(R.font.orbitron_500, FontWeight.Medium),
+    Font(R.font.orbitron_700, FontWeight.Bold),
+)
+
+/**
+ * Cifra grande del cuadro: Orbitron en iDrive Lux, Saira en el estilo Athoox. Orbitron no tiene
+ * dígitos tabulares, pero es monoespaciada en las cifras, así que tampoco baila.
+ */
+fun display(size: Int, weight: FontWeight = FontWeight.Bold): TextStyle =
+    if (DriveModes.idriveStyle) TextStyle(fontFamily = Orbitron, fontSize = size.sp, fontWeight = if (weight >= FontWeight.SemiBold) FontWeight.Bold else FontWeight.Medium, letterSpacing = (-0.02f * size).sp)
+    else numeric(size, weight)
+
 /** Estilo numérico en Saira, con dígitos tabulares para que las cifras no bailen al cambiar. */
 fun numeric(size: Int, weight: FontWeight = FontWeight.Normal) =
     TextStyle(fontFamily = Saira, fontSize = size.sp, fontWeight = weight, fontFeatureSettings = "tnum")
@@ -105,25 +128,26 @@ private fun style(size: Int, weight: FontWeight, spacing: Float = 0f, family: Fo
     )
 
 /**
- * Estilo iDrive limpio (skill bmw-ui): títulos en Inter ligera/regular con 0,02 em de aire entre
- * letras, cifras Saira en seminegrita tabular. Los rótulos y el cuerpo siguen igual (≥ 15 sp).
+ * Estilo iDrive Lux: Plus Jakarta Sans para todo el texto (títulos en negrita, rótulos en
+ * versalitas espaciadas como la propuesta), cifras grandes en Saira seminegrita (Orbitron va solo
+ * en velocidad, rpm y marcha: es muy ancha para fichas). Nada baja de 15 sp.
  */
 private val idriveTypography = Typography(
     displayLarge = style(96, FontWeight.SemiBold, -1f, Saira),
     displayMedium = style(64, FontWeight.SemiBold, 0f, Saira),
     displaySmall = style(44, FontWeight.SemiBold, 0f, Saira),
-    headlineSmall = style(26, FontWeight.Normal, 0.5f),
-    titleLarge = style(24, FontWeight.Normal, 0.5f),
-    titleMedium = style(20, FontWeight.Normal, 0.4f),
-    bodyLarge = style(18, FontWeight.Normal),
-    bodyMedium = style(17, FontWeight.Normal),
-    labelLarge = style(16, FontWeight.Medium, 1.2f),
-    labelMedium = style(15, FontWeight.Medium, 0.4f),
-    headlineLarge = style(32, FontWeight.Light, 0.6f),
-    headlineMedium = style(28, FontWeight.Light, 0.6f),
-    titleSmall = style(17, FontWeight.Medium, 0.3f),
-    bodySmall = style(15, FontWeight.Normal),
-    labelSmall = style(15, FontWeight.Medium, 0.3f),
+    headlineSmall = style(26, FontWeight.Bold, -0.2f, Jakarta),
+    titleLarge = style(24, FontWeight.Bold, -0.2f, Jakarta),
+    titleMedium = style(20, FontWeight.SemiBold, 0f, Jakarta),
+    bodyLarge = style(18, FontWeight.Normal, 0f, Jakarta),
+    bodyMedium = style(17, FontWeight.Normal, 0f, Jakarta),
+    labelLarge = style(16, FontWeight.Bold, 1.3f, Jakarta),
+    labelMedium = style(15, FontWeight.SemiBold, 0.4f, Jakarta),
+    headlineLarge = style(32, FontWeight.Bold, -0.3f, Jakarta),
+    headlineMedium = style(28, FontWeight.Bold, -0.3f, Jakarta),
+    titleSmall = style(17, FontWeight.SemiBold, 0f, Jakarta),
+    bodySmall = style(15, FontWeight.Normal, 0f, Jakarta),
+    labelSmall = style(15, FontWeight.SemiBold, 0.5f, Jakarta),
 )
 
 private val typography = Typography(

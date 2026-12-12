@@ -1,0 +1,1 @@
+Fuentes del estilo iDrive Lux (res/font): Orbitron 500/700 y Plus Jakarta Sans 400-800, instancias estáticas de las variables de github.com/google/fonts (OFL 1.1). En Plus Jakarta Sans se ensanchó el espacio (U+0020/U+00A0) de 170 a 250 unidades para que las palabras se separen bien al leer conduciendo.

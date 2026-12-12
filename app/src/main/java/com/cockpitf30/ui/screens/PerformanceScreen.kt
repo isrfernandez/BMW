@@ -351,7 +351,7 @@ private fun DrawScope.dial(
 private fun ModePanel(first: FocusRequester, modifier: Modifier) {
     val ctx = LocalContext.current
     Column(modifier.glassPanel(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        PanelTitle("Modo de conducción")
+        PanelTitle("Modo de color")
         DriveMode.entries.forEachIndexed { i, mode ->
             ModeButton(
                 mode, DriveModes.current == mode,

@@ -675,7 +675,9 @@ private fun DrawScope.drawPanel(
 
     clipPath(panel) {
         // La escena del coche ya trae su fondo: el de triángulos solo hace falta bajo el mapa.
-        if (page > 0f) drawFacets(g, pts, scene.triangles, bounds)
+        if (page > 0f) {
+            if (DriveModes.idriveStyle) drawLuxPanelFill(bounds) else drawFacets(g, pts, scene.triangles, bounds)
+        }
         // Página del mapa, entrando por la derecha.
         if (page > 0f) translate(left = (1f - page) * pw) { clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawMap(bounds, map, tm, mapText) } }
         // El coche sale hacia la derecha cuando entra la vista Athos (que pinta su propia capa).
@@ -686,9 +688,7 @@ private fun DrawScope.drawPanel(
         drawPath(panel, tint, alpha = 0.9f, blendMode = BlendMode.Hue)
         if (DriveModes.palette.dim > 0f) drawPath(panel, Color.Black.copy(alpha = DriveModes.palette.dim))
     }
-    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f)
-    if (focused) drawPath(panel, Cyan.copy(alpha = 0.25f), style = Stroke(g.dp(8f)), blendMode = BlendMode.Plus)
-    drawPath(panel, edge, style = Stroke(g.dp(if (focused) 2f else 1.2f)))
+    drawPanelEdge(g, panel, bounds, focused)
     drawPageDots(g, bottom, page)
 }
 
@@ -768,7 +768,9 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     // Modo día: el vídeo (cristal de luz sobre negro) se pinta en negativo con el tono girado 180°
     // (lo de los modos oscuros de las webs): el negro pasa a ser el fondo claro de la pantalla y el
     // cristal se ve como un dibujo azul oscuro, con su mismo matiz.
-    val light = DriveModes.palette.light
+    // iDrive Lux: el panel del cuadro es siempre «cristal de instrumento» oscuro, también de día
+    // (como un cuadro real); las fichas y cifras están pensadas sobre oscuro.
+    val light = DriveModes.palette.light && !DriveModes.idriveStyle
     // 1.0.64: el vídeo viene ya «horneado» con el fondo (gris carbón de noche, negativo sobre el gris
     // claro de día). Antes se le aplicaba un filtro de color en cada fotograma, y la GPU de la radio
     // (PowerVR GE8320) no daba abasto: en la tablet iba suave y en la radio a tirones. Callado, sin
@@ -834,6 +836,18 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
             }
         } finally { tv?.setLayerPaint(base); glow.floatValue = 0f }
     }
+    // Vídeo ligero (1.0.67): el SurfaceView no se puede deslizar ni fundir, así que aparece al pararse
+    // la página. Para que no salga de golpe, se tapa con el color de fondo (casi negro de noche) y la
+    // tapa se desvanece. Es un solo rectángulo que se pinta encima: coste casi nulo para la GPU.
+    val settled by remember { derivedStateOf { page() <= -0.999f } }
+    val cover = remember { Animatable(1f) }
+    LaunchedEffect(settled, surface, resumed) {
+        if (!surface) return@LaunchedEffect
+        if (!settled || !resumed) { cover.snapTo(1f); return@LaunchedEffect }
+        cover.snapTo(1f)
+        delay(90) // el primer fotograma del vídeo, ya colocado
+        cover.animateTo(0f, tween(VIDEO_FADE_MS, easing = FastOutSlowInEasing))
+    }
     Box(
         Modifier.fillMaxSize().drawWithContent {
             if (page() >= 0f) return@drawWithContent
@@ -848,7 +862,10 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                     addRect(Rect(box.left - 2f, box.top - 2f, box.right + 2f, box.bottom + 2f))
                     op(this, panel, androidx.compose.ui.graphics.PathOperation.Difference)
                 }
-                drawPath(mask, videoBg)
+                // En iDrive Lux el fondo de alrededor es la obsidiana, no el carbón del vídeo.
+                drawPath(mask, if (DriveModes.idriveStyle) Cockpit.Background else videoBg)
+                val a = cover.value
+                if (a > 0.004f) drawPath(panel, videoBg.copy(alpha = a))
             } else clipPath(panel) { this@drawWithContent.drawContent() }
         },
     ) {
@@ -893,6 +910,8 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
 object AthooxVideoMode { val light = androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
 
 /** Fondos con los que se han horneado los vídeos de la vista Athoox (athoox_core_night/day). */
+/** Fundido de entrada del vídeo ligero al pararse la página. */
+private const val VIDEO_FADE_MS = 650
 private val VIDEO_NIGHT_BG = Color(0xFF121316)
 private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
 
@@ -1068,9 +1087,49 @@ private fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm:
             clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
         }
     }
-    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f)
-    drawPath(panel, edge, style = Stroke(g.dp(if (focused) 2f else 1.2f)))
+    if (DriveModes.idriveStyle) drawPanelEdge(g, panel, bounds, focused)
+    else drawPath(panel, if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f), style = Stroke(g.dp(if (focused) 2f else 1.2f)))
     drawPageDots(g, bounds.bottom, page)
+}
+
+/**
+ * Borde del panel central. Athoox: filo blanco tenue. iDrive Lux: borde metálico en degradado (oro
+ * arriba a la izquierda, plata, azul abajo a la derecha) con un brillo fino en la arista de arriba.
+ */
+private fun DrawScope.drawPanelEdge(g: GeoPx, panel: Path, bounds: Rect, focused: Boolean) {
+    if (focused) {
+        drawPath(panel, Cyan.copy(alpha = 0.25f), style = Stroke(g.dp(8f)), blendMode = BlendMode.Plus)
+        drawPath(panel, Cyan.copy(alpha = 0.9f), style = Stroke(g.dp(2f)))
+        return
+    }
+    if (!DriveModes.idriveStyle) {
+        drawPath(panel, Color.White.copy(alpha = 0.10f), style = Stroke(g.dp(1.2f)))
+        return
+    }
+    val gold = luxGold()
+    drawPath(
+        panel,
+        Brush.linearGradient(
+            0f to gold.copy(alpha = 0.55f), 0.3f to Color.White.copy(alpha = 0.16f), 0.7f to Color.White.copy(alpha = 0.06f), 1f to Color(0xFF3D8BFF).copy(alpha = 0.45f),
+            start = bounds.topLeft, end = bounds.bottomRight,
+        ),
+        style = Stroke(g.dp(1.3f)),
+    )
+    val y = bounds.top + g.dp(0.8f)
+    drawLine(
+        Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.35f), Color.Transparent), startX = bounds.left + bounds.width * 0.3f, endX = bounds.right - bounds.width * 0.3f),
+        Offset(bounds.left + bounds.width * 0.3f, y), Offset(bounds.right - bounds.width * 0.3f, y), g.dp(1f),
+    )
+}
+
+/** Fondo del panel bajo el mapa en iDrive Lux: obsidiana con el halo elíptico oro→azul del centro. */
+private fun DrawScope.drawLuxPanelFill(b: Rect) {
+    drawRect(Color(0xFF0A0F1A), b.topLeft, b.size)
+    val c = b.center
+    drawOval(
+        Brush.radialGradient(listOf(Color(0xFFE2A855).copy(alpha = 0.12f), Color(0xFF0066FF).copy(alpha = 0.06f), Color.Transparent), c, b.width * 0.30f),
+        Offset(c.x - b.width * 0.30f, c.y - b.height * 0.5f), Size(b.width * 0.60f, b.height),
+    )
 }
 
 private fun DrawScope.drawPageDots(g: GeoPx, bottom: Float, page: Float) {
@@ -1231,8 +1290,12 @@ private val Titanium = MetalLook(Color(0xFF26292E), Color(0xFF7C838D), Color(0xF
 private val AmberMetal = MetalLook(Color(0xFF4A2A04), Color(0xFFC8841A), Color(0xFFFFD27A), Color(0xFFFFF4DC), Color(0xFFF0A838))
 private val Bronze = MetalLook(Color(0xFF2C2212), Color(0xFF7A6446), Color(0xFFC8B28A), Color(0xFFFFF3DA), Color(0xFFB89E76))
 
+/** iDrive Lux: franja vacía en grafito cromado y relleno en el oro de la propuesta. */
+private val Gunmetal = MetalLook(Color(0xFF181C23), Color(0xFF59616D), Color(0xFFBAC2CD), Color.White, Color(0xFF9AA5B5))
+private val LuxGoldMetal = MetalLook(Color(0xFF4A2C0C), Color(0xFFC08A3E), Color(0xFFF6D9A8), Color(0xFFFFF4E0), Color(0xFFE2A855))
+
 private val SpeedMetal: MetalLook get() = when (DriveModes.current) {
-    DriveMode.NORMAL -> CopperRose
+    DriveMode.NORMAL -> if (DriveModes.idriveStyle) LuxGoldMetal else CopperRose
     DriveMode.SPORT -> RedMetal
     DriveMode.NIGHT -> AmberMetal
 }
@@ -1247,7 +1310,8 @@ private val BrushedSteel = MetalLook(Color(0xFF26313D), Color(0xFF6F8296), Color
  * Se precalcula en [RPM_LOOK_STEPS] pasos para no crear colores en cada fotograma.
  */
 private const val RPM_LOOK_STEPS = 32
-private val rpmLooks = HashMap<DriveMode, List<MetalLook>>()
+/** Por modo y estilo (índice modo·2 + Lux): sin crear claves en cada fotograma. */
+private val rpmLooks = arrayOfNulls<List<MetalLook>>(DriveMode.entries.size * 2)
 
 /**
  * Lo mismo para la velocidad, por km/h: acero hasta unos 80, cobre hacia 115 y rojo desde unos
@@ -1266,9 +1330,11 @@ private fun speedLook(fraction: Float): MetalLook {
 
 private fun rpmLook(fraction: Float): MetalLook {
     val mode = DriveModes.current
-    val list = rpmLooks.getOrPut(mode) {
+    val lux = DriveModes.idriveStyle
+    val slot = mode.ordinal * 2 + if (lux) 1 else 0
+    val list = rpmLooks[slot] ?: run {
         val low = when (mode) { DriveMode.NORMAL -> BrushedSteel; DriveMode.SPORT -> Titanium; DriveMode.NIGHT -> Bronze }
-        val mid = when (mode) { DriveMode.NORMAL -> CopperRose; DriveMode.SPORT -> RedMetal; DriveMode.NIGHT -> AmberMetal }
+        val mid = when (mode) { DriveMode.NORMAL -> if (lux) LuxGoldMetal else CopperRose; DriveMode.SPORT -> RedMetal; DriveMode.NIGHT -> AmberMetal }
         List(RPM_LOOK_STEPS + 1) { i ->
             val f = i.toFloat() / RPM_LOOK_STEPS
             // Acero hasta ~3.000 rpm, cobre hacia 5.000 y rojo desde ~6.200.
@@ -1280,12 +1346,12 @@ private fun rpmLook(fraction: Float): MetalLook {
             }
             fun l(x: Color, y: Color) = androidx.compose.ui.graphics.lerp(x, y, t)
             MetalLook(l(a.dark, b.dark), l(a.mid, b.mid), l(a.bright, b.bright), l(a.tip, b.tip), l(a.light, b.light))
-        }
+        }.also { rpmLooks[slot] = it }
     }
     return list[(fraction.coerceIn(0f, 1f) * RPM_LOOK_STEPS).roundToInt()]
 }
 private val SteelMetal: MetalLook get() = when (DriveModes.current) {
-    DriveMode.NORMAL -> IceSteel
+    DriveMode.NORMAL -> if (DriveModes.idriveStyle) Gunmetal else IceSteel
     DriveMode.SPORT -> Titanium
     DriveMode.NIGHT -> Bronze
 }
@@ -1664,7 +1730,8 @@ private fun TabValue(
         if (alignEnd) ShiftArrow(shift, Modifier.size(width = 46.dp, height = 70.dp))
         // Cifra sobre la imagen: sombra oscura para que se lea y, encima, halo del color de su barra.
         Box(Modifier.padding(horizontal = 20.dp)) {
-            val big = numeric(80, FontWeight.Bold)
+            // iDrive Lux: Orbitron, como la propuesta (cifras de cuadro deportivo).
+            val big = com.cockpitf30.ui.theme.display(if (DriveModes.idriveStyle) 74 else 80, FontWeight.Bold)
             Text(value, style = big.copy(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 3f), 18f)), color = Cockpit.OnDark, maxLines = 1)
             Text(
                 value,
@@ -1675,8 +1742,10 @@ private fun TabValue(
         }
         Text(
             caption,
-            style = numeric(20, FontWeight.Medium),
-            color = glow,
+            style = if (DriveModes.idriveStyle) androidx.compose.ui.text.TextStyle(fontFamily = com.cockpitf30.ui.theme.Jakarta, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = 1.5.sp)
+            else numeric(20, FontWeight.Medium),
+            // iDrive Lux: «km/h» en oro y «rpm» en plata, como la propuesta.
+            color = if (!DriveModes.idriveStyle) glow else if (alignEnd) Cockpit.OnDarkDim else luxGold(),
             modifier = Modifier.padding(horizontal = 24.dp),
         )
         // Lo de debajo no ocupa sitio: si no, al aparecer subiría la cifra de la velocidad.
@@ -1770,6 +1839,7 @@ internal fun ShiftArrow(shift: com.cockpitf30.vehicle.Shift?, modifier: Modifier
  */
 @Composable
 private fun StatusLine(state: VehicleState, status: SourceStatus, modifier: Modifier = Modifier) {
+    if (DriveModes.idriveStyle) { LuxStatusLine(state, status, modifier); return }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         AthosStripe(segment = 14.dp)
         Spacer(Modifier.width(18.dp))
@@ -1796,6 +1866,53 @@ private fun StatusLine(state: VehicleState, status: SourceStatus, modifier: Modi
             color = Cockpit.Text,
         )
         Text(" °C", style = numeric(18), color = Cockpit.TextDim)
+    }
+}
+
+/**
+ * Barra de estado del estilo iDrive Lux: hora y autonomía a la izquierda; en el centro la píldora
+ * dorada con los radares de la zona (roja si hay uno delante); a la derecha el estado de la caja
+ * CAN con su punto (verde CAN OK, rojo SIN DATOS) y la temperatura exterior. Solo datos reales.
+ */
+@Composable
+private fun LuxStatusLine(state: VehicleState, status: SourceStatus, modifier: Modifier = Modifier) {
+    val label = androidx.compose.ui.text.TextStyle(fontFamily = com.cockpitf30.ui.theme.Jakarta, fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = 1.2.sp)
+    val value = androidx.compose.ui.text.TextStyle(fontFamily = com.cockpitf30.ui.theme.Jakarta, fontWeight = FontWeight.Bold, fontSize = 26.sp, fontFeatureSettings = "tnum")
+    val unit = androidx.compose.ui.text.TextStyle(fontFamily = com.cockpitf30.ui.theme.Jakarta, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+    val cams by com.cockpitf30.nav.SpeedCameras.state.collectAsStateWithLifecycle()
+    Box(modifier) {
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            ClockText(style = value)
+            Box(Modifier.padding(horizontal = 18.dp).size(width = 1.dp, height = 20.dp).background(Cockpit.Ink.copy(alpha = 0.18f)))
+            FuelPump(Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(state.rangeKm?.let { "$it" } ?: "--", style = value, color = Cockpit.Text)
+            Text(" km", style = unit, color = Cockpit.TextDim)
+        }
+        val ahead = cams.ahead
+        val n = cams.near.size
+        LuxPill(
+            when {
+                ahead != null -> "Radar a ${radarDistance(ahead.meters)}"
+                n == 1 -> "1 radar en zona"
+                n > 1 -> "$n radares en zona"
+                else -> "Sin radares cerca"
+            },
+            Modifier.align(Alignment.Center),
+            color = if (ahead != null) Lux.Red else Lux.Gold,
+            icon = { radarWaves(it) },
+        )
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(if (status.connected) Lux.Green else Lux.Red, androidx.compose.foundation.shape.CircleShape))
+            Spacer(Modifier.width(8.dp))
+            // «CAN OK» y no «READY»: solo dice que llega la caja CAN, no que el coche esté listo.
+            Text(if (status.connected) "CAN OK" else "SIN DATOS", style = label, color = if (status.connected) Cockpit.Text else Lux.Red)
+            Box(Modifier.padding(horizontal = 18.dp).size(width = 1.dp, height = 20.dp).background(Cockpit.Ink.copy(alpha = 0.18f)))
+            val weather by com.cockpitf30.weather.WeatherRepository.state.collectAsStateWithLifecycle()
+            val outside = state.outsideTempC ?: weather.forecast?.tempC?.toFloat()
+            Text(outside?.let { if (state.outsideTempC != null) "%+.1f".format(it) else "%+.0f".format(it) } ?: "--", style = value, color = Cockpit.Text)
+            Text(" °C", style = unit, color = Cockpit.TextDim)
+        }
     }
 }
 
@@ -1878,6 +1995,7 @@ private val ChipShape = androidx.compose.foundation.shape.RoundedCornerShape(14.
 
 @Composable
 private fun InfoChip(caption: String, value: String, unit: String, warn: Boolean = false, accentColor: Color? = null, valueColor: Color? = null) {
+    if (DriveModes.idriveStyle) { LuxChip(caption, value, unit, warn, accentColor, valueColor); return }
     val accent = accentColor ?: if (warn) Color(0xFFFFB347) else Cockpit.OnDarkAccent
     Column(
         Modifier
@@ -1901,4 +2019,49 @@ private fun InfoChip(caption: String, value: String, unit: String, warn: Boolean
             Text(unit, style = numeric(15, FontWeight.Medium), color = Cockpit.OnDarkDim, maxLines = 1, modifier = Modifier.padding(bottom = 5.dp))
         }
     }
+}
+
+private val LuxChipShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+
+/**
+ * Ficha de telemetría del estilo iDrive Lux: cristal casi transparente (blanco 3 %), borde fino en
+ * degradado, rótulo centrado en versalitas y cifra blanca; las de acento (altitud, CAN…) en oro.
+ * Va siempre sobre el panel oscuro del cuadro, también de día.
+ */
+@Composable
+private fun LuxChip(caption: String, value: String, unit: String, warn: Boolean, accentColor: Color?, valueColor: Color?) {
+    // Las fichas van siempre sobre cristal oscuro: el oro de noche también de día.
+    val gold = if (DriveModes.current == com.cockpitf30.ui.theme.DriveMode.NORMAL) Color(0xFFE2A855) else DriveModes.darkPalette.copperLight
+    val tone = valueColor ?: when {
+        warn -> Color(0xFFFFB347)
+        accentColor != null -> gold
+        else -> Color(0xFFF5F7FA)
+    }
+    Column(
+        Modifier
+            .width(150.dp)
+            .background(Color(0xFF0A0F1A).copy(alpha = 0.62f), LuxChipShape)
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.015f))), LuxChipShape)
+            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.05f), tone.copy(alpha = 0.22f))), LuxChipShape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            caption, maxLines = 1,
+            style = androidx.compose.ui.text.TextStyle(fontFamily = com.cockpitf30.ui.theme.Jakarta, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.1.sp),
+            color = Color(0xFF9AA5B5),
+        )
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, style = numeric(30, FontWeight.SemiBold), color = tone, maxLines = 1)
+            Spacer(Modifier.width(4.dp))
+            Text(unit, style = numeric(15, FontWeight.Medium), color = Color(0xFF9AA5B5), maxLines = 1, modifier = Modifier.padding(bottom = 5.dp))
+        }
+    }
+}
+
+/** Oro de la propuesta en Normal; en Sport/Night, el metal de su paleta (titanio / bronce). */
+// Sin rama de día: el panel del cuadro es oscuro siempre en Lux.
+private fun luxGold(): Color = when {
+    DriveModes.current == com.cockpitf30.ui.theme.DriveMode.NORMAL -> Color(0xFFE2A855)
+    else -> DriveModes.darkPalette.copperLight
 }

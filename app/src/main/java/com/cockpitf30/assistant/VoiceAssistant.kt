@@ -1260,11 +1260,15 @@ object VoiceAssistant {
     /** Frases sueltas ignoradas seguidas en la escucha seguida (eco, ruido). */
     private var ignoredInFollowUp = 0
 
+    /** Estamos contestando dentro de una conversación seguida: cambia el «no te he entendido» por charla. */
+    @Volatile private var replyingInFollowUp = false
+
     private fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
         val wasAuto = autoResume
         autoResume = false
         listenUntil = 0
         followUp = false
+        replyingInFollowUp = inFollowUp
         val now = System.currentTimeMillis()
         val waitingAnswer = conversation.pending != null
         val command = conversation.resolve(text, now)
@@ -1810,6 +1814,14 @@ object VoiceAssistant {
         }
         is Command.Navigate -> {
             afterSpeaking { navigateTo(c.destination) }
+            // La ruta pedida queda fijada también en «Radares y rutas» (tiempo en ruta hasta el destino).
+            // El geocodificador es a nivel de ciudad: solo se fija si el resultado casa con lo pedido, para
+            // no anunciar el tiempo de un sitio distinto al que Google Maps lleva de verdad.
+            scope.launch {
+                runCatching { com.cockpitf30.weather.WeatherRepository.search(c.destination) }.getOrNull()?.firstOrNull()
+                    ?.takeIf { placeMatchesQuery(it.name, c.destination) }
+                    ?.let { com.cockpitf30.weather.RouteWeather.setDestination(app, it) }
+            }
             joke("Vamos a ${c.destination}", "nav")
         }
         Command.Music -> { afterSpeaking { openMusic(app) }; joke("Abro la música", "music") }
@@ -1894,6 +1906,7 @@ object VoiceAssistant {
         is Command.Stays -> stays(c, now)
         is Command.GoTo -> {
             afterSpeaking { navigateTo("%.6f,%.6f".format(java.util.Locale.US, c.lat, c.lon)) }
+            scope.launch { com.cockpitf30.weather.RouteWeather.setDestination(app, com.cockpitf30.weather.Place(c.name, null, null, c.lat, c.lon)) }
             joke("Vamos a ${c.name}", "nav")
         }
         Command.Quiet -> {
@@ -1934,6 +1947,9 @@ object VoiceAssistant {
         }
         is Command.Unknown -> com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text)?.let { askTraffic(it) }
             ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) offerSearch(c.text, now)
+            // En plena charla, una frase de verdad que no es una orden ni una pregunta no se recibe con
+            // un «no te he entendido»: se comenta como si fuera parte de la conversación y se sigue hablando.
+            else if (replyingInFollowUp && c.text.trim().split(Regex("\\s+")).size >= 3) Personality.chat("chat.answer", humor())
             else Personality.line(unknownKey(c.text))
     }
 
@@ -2015,6 +2031,19 @@ object VoiceAssistant {
         }
         return if (before.stays.isNotEmpty()) reply().first.substringBefore(" ¿Te llevo") + " Lo actualizo, un momento."
         else "Miro qué hay por aquí, un momento."
+    }
+
+    /**
+     * ¿El sitio geocodificado [place] se parece a lo que se pidió [query]? Comparte alguna palabra
+     * significativa (≥4 letras). Evita fijar en «Radares y rutas» una ciudad que no es la pedida
+     * cuando se pide una dirección o un POI que el geocodificador de ciudades no encuentra bien.
+     */
+    private fun placeMatchesQuery(place: String, query: String): Boolean {
+        fun words(s: String) = VoiceCommands.normalize(s).split(' ').filter { it.length >= 4 }.toSet()
+        val q = words(query)
+        if (q.isEmpty()) return true
+        val p = words(place)
+        return q.any { it in p }
     }
 
     private fun navigateTo(q: String) {
@@ -2263,11 +2292,15 @@ object VoiceAssistant {
         val trip = trips.current
         val route = RouteTracker.state.value
         val rw = com.cockpitf30.weather.RouteWeather.state.value
-        val dest = rw.destination
+        // Solo se cuenta como itinerario si se ha pedido ir a ese sitio en esta sesión; el destino que
+        // quedó guardado de un viaje anterior no se anuncia hasta que se vuelva a pedir una ruta.
+        val dest = rw.destination?.takeIf { rw.requested }
         val pos = route.position
-        // Lo que falta por carretera (o lo que dice Maps), no la línea recta desde una posición que puede ser vieja.
+        // Lo que falta por carretera (dato real de Google Maps si está navegando), no la línea recta
+        // desde una posición que puede ser vieja. Maps manda: su kilometraje es exacto, así que se usa
+        // siempre que exista; solo si no hay navegación en vivo se estima con la línea recta al destino.
         val progress = com.cockpitf30.nav.DestinationProgress.state.value
-        val destKm = progress.remainingKm?.takeIf { dest == null || progress.name == dest.name }
+        val destKm = progress.remainingKm
             ?: if (dest != null && pos != null && route.fix?.let { android.os.SystemClock.elapsedRealtime() - it.elapsedMs < 30_000 } == true)
                 RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(dest.lat, dest.lon)) * 1.25 / 1000.0 else null
         val f = WeatherRepository.state.value.forecast
@@ -2283,7 +2316,7 @@ object VoiceAssistant {
             tripAvgKmh = trip?.avgSpeedKmh,
             rangeKm = car.rangeKm,
             avgConsumption = car.avgConsumption ?: trip?.avgConsumption(trips.tankLiters),
-            destName = dest?.name ?: progress.name,
+            destName = progress.name ?: dest?.name,
             destKm = destKm,
             destArrival = progress.arrival.takeIf { destKm != null && progress.remainingKm != null },
             weatherKind = cond?.kind,
