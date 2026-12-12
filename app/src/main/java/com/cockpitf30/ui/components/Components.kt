@@ -220,6 +220,39 @@ fun TopBar(title: String, modifier: Modifier = Modifier, trailing: @Composable (
     }
 }
 
+/**
+ * Texto que se encoge para caber entero (nombres largos de gasolinera, radar, sitios…) en vez de
+ * cortarse con puntos suspensivos y que «no se vea». Prueba tamaños cada vez menores hasta [minScale]
+ * del original; si ni así cabe, termina con puntos suspensivos (nunca se queda oculto). Para una o
+ * dos líneas. Barato: solo mide (no hay efectos de GPU).
+ */
+@Composable
+fun FitText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge,
+    color: Color = Color.Unspecified,
+    maxLines: Int = 1,
+    minScale: Float = 0.62f,
+) {
+    val base = style.fontSize
+    var scale by remember(text, maxLines) { mutableStateOf(1f) }
+    var ready by remember(text, maxLines) { mutableStateOf(false) }
+    Text(
+        text,
+        modifier.drawWithContent { if (ready) drawContent() },
+        color = color,
+        style = style.copy(fontSize = base * scale),
+        maxLines = maxLines,
+        softWrap = maxLines > 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        onTextLayout = { r ->
+            if (r.hasVisualOverflow && scale > minScale) scale = (scale - 0.06f).coerceAtLeast(minScale)
+            else ready = true
+        },
+    )
+}
+
 /** Filo del elemento enfocado: azul hielo muy claro, que se distingue incluso a pleno sol. */
 private val FocusEdge = Color(0xFFA8DCFF)
 

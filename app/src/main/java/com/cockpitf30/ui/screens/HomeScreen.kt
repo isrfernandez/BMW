@@ -468,9 +468,9 @@ private fun RadarCardBody() {
                     }
                 }
             }
-            Text(
+            com.cockpitf30.ui.components.FitText(
                 if (ahead == null) cams.near.firstOrNull()?.let { "A ${com.cockpitf30.ui.components.radarDistance(it.meters)}" } ?: "Sin radares" else (ahead.camera.kind ?: "Radar fijo"),
-                style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall,
             )
             Text(route.summary ?: "Tiempo en ruta", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -510,7 +510,7 @@ private fun FuelCardBody(view: FuelView) {
             }
         }
         if (n != null) {
-            Text(n.station.brand, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            com.cockpitf30.ui.components.FitText(n.station.brand, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall)
             Text(place(n.station), style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             Text("Gasolineras", style = MaterialTheme.typography.headlineSmall)

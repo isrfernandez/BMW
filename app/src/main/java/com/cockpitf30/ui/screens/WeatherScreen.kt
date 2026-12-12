@@ -252,8 +252,8 @@ fun WeatherScreen() {
                             val selected = !usingGps && settings.weatherPlace?.let { it.lat == place.lat && it.lon == place.lon } == true
                             FocusTile(onClick = { select(place) }, selected = selected, modifier = Modifier.fillMaxWidth().height(72.dp)) {
                                 Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.Center) {
-                                    Text(place.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(place.subtitle, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
+                                    com.cockpitf30.ui.components.FitText(place.name, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
+                                    Text(place.subtitle, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
                             }
                         }

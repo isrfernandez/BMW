@@ -1814,6 +1814,11 @@ object VoiceAssistant {
         }
         is Command.Navigate -> {
             afterSpeaking { navigateTo(c.destination) }
+            // La ruta pedida queda fijada también en «Radares y rutas» (tiempo en ruta hasta el destino).
+            scope.launch {
+                runCatching { com.cockpitf30.weather.WeatherRepository.search(c.destination) }.getOrNull()?.firstOrNull()
+                    ?.let { com.cockpitf30.weather.RouteWeather.setDestination(app, it) }
+            }
             joke("Vamos a ${c.destination}", "nav")
         }
         Command.Music -> { afterSpeaking { openMusic(app) }; joke("Abro la música", "music") }
@@ -1898,6 +1903,7 @@ object VoiceAssistant {
         is Command.Stays -> stays(c, now)
         is Command.GoTo -> {
             afterSpeaking { navigateTo("%.6f,%.6f".format(java.util.Locale.US, c.lat, c.lon)) }
+            scope.launch { com.cockpitf30.weather.RouteWeather.setDestination(app, com.cockpitf30.weather.Place(c.name, null, null, c.lat, c.lon)) }
             joke("Vamos a ${c.name}", "nav")
         }
         Command.Quiet -> {
@@ -2270,7 +2276,9 @@ object VoiceAssistant {
         val trip = trips.current
         val route = RouteTracker.state.value
         val rw = com.cockpitf30.weather.RouteWeather.state.value
-        val dest = rw.destination
+        // Solo se cuenta como itinerario si se ha pedido ir a ese sitio en esta sesión; el destino que
+        // quedó guardado de un viaje anterior no se anuncia hasta que se vuelva a pedir una ruta.
+        val dest = rw.destination?.takeIf { rw.requested }
         val pos = route.position
         // Lo que falta por carretera (o lo que dice Maps), no la línea recta desde una posición que puede ser vieja.
         val progress = com.cockpitf30.nav.DestinationProgress.state.value
