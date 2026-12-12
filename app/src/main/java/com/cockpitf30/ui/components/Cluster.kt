@@ -612,8 +612,8 @@ private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
 private const val LUX_SOFT = 0.08f
 private const val LUX_CUT = 0.36f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
-private const val LUX_BAND_MID = 1.20f
-private const val LUX_BAND_END = 0.60f
+private const val LUX_BAND_MID = 1.06f
+private const val LUX_BAND_END = 0.80f
 
 private class GeoPx(
     val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
