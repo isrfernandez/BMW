@@ -19,7 +19,7 @@ import com.cockpitf30.ui.theme.DriveModes
  * del color [tint] abajo a la derecha). Con [shade] oscurece la parte baja para que se lea el rótulo.
  */
 fun DrawScope.glassOverlay(tint: Color, corner: Float = 12.dp.toPx(), shade: Float = 0f) {
-    if (DriveModes.idriveStyle) return flatOverlay(tint, corner, shade)
+    if (DriveModes.idriveStyle) return luxOverlay(tint, corner, shade)
     val w = size.width
     val h = size.height
     val rr = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, CornerRadius(corner))) }
@@ -56,22 +56,4 @@ fun DrawScope.glassOverlay(tint: Color, corner: Float = 12.dp.toPx(), shade: Flo
         ),
         Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(corner), style = Stroke(stroke),
     )
-}
-
-/**
- * Versión iDrive limpio de [glassOverlay]: sin brillo, reflejo ni bisel. Solo la veladura para el
- * rótulo y un borde de 1 dp; el color de la función asoma apenas en el borde.
- */
-private fun DrawScope.flatOverlay(tint: Color, corner: Float, shade: Float) {
-    val w = size.width
-    val h = size.height
-    if (shade > 0f) {
-        val rr = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, CornerRadius(corner))) }
-        clipPath(rr) {
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = shade)), startY = h * 0.45f, endY = h))
-        }
-    }
-    val stroke = 1.dp.toPx()
-    val border = if (Cockpit.Light) Color(0xFFE2E4E8) else tint.copy(alpha = 0.22f)
-    drawRoundRect(border, Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(corner), style = Stroke(stroke))
 }

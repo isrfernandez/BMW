@@ -99,7 +99,7 @@ fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier) {
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(accent))
             Text(a.category.label.uppercase(), style = MaterialTheme.typography.labelMedium, color = accent)
         }
-        Text(a.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        FitText(a.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
         Text(a.subtitle, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         a.text?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = Cockpit.Text, maxLines = if (image != null) 4 else 6, overflow = TextOverflow.Ellipsis)

@@ -480,7 +480,14 @@ object Lines {
     )
 
     /** Respuestas de charla («¿qué tal?», «¿quién eres?»…). Las de «.serio» son para humor bajo. */
-    val CHAT: Map<String, List<String>> = LinesExtra.CHAT + Asimov.CHAT + mapOf(
+    /** Une varios repertorios de charla: si una clave está en más de uno, sus frases se suman. */
+    private fun mergeChat(vararg maps: Map<String, List<String>>): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>()
+        for (m in maps) for ((k, v) in m) out[k] = (out[k].orEmpty() + v)
+        return out
+    }
+
+    val CHAT: Map<String, List<String>> = mergeChat(LinesExtra.CHAT, Asimov.CHAT, LinesConv.CHAT, mapOf(
         "hello" to listOf(
             "{greet}. ¿En qué te ayudo?", "{greet}, {name}. ¿Qué necesitas?", "{greet}. Aquí estoy, como siempre.",
             "{greet}. Tú conduces, yo hablo.", "{greet}. Listo para lo que mandes.",
@@ -566,5 +573,5 @@ object Lines {
         ),
         "fine.serio" to listOf("Me alegro.", "Bien."),
         "recap.none" to listOf("Acabamos de empezar. No hay nada que recordar.", "Aún no hemos hablado de nada."),
-    )
+    ))
 }

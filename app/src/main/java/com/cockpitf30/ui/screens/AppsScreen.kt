@@ -222,7 +222,7 @@ private fun AppsContent(apps: Map<String, AppInfo>) {
             TriangleBackground(Modifier.width(1500.dp).heightIn(max = 620.dp).clip(RoundedCornerShape(20.dp)).glassPanel(20.dp).padding(28.dp), dim = 0.5f) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(group.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                        com.cockpitf30.ui.components.FitText(group.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                         SortChip("Renombrar", false) { renaming = group.id; openGroup = null }
                         Spacer(Modifier.width(12.dp))
                         SortChip("Cerrar", false) { openGroup = null }

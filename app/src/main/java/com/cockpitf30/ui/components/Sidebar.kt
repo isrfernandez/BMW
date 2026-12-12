@@ -191,6 +191,8 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
         if (SidebarMove.moving.value != null && !touchDrag) finish()
     }
     val stepPx = with(LocalDensity.current) { (TILE_HEIGHT + TILE_GAP).toPx() }
+    // iDrive Lux: carril de iconos de línea con rótulo y el cristal de Athoox, sobre cristal oscuro.
+    val lux = com.cockpitf30.ui.theme.DriveModes.idriveStyle
 
     Column(
         modifier
@@ -199,16 +201,22 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
             .fillMaxHeight()
             .then(
                 // Diurno: sin fondo propio, se ve el mismo fondo claro que el resto de la pantalla.
-                if (Cockpit.Light) Modifier
+                if (lux) Modifier.drawWithContent {
+                    // Carril de cristal (rgba(8,12,19,.7) de la propuesta) con filo fino a la derecha.
+                    drawRect(if (Cockpit.Light) Color.White.copy(alpha = 0.55f) else Color(0xFF080C13).copy(alpha = 0.72f))
+                    drawContent()
+                    drawLine(Cockpit.Ink.copy(alpha = if (Cockpit.Light) 0.10f else 0.07f), Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), 1f)
+                }
+                else if (Cockpit.Light) Modifier
                 else Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF080B12), Color(0xFF0B0F18).copy(alpha = 0.7f)))),
             )
             // Desplazable: si la pantalla es más baja de lo previsto, nada queda fuera de alcance.
             .verticalScroll(rememberScrollState(), enabled = moving == null)
-            .padding(vertical = 16.dp, horizontal = 10.dp),
+            .padding(vertical = 16.dp, horizontal = if (lux) 5.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(TILE_GAP),
     ) {
-        AthosStripe(Modifier.padding(bottom = 2.dp), segment = 22.dp)
+        if (!lux) AthosStripe(Modifier.padding(bottom = 2.dp), segment = 22.dp)
         order.forEach { id ->
             val item = byId[id] ?: return@forEach
             key(id) {
@@ -242,7 +250,8 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
                             moving == null -> item.onClick()
                         }
                     },
-                    selected = item.active || isMoving,
+                    selected = (item.active && !lux) || isMoving,
+                    bare = lux,
                     modifier = Modifier.fillMaxWidth().height(TILE_HEIGHT)
                         .then(if (isMoving) Modifier.zIndex(1f) else Modifier)
                         .graphicsLayer {
@@ -294,6 +303,10 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
                         },
                 ) { focused ->
                     val lit = item.active || focused || isMoving
+                    if (lux) {
+                        LuxSideContent(item, lit, focused, Modifier.fillMaxSize())
+                        return@FocusTile
+                    }
                     Box(
                         Modifier.fillMaxSize().drawWithContent {
                             drawContent()

@@ -834,6 +834,18 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
             }
         } finally { tv?.setLayerPaint(base); glow.floatValue = 0f }
     }
+    // Vídeo ligero (1.0.67): el SurfaceView no se puede deslizar ni fundir, así que aparece al pararse
+    // la página. Para que no salga de golpe, se tapa con el color de fondo (casi negro de noche) y la
+    // tapa se desvanece. Es un solo rectángulo que se pinta encima: coste casi nulo para la GPU.
+    val settled by remember { derivedStateOf { page() <= -0.999f } }
+    val cover = remember { Animatable(1f) }
+    LaunchedEffect(settled, surface, resumed) {
+        if (!surface) return@LaunchedEffect
+        if (!settled || !resumed) { cover.snapTo(1f); return@LaunchedEffect }
+        cover.snapTo(1f)
+        delay(90) // el primer fotograma del vídeo, ya colocado
+        cover.animateTo(0f, tween(VIDEO_FADE_MS, easing = FastOutSlowInEasing))
+    }
     Box(
         Modifier.fillMaxSize().drawWithContent {
             if (page() >= 0f) return@drawWithContent
@@ -849,6 +861,8 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                     op(this, panel, androidx.compose.ui.graphics.PathOperation.Difference)
                 }
                 drawPath(mask, videoBg)
+                val a = cover.value
+                if (a > 0.004f) drawPath(panel, videoBg.copy(alpha = a))
             } else clipPath(panel) { this@drawWithContent.drawContent() }
         },
     ) {
@@ -893,6 +907,8 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
 object AthooxVideoMode { val light = androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
 
 /** Fondos con los que se han horneado los vídeos de la vista Athoox (athoox_core_night/day). */
+/** Fundido de entrada del vídeo ligero al pararse la página. */
+private const val VIDEO_FADE_MS = 650
 private val VIDEO_NIGHT_BG = Color(0xFF121316)
 private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
 

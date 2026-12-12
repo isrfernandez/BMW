@@ -336,7 +336,7 @@ fun HomeScreen(onOpen: (Screen) -> Unit, part: HomePart = HomePart.CLASSIC) {
                         } else if (card.id == "mode") {
                             val mode = com.cockpitf30.ui.theme.DriveModes.current
                             Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-                                Text("MODO DE CONDUCCIÓN", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
+                                Text("COLORES ATHOOX", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
                                 Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
                                     ModeFace(mode, active = true, lit = true, glow = { 0.6f }, hint = "OK: siguiente modo")
                                 }
@@ -468,9 +468,9 @@ private fun RadarCardBody() {
                     }
                 }
             }
-            Text(
+            com.cockpitf30.ui.components.FitText(
                 if (ahead == null) cams.near.firstOrNull()?.let { "A ${com.cockpitf30.ui.components.radarDistance(it.meters)}" } ?: "Sin radares" else (ahead.camera.kind ?: "Radar fijo"),
-                style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall,
             )
             Text(route.summary ?: "Tiempo en ruta", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -510,7 +510,7 @@ private fun FuelCardBody(view: FuelView) {
             }
         }
         if (n != null) {
-            Text(n.station.brand, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            com.cockpitf30.ui.components.FitText(n.station.brand, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall)
             Text(place(n.station), style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             Text("Gasolineras", style = MaterialTheme.typography.headlineSmall)

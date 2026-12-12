@@ -183,7 +183,7 @@ private fun DisplaySettings() {
     val ctx = LocalContext.current
     val settings = remember { AppSettings(ctx) }
     PanelSettings()
-    SettingGroup("Modo de conducción") {
+    SettingGroup("Modo de color") {
         ChoiceRow(
             "Colores de la pantalla",
             "Normal azul, Sport rojo y Night ámbar. También desde Rendimiento o por voz («modo sport»).",
