@@ -429,7 +429,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             }
 
             // Solo combustible: la temperatura del aceite no llega por ninguna vía (ni CAN ni radio).
-            drawMiniBar(geo, measurer, fuelLevel, listOf("1", "1/2", "0"), mirrored = false, smallStyle)
+            if (geo.soft > 0f) drawLuxFuelBar(geo, measurer, fuelLevel, smallStyle)
+            else drawMiniBar(geo, measurer, fuelLevel, listOf("1", "1/2", "0"), mirrored = false, smallStyle)
         }
 
         // Velocidad y marcha en pestañas oscuras sobre el panel, con halo del color de su barra.
@@ -1739,6 +1740,37 @@ private fun DrawScope.drawMark(
     val topLeft = Offset(center - label.size.width / 2f, cy - label.size.height / 2f)
     if (engraved) drawText(label, color = look.dark.copy(alpha = 0.92f), topLeft = topLeft, shadow = EngraveLight)
     else drawText(label, color = color, topLeft = topLeft, shadow = LabelShadow)
+}
+
+/**
+ * iDrive Lux: combustible dentro del panel, paralelo al borde interior de la franja (sigue su
+ * ángulo) y acabando por encima del borde inferior del panel, sin salirse de ninguna línea.
+ */
+private fun DrawScope.drawLuxFuelBar(g: GeoPx, tm: TextMeasurer, fraction: Float?, style: TextStyle) {
+    val yTop = g.ym + g.dp(34f)
+    val yBottom = g.y1 - g.dp(PANEL_BOTTOM.value) - g.dp(22f)
+    val x = { y: Float -> g.edgeX(y, 1f, g.dp(14f + 34f)) }
+    val w = g.dp(7f)
+    fun seg(from: Float, to: Float) = Path().also { g.trace(it, from, to, true, x) { px, py -> Offset(px, py) } }
+    drawPath(seg(yBottom, yTop), Color.White.copy(alpha = 0.14f), style = Stroke(w, cap = StrokeCap.Round))
+    if (fraction != null && fraction > 0f) {
+        val f = fraction.coerceIn(0f, 1f)
+        val yFill = yBottom - (yBottom - yTop) * f
+        val low = f < 0.15f
+        drawPath(
+            seg(yBottom, yFill),
+            Brush.verticalGradient(
+                if (low) listOf(Color(0xFFFFB347), Color(0xFFE5533D)) else listOf(Color.White, Color(0xFFBFD6EE)),
+                startY = yFill, endY = yBottom,
+            ),
+            style = Stroke(w, cap = StrokeCap.Round),
+        )
+    }
+    listOf("1", "1/2", "0").forEachIndexed { i, text ->
+        val y = yTop + (yBottom - yTop) * i / 2f
+        val label = tm.measure(text, style)
+        drawText(label, color = Color.White.copy(alpha = 0.9f), topLeft = Offset(x(y) + w + g.dp(10f), y - label.size.height / 2f))
+    }
 }
 
 /** Barra inclinada de segmentos blancos (combustible o aceite) junto al tramo inferior del chevron. */
