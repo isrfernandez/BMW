@@ -595,11 +595,22 @@ private class Geometry(val width: Dp, val height: Dp) {
         GeoPx(
             w = size.width, h = size.height, y0 = frameTop.toPx(), y1 = frameBottom.toPx(),
             xv = (scaleWidth + 6.dp).toPx(), cut = cut.toPx(), band = band.toPx(), density = density,
+            soft = softness(),
         )
     }
 }
 
-private class GeoPx(val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float) {
+/**
+ * iDrive Lux: chevron suave (vértice en curva amplia, como la imagen de referencia). En Athoox,
+ * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
+ */
+private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
+private const val LUX_SOFT = 0.62f
+
+private class GeoPx(
+    val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
+    val soft: Float = 0f,
+) {
     val ym = (y0 + y1) / 2
     /** Bisel metálico claro por fuera de la franja: ancho en el lado y alto en las puntas. */
     val rimSide = 16f * density
@@ -613,8 +624,34 @@ private class GeoPx(val w: Float, val h: Float, val y0: Float, val y1: Float, va
     val half = (y1 - y0) / 2
     fun dp(v: Float) = v * density
 
+    private val softR = soft * half
+    private val softNorm = if (soft > 0f) kotlin.math.sqrt(half * half + softR * softR) - softR else half
+
+    /**
+     * Distancia en horizontal del chevron a su vértice a la altura [y]: |y − ym| (vértice vivo) o,
+     * con [soft], una hipérbola que redondea el vértice y llega igual a [cut] arriba y abajo.
+     */
+    private fun bend(y: Float): Float {
+        val d = y - ym
+        return if (soft > 0f) (kotlin.math.sqrt(d * d + softR * softR) - softR) / softNorm else abs(d) / half
+    }
+
     /** x del chevron izquierdo desplazado [inset] hacia dentro, a la altura [y]. */
-    fun chevronX(y: Float, inset: Float) = xv + inset + cut * abs(y - ym) / half
+    fun chevronX(y: Float, inset: Float) = xv + inset + cut * bend(y)
+
+    /**
+     * Añade a [path] el borde de [yFrom] a [yTo] con x = [x](y): recto si el vértice es vivo (con
+     * un punto en el vértice si lo cruza) o en tramos cortos si es suave.
+     */
+    fun trace(path: Path, yFrom: Float, yTo: Float, start: Boolean, x: (Float) -> Float, map: (Float, Float) -> Offset) {
+        fun add(y: Float) { val p = map(x(y), y); if (start && y == yFrom) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+        add(yFrom)
+        if (soft > 0f) {
+            val n = maxOf(2, (abs(yTo - yFrom) / dp(6f)).toInt())
+            for (i in 1 until n) add(yFrom + (yTo - yFrom) * i / n)
+        } else if ((yFrom - ym) * (yTo - ym) < 0f) add(ym)
+        add(yTo)
+    }
     fun mirror(x: Float, mirrored: Boolean) = if (mirrored) w - x else x
 
     private val left by lazy(LazyThreadSafetyMode.NONE) { FramePaths(this, false) }
@@ -661,14 +698,7 @@ private fun DrawScope.drawPanel(
     val inset = g.band + g.dp(14f)
     val top = g.y0 + g.dp(PANEL_TOP.value)
     val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
-    // El panel sigue el borde interior de las franjas, que se estrechan hacia abajo.
-    val xt = g.edgeX(top, 1f, g.dp(14f)); val xb = g.edgeX(bottom, 1f, g.dp(14f))
-    val pts = listOf(
-        Offset(xt, top), Offset(g.w - xt, top),
-        Offset(g.w - g.xv - inset, g.ym), Offset(g.w - xb, bottom),
-        Offset(xb, bottom), Offset(g.xv + inset, g.ym),
-    )
-    val panel = roundedPolygon(pts, g.dp(22f))
+    val (panel, pts) = panelOutline(g, top, bottom, inset)
 
     val pw = g.w - 2 * (g.xv + inset)
     val bounds = Rect(g.xv + inset, top, g.w - g.xv - inset, bottom)
@@ -719,20 +749,74 @@ private fun DrawScope.drawFacets(g: GeoPx, pts: List<Offset>, triangles: ImageBi
     }
 }
 
-/** Dos marcas abajo en el centro: cuál de las dos vistas del panel se está viendo. */
-/** Forma y rectángulo del panel central (compartido por el coche/mapa y la vista Athos). */
-private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
-    val inset = g.band + g.dp(14f)
-    val top = g.y0 + g.dp(PANEL_TOP.value)
-    val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
-    // El panel sigue el borde interior de las franjas, que se estrechan hacia abajo.
+/**
+ * Contorno del panel central: sigue el borde interior de las franjas, que se estrechan hacia abajo.
+ * Devuelve también los seis vértices (para las aristas de las facetas). Con el chevron suave, los
+ * lados son curvos como las franjas y solo se redondean las cuatro esquinas.
+ */
+private fun panelOutline(g: GeoPx, top: Float, bottom: Float, inset: Float): Pair<Path, List<Offset>> {
     val xt = g.edgeX(top, 1f, g.dp(14f)); val xb = g.edgeX(bottom, 1f, g.dp(14f))
     val pts = listOf(
         Offset(xt, top), Offset(g.w - xt, top),
         Offset(g.w - g.xv - inset, g.ym), Offset(g.w - xb, bottom),
         Offset(xb, bottom), Offset(g.xv + inset, g.ym),
     )
-    return Triple(roundedPolygon(pts, g.dp(22f)), Rect(g.xv + inset, top, g.w - g.xv - inset, bottom), g.w - 2 * (g.xv + inset))
+    if (g.soft <= 0f) return roundedPolygon(pts, g.dp(22f)) to pts
+    val corner = g.dp(22f)
+    val left = { y: Float -> g.edgeX(y, 1f, g.dp(14f)) }
+    // Lados curvos en tramos cortos; las esquinas se redondean con una curva de [corner].
+    val poly = ArrayList<Offset>(); val radii = ArrayList<Float>()
+    fun side(from: Float, to: Float, x: (Float) -> Float) {
+        val n = maxOf(2, (abs(to - from) / g.dp(6f)).toInt())
+        for (i in 1 until n) {
+            val y = from + (to - from) * i / n
+            // Fuera del tramo que se come la curva de la esquina.
+            if (abs(y - from) < corner * 1.5f || abs(y - to) < corner * 1.5f) continue
+            poly += Offset(x(y), y); radii += 0f
+        }
+    }
+    poly += Offset(xt, top); radii += corner
+    poly += Offset(g.w - xt, top); radii += corner
+    side(top, bottom) { y -> g.w - left(y) }
+    poly += Offset(g.w - xb, bottom); radii += corner
+    poly += Offset(xb, bottom); radii += corner
+    side(bottom, top, left)
+    return roundedPolygonR(poly, radii) to pts
+}
+
+/** Como [roundedPolygon], con un radio por vértice (0 = sin redondear). */
+private fun roundedPolygonR(points: List<Offset>, radii: List<Float>) = Path().apply {
+    val n = points.size
+    for (i in 0 until n) {
+        val cur = points[i]
+        val r = radii[i]
+        if (r <= 0f) { if (i == 0) moveTo(cur.x, cur.y) else lineTo(cur.x, cur.y); continue }
+        // En las esquinas, el radio se mide a lo largo del lado (los vecinos curvos están muy cerca).
+        fun toward(dir: Int): Offset {
+            var j = i; var acc = 0f; var last = cur
+            while (true) {
+                j = (j + dir + n) % n
+                val p = points[j]
+                val d = hypot(p.x - last.x, p.y - last.y)
+                if (acc + d >= r || radii[j] > 0f) { val k = ((r - acc) / d).coerceIn(0f, 0.5f); return Offset(last.x + (p.x - last.x) * k, last.y + (p.y - last.y) * k) }
+                acc += d; last = p
+            }
+        }
+        val a = toward(-1); val b = toward(1)
+        if (i == 0) moveTo(a.x, a.y) else lineTo(a.x, a.y)
+        quadraticBezierTo(cur.x, cur.y, b.x, b.y)
+    }
+    close()
+}
+
+/** Dos marcas abajo en el centro: cuál de las dos vistas del panel se está viendo. */
+/** Forma y rectángulo del panel central (compartido por el coche/mapa y la vista Athos). */
+private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
+    val inset = g.band + g.dp(14f)
+    val top = g.y0 + g.dp(PANEL_TOP.value)
+    val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
+    val panel = panelOutline(g, top, bottom, inset).first
+    return Triple(panel, Rect(g.xv + inset, top, g.w - g.xv - inset, bottom), g.w - 2 * (g.xv + inset))
 }
 
 /**
@@ -1330,7 +1414,7 @@ private class GeoCache {
     private var geo: GeoPx? = null
     fun get(g: Geometry, scope: DrawScope): GeoPx {
         val cur = geo
-        if (cur != null && cur.w == scope.size.width && cur.h == scope.size.height && cur.density == scope.density) return cur
+        if (cur != null && cur.w == scope.size.width && cur.h == scope.size.height && cur.density == scope.density && cur.soft == softness()) return cur
         return g.px(scope).also { geo = it }
     }
 }
@@ -1344,14 +1428,12 @@ private const val RIM_STEPS = 16
 private class FramePaths(g: GeoPx, val mirrored: Boolean) {
     private fun o(g: GeoPx, x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
     private fun chevron(g: GeoPx, inset: Float, top: Float, bottom: Float) = Path().apply {
-        val a = o(g, g.chevronX(bottom, inset), bottom); val v = o(g, g.xv + inset, g.ym); val b = o(g, g.chevronX(top, inset), top)
-        moveTo(a.x, a.y); lineTo(v.x, v.y); lineTo(b.x, b.y)
+        g.trace(this, bottom, top, true, { y -> g.chevronX(y, inset) }) { x, y -> o(g, x, y) }
     }
 
     /** Como [chevron], pero a la fracción [t] del ancho de la franja (que cambia con la altura). */
     private fun chevronF(g: GeoPx, t: Float, top: Float, bottom: Float, extra: Float = 0f) = Path().apply {
-        val a = o(g, g.edgeX(bottom, t, extra), bottom); val v = o(g, g.edgeX(g.ym, t, extra), g.ym); val b = o(g, g.edgeX(top, t, extra), top)
-        moveTo(a.x, a.y); lineTo(v.x, v.y); lineTo(b.x, b.y)
+        g.trace(this, bottom, top, true, { y -> g.edgeX(y, t, extra) }) { x, y -> o(g, x, y) }
     }
 
     /** Chevrons concéntricos con los que se pinta el perfil metálico de la franja. */
@@ -1360,7 +1442,12 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
     val full = Path().also { band(g, it, g.y0, g.y1) }
     val outer = chevron(g, 0f, g.y0, g.y1)
     /** Bisel exterior: solo por fuera de la franja; arriba y abajo lo cierran las líneas horizontales. */
-    val rim: Path = run {
+    val rim: Path = if (g.soft > 0f) Path().apply {
+        val r = g.rimSide
+        g.trace(this, g.y1, g.y0, true, { y -> g.chevronX(y, -r) }) { x, y -> o(g, x, y) }
+        g.trace(this, g.y0, g.y1, false, { y -> g.chevronX(y, 0f) }) { x, y -> o(g, x, y) }
+        close()
+    } else run {
         val r = g.rimSide
         roundedPolygon(
             listOf(
@@ -1386,16 +1473,9 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
     /** Franja entre el borde exterior y el interior, de la altura [yTop] a [yBottom]. */
     fun band(g: GeoPx, into: Path, yTop: Float, yBottom: Float, width: Float = g.band): Path {
         into.rewind()
-        val crosses = yTop < g.ym && yBottom > g.ym
-        var first = true
-        fun add(p: Offset) { if (first) { into.moveTo(p.x, p.y); first = false } else into.lineTo(p.x, p.y) }
-        add(o(g, g.chevronX(yBottom, 0f), yBottom))
-        if (crosses) add(o(g, g.xv, g.ym))
-        add(o(g, g.chevronX(yTop, 0f), yTop))
         val t = width / g.band
-        add(o(g, g.edgeX(yTop, t), yTop))
-        if (crosses) add(o(g, g.edgeX(g.ym, t), g.ym))
-        add(o(g, g.edgeX(yBottom, t), yBottom))
+        g.trace(into, yBottom, yTop, true, { y -> g.chevronX(y, 0f) }) { x, y -> o(g, x, y) }
+        g.trace(into, yTop, yBottom, false, { y -> g.edgeX(y, t) }) { x, y -> o(g, x, y) }
         into.close()
         return into
     }
