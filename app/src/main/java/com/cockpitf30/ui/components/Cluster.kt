@@ -340,7 +340,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 choose(if (target == 1) -1 else target + 1)
             },
     ) {
-        val luxShape = DriveModes.idriveStyle
+        // Mismo cuadro anguloso con profundidad en Athoox y en iDrive Lux (el usuario lo pidió en ambos).
+        val luxShape = true
         val g = remember(maxWidth, maxHeight, luxShape) { Geometry(maxWidth, maxHeight, luxShape) }
         // Cada capa captura solo los datos que pinta: la velocidad cambia 10 veces por segundo y no
         // debe repintar el coche ni las cifras.
@@ -609,7 +610,7 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
  * iDrive Lux: chevron suave (vértice en curva amplia, como la imagen de referencia). En Athoox,
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
-private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
+private fun softness() = LUX_SOFT
 private const val LUX_SOFT = 0.035f
 private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */

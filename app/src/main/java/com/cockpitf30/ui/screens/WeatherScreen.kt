@@ -265,8 +265,55 @@ fun WeatherScreen() {
     }
 }
 
-private val TILE_H = 276.dp
-private val WIND_H = 62.dp
+private val TILE_H = 284.dp
+private val WIND_H = 70.dp
+
+/**
+ * Icono del tramo del día en vez de «Mad/Mañ/Tar/Noc», que no cabían: luna con estrella
+ * (madrugada), sol saliendo por el horizonte (mañana), sol entero (tarde) y luna (noche).
+ */
+@Composable
+internal fun DayPartIcon(label: String, color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        fun moon(cx: Float, cy: Float, r: Float) {
+            val p = androidx.compose.ui.graphics.Path().apply {
+                addOval(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(cx, cy), r))
+            }
+            val cut = androidx.compose.ui.graphics.Path().apply {
+                addOval(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(cx + r * 0.55f, cy - r * 0.35f), r * 0.85f))
+            }
+            drawPath(androidx.compose.ui.graphics.Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, p, cut), color)
+        }
+        fun rays(cx: Float, cy: Float, r0: Float, r1: Float, from: Int, to: Int) {
+            for (a in from..to step 45) {
+                val rad = Math.toRadians(a.toDouble())
+                val dx = kotlin.math.cos(rad).toFloat(); val dy = -kotlin.math.sin(rad).toFloat()
+                drawLine(color, androidx.compose.ui.geometry.Offset(cx + dx * r0, cy + dy * r0), androidx.compose.ui.geometry.Offset(cx + dx * r1, cy + dy * r1), stroke.width, cap = stroke.cap)
+            }
+        }
+        when (label) {
+            "Madrugada" -> {
+                moon(w * 0.42f, h * 0.55f, w * 0.32f)
+                val sx = w * 0.82f; val sy = h * 0.2f; val sr = w * 0.13f
+                drawLine(color, androidx.compose.ui.geometry.Offset(sx - sr, sy), androidx.compose.ui.geometry.Offset(sx + sr, sy), stroke.width * 0.8f, cap = stroke.cap)
+                drawLine(color, androidx.compose.ui.geometry.Offset(sx, sy - sr), androidx.compose.ui.geometry.Offset(sx, sy + sr), stroke.width * 0.8f, cap = stroke.cap)
+            }
+            "Mañana" -> {
+                val cy = h * 0.72f
+                drawArc(color, 180f, 180f, useCenter = true, topLeft = androidx.compose.ui.geometry.Offset(w * 0.28f, cy - w * 0.22f), size = androidx.compose.ui.geometry.Size(w * 0.44f, w * 0.44f))
+                rays(w / 2, cy, w * 0.31f, w * 0.45f, 0, 180)
+                drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.04f, cy + h * 0.06f), androidx.compose.ui.geometry.Offset(w * 0.96f, cy + h * 0.06f), stroke.width, cap = stroke.cap)
+            }
+            "Tarde" -> {
+                drawCircle(color, w * 0.2f, androidx.compose.ui.geometry.Offset(w / 2, h / 2))
+                rays(w / 2, h / 2, w * 0.31f, w * 0.46f, 0, 315)
+            }
+            else -> moon(w * 0.46f, h * 0.5f, w * 0.38f)
+        }
+    }
+}
 
 /**
  * Viento del día en la ficha: hasta cuatro tramos (madrugada, mañana, tarde y noche) con flecha
@@ -296,7 +343,7 @@ private fun DayWind(parts: List<com.cockpitf30.weather.Wind.DayPart>) {
     Row(Modifier.fillMaxWidth().height(WIND_H).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         parts.forEach { p ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(p.label.take(3), style = MaterialTheme.typography.labelSmall, color = dim, maxLines = 1)
+                DayPartIcon(p.label, dim, Modifier.size(18.dp))
                 if (p.calm) Text("–", style = numeric(16), color = dim)
                 else {
                     com.cockpitf30.ui.components.WindArrow(p.fromDeg, Modifier.size(13.dp), Cockpit.Text)
