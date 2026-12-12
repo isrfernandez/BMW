@@ -609,8 +609,8 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
 private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
-private const val LUX_SOFT = 0.08f
-private const val LUX_CUT = 0.36f
+private const val LUX_SOFT = 0.035f
+private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
 private const val LUX_BAND_MID = 1.06f
 private const val LUX_BAND_END = 0.80f
@@ -774,7 +774,7 @@ private fun panelOutline(g: GeoPx, top: Float, bottom: Float, inset: Float): Pai
         Offset(xb, bottom), Offset(g.xv + inset, g.ym),
     )
     if (g.soft <= 0f) return roundedPolygon(pts, g.dp(22f)) to pts
-    val corner = g.dp(22f)
+    val corner = g.dp(12f)
     val left = { y: Float -> g.edgeX(y, 1f, g.dp(14f)) }
     // Lados curvos en tramos cortos; las esquinas se redondean con una curva de [corner].
     val poly = ArrayList<Offset>(); val radii = ArrayList<Float>()
@@ -1330,6 +1330,8 @@ private fun DrawScope.marker(
 private class MetalLook(val dark: Color, val mid: Color, val bright: Color, val tip: Color, val light: Color) {
     /** Perfil metálico ya calculado para los [METAL_STEPS] chevrons de la franja. */
     val shades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { metalShade(this, (it + 0.5f) / METAL_STEPS) } }
+    /** iDrive Lux: perfil pulido sin rayas (un solo brillo suave junto al borde de fuera). */
+    val luxShades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { luxMetalShade(this, (it + 0.5f) / METAL_STEPS) } }
 }
 
 /** Relleno de velocidad y rpm en cobre rosado metalizado, como en el cuadro del iDrive 8.5. */
@@ -1406,6 +1408,20 @@ private val SteelMetal: MetalLook get() = when (DriveModes.current) {
  * Perfil de brillo a lo ancho de la franja (0 = borde exterior, 1 = interior), como una pieza de
  * metal curvada: filo brillante, banda clara, zona oscura y reflejo suave cerca del interior.
  */
+private fun luxMetalShade(look: MetalLook, t: Float): Color {
+    val deep = androidx.compose.ui.graphics.lerp(look.mid, look.dark, 0.55f)
+    val stops = listOf(0f to look.mid, 0.16f to look.bright, 0.42f to look.mid, 1f to deep)
+    for (i in 1 until stops.size) {
+        val (t1, c1) = stops[i]
+        if (t <= t1) {
+            val (t0, c0) = stops[i - 1]
+            val k = ((t - t0) / (t1 - t0)).coerceIn(0f, 1f)
+            return androidx.compose.ui.graphics.lerp(c0, c1, k * k * (3f - 2f * k))
+        }
+    }
+    return deep
+}
+
 private fun metalShade(look: MetalLook, t: Float): Color {
     val stops = listOf(
         0f to look.bright, 0.07f to look.mid, 0.30f to look.bright, 0.52f to look.dark,
@@ -1438,6 +1454,7 @@ private const val RIM_STEPS = 16
 
 /** Trazados de un marco (izquierdo o reflejado) que no dependen del valor. */
 private class FramePaths(g: GeoPx, val mirrored: Boolean) {
+    val lux = g.soft > 0f
     private fun o(g: GeoPx, x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
     private fun chevron(g: GeoPx, inset: Float, top: Float, bottom: Float) = Path().apply {
         g.trace(this, bottom, top, true, { y -> g.chevronX(y, inset) }) { x, y -> o(g, x, y) }
@@ -1495,7 +1512,7 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
 
 /** Pinta la franja con el perfil metálico de [m] mediante chevrons concéntricos. */
 private fun DrawScope.metal(f: FramePaths, m: MetalLook, alpha: Float) {
-    val shades = m.shades
+    val shades = if (f.lux) m.luxShades else m.shades
     for (i in 0 until METAL_STEPS) drawPath(f.metal[i], shades[i], alpha = alpha, style = f.metalStroke)
 }
 
@@ -1646,16 +1663,12 @@ private fun DrawScope.drawFrameShimmer(g: GeoPx, mirrored: Boolean, fraction: Fl
 private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
     val day = Cockpit.Light
     clipPath(f.full) {
-        drawPath(f.outer, Color.Black.copy(alpha = 0.10f), style = Stroke(g.dp(30f)))
-        drawPath(f.outer, Color.Black.copy(alpha = 0.14f), style = Stroke(g.dp(16f)))
-        drawPath(f.outer, Color.Black.copy(alpha = 0.22f), style = Stroke(g.dp(6f)))
-        drawPath(f.inner, Color.White.copy(alpha = 0.08f), style = Stroke(g.dp(12f)))
+        // Sombra interior en muchos trazos finos y tenues: degradado continuo, sin escalones.
+        for (i in 1..8) drawPath(f.outer, Color.Black.copy(alpha = 0.045f), style = Stroke(g.dp(4f * i)))
     }
     clipPath(f.full, ClipOp.Difference) {
         val k = if (day) 0.6f else 1f
-        drawPath(f.inner, Color.Black.copy(alpha = 0.10f * k), style = Stroke(g.dp(40f)))
-        drawPath(f.inner, Color.Black.copy(alpha = 0.14f * k), style = Stroke(g.dp(20f)))
-        drawPath(f.inner, Color.Black.copy(alpha = 0.22f * k), style = Stroke(g.dp(7f)))
+        for (i in 1..8) drawPath(f.inner, Color.Black.copy(alpha = 0.05f * k), style = Stroke(g.dp(5f * i)))
     }
     drawPath(
         f.inner,
