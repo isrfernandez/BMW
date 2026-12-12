@@ -55,13 +55,15 @@ enum class DayTheme(val label: String) {
 }
 
 /**
- * Estilo visual de toda la app. Athoox es el de siempre (metal y cristal biselado). iDrive limpio
- * prueba las reglas de la skill bmw-ui: superficies planas grafito, borde de 1 dp con poca opacidad,
- * esquinas de 12–16 dp, títulos ligeros con más aire entre letras y cifras en seminegrita.
+ * Estilo visual de toda la app. Athoox es el de siempre (metal y cristal biselado). iDrive Lux
+ * (1.0.68, antes «iDrive limpio»; el nombre interno IDRIVE se conserva para no perder la
+ * preferencia guardada) es la propuesta «Dark Lux» del usuario: obsidiana con fibra de carbono y
+ * resplandores bronce/azul, cristal translúcido con bordes metálicos en degradado, acentos oro y
+ * azul eléctrico, Plus Jakarta Sans para textos y Orbitron para las cifras grandes. Ver Lux.kt.
  */
 enum class UiStyle(val label: String, val subtitle: String) {
     ATHOOX("Athoox", "Metal y cristal"),
-    IDRIVE("iDrive limpio", "Plano, bordes finos"),
+    IDRIVE("iDrive Lux", "Obsidiana, cristal y oro"),
 }
 
 /**
@@ -124,16 +126,26 @@ object DriveModes {
     val SPORT_DAY = daylight(SPORT_PALETTE, Color(0xFFD0160C), Color(0xFFB00F07), Color(0xFF59616C), Color(0xFF2E343C))
 
     /**
-     * Retoque de la paleta para el estilo iDrive limpio: fondos y tarjetas de la skill bmw-ui
-     * (negro #0A0A0C / antracita #16181D; de día gris humo #F4F5F7, blanco y bordes #E2E4E8). Los
-     * acentos de cada modo (azul, rojo Sport, ámbar Night) no cambian.
+     * Paleta del estilo iDrive Lux («Dark Lux»): obsidiana #06080D, cristal azul noche #101622,
+     * texto #F5F7FA / #9AA5B5 y, en Normal, azul eléctrico #0066FF (#66B2FF para texto) con oro
+     * #E2A855 en lugar del cobre. Sport conserva su rojo y Night su ámbar, sobre la misma obsidiana.
+     * De día, «perla»: gris perla muy claro, cristal blanco y el oro oscurecido para leerse al sol.
      */
     private fun idrive(p: ModePalette): ModePalette = when {
         p.light -> p.copy(
-            background = Color(0xFFF4F5F7), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFFFFFFF),
-            track = Color(0xFFE2E4E8),
+            background = Color(0xFFECEFF4), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFFFFFFF),
+            track = Color(0xFFD6DCE5), text = Color(0xFF0A0F18), textDim = Color(0xFF465163),
+            copperDark = Color(0xFFD9C29A), copper = Color(0xFFA8741F), copperLight = Color(0xFF7A4F0E),
         )
-        else -> p.copy(background = Color(0xFF121212), surface = Color(0xFF16181D), surfaceHigh = Color(0xFF1E2128))
+        current == DriveMode.NORMAL -> p.copy(
+            blue = Color(0xFF0066FF), blueLight = Color(0xFF66B2FF),
+            copperDark = Color(0xFF5A3A14), copper = Color(0xFFE2A855), copperLight = Color(0xFFF6D9A8),
+            text = Color(0xFFF5F7FA), textDim = Color(0xFF9AA5B5),
+            background = Color(0xFF06080D), surface = Color(0xFF101622), surfaceHigh = Color(0xFF182032), track = Color(0xFF2C3648),
+        )
+        else -> p.copy(
+            background = Color(0xFF06080D), surface = Color(0xFF101622), surfaceHigh = Color(0xFF182032), track = Color(0xFF2C3648),
+        )
     }
 
     /** Diseño del Inicio elegido en Ajustes. */

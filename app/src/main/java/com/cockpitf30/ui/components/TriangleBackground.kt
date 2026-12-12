@@ -40,6 +40,12 @@ import androidx.compose.ui.graphics.graphicsLayer
  */
 @Composable
 fun TriangleBackground(modifier: Modifier = Modifier, dim: Float = 0.12f, content: @Composable BoxScope.() -> Unit) {
+    if (DriveModes.idriveStyle) {
+        // iDrive Lux: transparente; el fondo (obsidiana con carbono y resplandores) lo pinta una sola
+        // vez la raíz, detrás de todo (LuxBackdropLayer). Pintarlo aquí otra vez costaba otra pasada entera.
+        Box(modifier) { content() }
+        return
+    }
     if (Cockpit.Light) {
         // Diurno: la malla oscura se ve como una mancha al sol. Fondo claro liso con un degradado
         // muy suave y los paneles blancos encima.
@@ -68,9 +74,7 @@ fun TriangleBackground(modifier: Modifier = Modifier, dim: Float = 0.12f, conten
                         drawContent()
                         // Modos Sport y Night: la malla toma el color del modo.
                         DriveModes.palette.tint?.let { drawRect(it, alpha = 0.9f, blendMode = BlendMode.Hue) }
-                        // iDrive limpio: la malla casi desaparece, fondo negro profundo con mucho espacio vacío.
-                        val styleDim = if (DriveModes.idriveStyle) 0.55f else 0f
-                        drawRect(Color.Black.copy(alpha = (dim + DriveModes.palette.dim + styleDim).coerceAtMost(0.9f)))
+                        drawRect(Color.Black.copy(alpha = (dim + DriveModes.palette.dim).coerceAtMost(0.9f)))
                         drawRect(vertical)
                         drawRect(radial)
                     }
@@ -83,8 +87,7 @@ fun TriangleBackground(modifier: Modifier = Modifier, dim: Float = 0.12f, conten
 
 /** Fondo del tema diurno, el mismo detrás de la barra lateral, del Inicio y de las demás pantallas. */
 fun dayBackdrop(): Brush =
-    if (DriveModes.idriveStyle) Brush.verticalGradient(listOf(Color(0xFFF7F8FA), Cockpit.Background, Color(0xFFECEEF1)))
-    else Brush.verticalGradient(listOf(Color(0xFFF4F6F9), Cockpit.Background, Color(0xFFDDE3EA)))
+    Brush.verticalGradient(listOf(Color(0xFFF4F6F9), Cockpit.Background, Color(0xFFDDE3EA)))
 
 /**
  * Panel de cristal ahumado para poner datos sobre el fondo de triángulos: relleno oscuro
@@ -92,7 +95,7 @@ fun dayBackdrop(): Brush =
  * toque del color [tint].
  */
 fun Modifier.glassPanel(corner: Dp = 18.dp, tint: Color = Cockpit.BlueLight, smoke: Float = 0.48f): Modifier =
-    if (DriveModes.idriveStyle) flatPanel(corner.coerceAtMost(16.dp), smoke)
+    if (DriveModes.idriveStyle) luxPanel(corner.coerceAtMost(18.dp), tint, edge = tint, fill = (0.7f + smoke * 0.6f).coerceIn(0.8f, 1.15f))
     // drawWithCache: los degradados y medidas se crean una vez por tamaño, no en cada dibujo.
     else if (Cockpit.Light) lightPanel(corner, tint) else drawWithCache {
         val r = CornerRadius(corner.toPx())
@@ -119,27 +122,6 @@ fun Modifier.glassPanel(corner: Dp = 18.dp, tint: Color = Cockpit.BlueLight, smo
     }
 
 /**
- * Tarjeta del estilo iDrive limpio (skill bmw-ui): superficie plana sin brillos ni bisel, borde de
- * 1 dp con poca opacidad y sin sombra. De noche, antracita translúcida (deja intuir el fondo, como
- * un cristal esmerilado sin blur, que la radio no puede permitirse); de día, blanco opaco.
- */
-private fun Modifier.flatPanel(corner: Dp, smoke: Float): Modifier = drawWithCache {
-    val r = CornerRadius(corner.toPx())
-    val stroke = 1.dp.toPx()
-    val fill = if (Cockpit.Light) Color.White else Cockpit.Surface.copy(alpha = (0.55f + smoke * 0.5f).coerceIn(0.6f, 0.9f))
-    val border = if (Cockpit.Light) Color(0xFFE2E4E8) else Color.White.copy(alpha = 0.08f)
-    val edge = Stroke(stroke)
-    onDrawWithContent {
-        drawRoundRect(fill, cornerRadius = r)
-        drawContent()
-        drawRoundRect(
-            border, Offset(stroke / 2, stroke / 2), Size(size.width - stroke, size.height - stroke),
-            CornerRadius(r.x - stroke / 2), style = edge,
-        )
-    }
-}
-
-/**
  * Panel del tema diurno: tarjeta blanca opaca con sombra corta y borde gris, y una barrita del
  * color del acento arriba. Sin transparencias: al sol es lo que mejor se lee.
  */
@@ -163,7 +145,9 @@ private fun Modifier.lightPanel(corner: Dp, tint: Color): Modifier = drawBehind 
 fun PanelTitle(text: String, modifier: Modifier = Modifier, accent: Color = Cockpit.BlueLight, trailing: @Composable () -> Unit = {}) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
-            if (DriveModes.idriveStyle) Modifier.width(2.dp).height(16.dp).background(accent)
+            // iDrive Lux: filo fino con brillo, como el filo de color de las tarjetas.
+            if (DriveModes.idriveStyle) Modifier.width(3.dp).height(18.dp)
+                .background(Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.35f))), androidx.compose.foundation.shape.RoundedCornerShape(1.5.dp))
             else Modifier.width(4.dp).height(18.dp)
                 .background(Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.25f))), androidx.compose.foundation.shape.RoundedCornerShape(2.dp)),
         )

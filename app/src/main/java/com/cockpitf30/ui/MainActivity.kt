@@ -461,13 +461,18 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
 
     // Al cambiar de modo se rehace la interfaz entera con la paleta nueva.
     androidx.compose.runtime.key(com.cockpitf30.ui.theme.DriveModes.palette, com.cockpitf30.ui.theme.DriveModes.textSize) {
+    Box(Modifier.fillMaxSize()) {
+    if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) com.cockpitf30.ui.components.LuxBackdropLayer(Modifier.matchParentSize())
     Row(
         Modifier
             .fillMaxSize()
             // El degradado ya termina en el color de fondo opaco: no hace falta pintar el fondo dos veces.
-            .background(
-                if (Cockpit.Light) com.cockpitf30.ui.components.dayBackdrop()
-                else Brush.radialGradient(listOf(Cockpit.Blue.copy(alpha = 0.10f), Cockpit.Background), radius = 1600f),
+            .then(
+                if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) Modifier
+                else Modifier.background(
+                    if (Cockpit.Light) com.cockpitf30.ui.components.dayBackdrop()
+                    else Brush.radialGradient(listOf(Cockpit.Blue.copy(alpha = 0.10f), Cockpit.Background), radius = 1600f),
+                ),
             ),
     ) {
         Sidebar(sideItems)
@@ -478,6 +483,12 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             // Deslizamiento con profundidad: la pantalla nueva entra desde un lado y se acerca;
             // la anterior se aleja y se apaga. Al volver a Home, al revés.
             transitionSpec = {
+                // iDrive Lux: las pantallas son transparentes (el fondo va detrás de todo), así que la
+                // anterior se iría viendo a través de la nueva: sale rápido y la nueva entra después.
+                if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) return@AnimatedContent (
+                    fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 90)) +
+                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(330, delayMillis = 60), initialScale = 0.97f)
+                    ) togetherWith fadeOut(androidx.compose.animation.core.tween(90))
                 val back = targetState == Screen.HOME
                 val dir = if (back) -1 else 1
                 val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)
@@ -524,6 +535,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             // Arriba a la izquierda: abajo van los subtítulos del asistente y arriba a la derecha los avisos en ruta.
             com.cockpitf30.ui.components.DemoTourBanner(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 150.dp, top = 10.dp))
         }
+    }
     }
     }
 }

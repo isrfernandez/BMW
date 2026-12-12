@@ -336,7 +336,7 @@ fun HomeScreen(onOpen: (Screen) -> Unit, part: HomePart = HomePart.CLASSIC) {
                         } else if (card.id == "mode") {
                             val mode = com.cockpitf30.ui.theme.DriveModes.current
                             Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-                                Text("MODO DE CONDUCCIÓN", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
+                                Text("COLORES ATHOOX", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
                                 Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
                                     ModeFace(mode, active = true, lit = true, glow = { 0.6f }, hint = "OK: siguiente modo")
                                 }

@@ -83,6 +83,8 @@ fun FocusTile(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    /** Sin fondo ni borde propios (solo el anillo de foco): el contenido pinta su placa (barra lateral Lux). */
+    bare: Boolean = false,
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -109,26 +111,25 @@ fun FocusTile(
             .background(
                 when {
                     focused -> Cockpit.Background
-                    // iDrive limpio de día: botón blanco sobre gris humo, que se distinga del fondo.
-                    com.cockpitf30.ui.theme.DriveModes.idriveStyle && Cockpit.Light -> Color.White
+                    bare -> Color.Transparent
+                    // iDrive Lux: cristal azul noche translúcido (blanco lechoso de día).
+                    com.cockpitf30.ui.theme.DriveModes.idriveStyle -> Lux.Fill
                     else -> Cockpit.Background.copy(alpha = 0.55f)
                 },
             )
             .background(
                 if (focused) Brush.verticalGradient(listOf(Cockpit.Blue.copy(alpha = 0.38f), Cockpit.Blue.copy(alpha = 0.12f)))
+                else if (bare) Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                 else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f))),
             )
             // Mismo bisel de metal en todos los botones (cobre arriba a la izquierda, acero abajo) y,
             // encima, un filo luminoso y ancho para el enfocado o el seleccionado: se ve con sol.
             .drawWithContent {
                 drawContent()
-                if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) {
-                    // iDrive limpio: sin bisel de metal, solo un borde de 1 dp con poca opacidad.
-                    val b = 1.dp.toPx()
-                    drawRoundRect(
-                        if (Cockpit.Light) Color(0xFFE2E4E8) else Color.White.copy(alpha = 0.10f),
-                        Offset(b / 2, b / 2), Size(size.width - b, size.height - b), CornerRadius(12.dp.toPx() - b / 2), style = Stroke(b),
-                    )
+                if (bare) Unit
+                else if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) {
+                    // iDrive Lux: borde metálico en degradado (claro arriba a la izquierda) y brillo diagonal.
+                    luxOverlay(Cockpit.BlueLight, 12.dp.toPx(), 0f)
                 } else tileBevel(lit = focused || selected)
                 if (border.alpha > 0f) {
                     val w = (if (focused) 3.5.dp else 2.5.dp).toPx()
