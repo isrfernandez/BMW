@@ -340,7 +340,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 choose(if (target == 1) -1 else target + 1)
             },
     ) {
-        val g = remember(maxWidth, maxHeight) { Geometry(maxWidth, maxHeight) }
+        val luxShape = DriveModes.idriveStyle
+        val g = remember(maxWidth, maxHeight, luxShape) { Geometry(maxWidth, maxHeight, luxShape) }
         // Cada capa captura solo los datos que pinta: la velocidad cambia 10 veces por segundo y no
         // debe repintar el coche ni las cifras.
         val rangeKm = state.rangeKm
@@ -578,7 +579,7 @@ private val PANEL_TOP = 16.dp
 private val PANEL_BOTTOM = 10.dp
 
 /** Medidas del cuadro en dp, compartidas entre el dibujo y los textos. */
-private class Geometry(val width: Dp, val height: Dp) {
+private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) {
     /** Margen de arriba: sin los rótulos «km/h» y «1/min x 1000» (1.0) basta un respiro hasta el borde. */
     val frameTop = 12.dp
     val statusHeight = 50.dp
@@ -587,7 +588,8 @@ private class Geometry(val width: Dp, val height: Dp) {
     val scaleWidth = 18.dp
     /** Ancho de las barras laterales (antes 64 dp): caben dentro las cifras de la escala. */
     val band = 100.dp
-    val cut = (frameBottom - frameTop) * 0.24f
+    /** iDrive Lux: vértice más hundido (ángulo más pronunciado, como la imagen de referencia). */
+    val cut = (frameBottom - frameTop) * if (lux) LUX_CUT else 0.24f
     val contentInset = scaleWidth + cut + band + 20.dp
     /** Alto del panel central (y de la imagen del coche): ver [drawPanel]. */
     val carHeight = frameBottom - frameTop - PANEL_TOP - PANEL_BOTTOM
@@ -606,7 +608,8 @@ private class Geometry(val width: Dp, val height: Dp) {
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
 private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
-private const val LUX_SOFT = 0.30f
+private const val LUX_SOFT = 0.13f
+private const val LUX_CUT = 0.31f
 
 private class GeoPx(
     val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
