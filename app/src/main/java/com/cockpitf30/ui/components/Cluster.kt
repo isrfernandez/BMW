@@ -611,6 +611,9 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
 private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
 private const val LUX_SOFT = 0.13f
 private const val LUX_CUT = 0.31f
+/** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
+private const val LUX_BAND_MID = 1.20f
+private const val LUX_BAND_END = 0.60f
 
 private class GeoPx(
     val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
@@ -623,7 +626,11 @@ private class GeoPx(
      * Ancho de la franja a la altura [y]: más estrecha abajo y más ancha arriba (como el cuadro del
      * iDrive 8.5). A media altura mide [band], así que el panel central queda donde estaba.
      */
-    fun bandAt(y: Float) = band * (1f + BAND_TAPER * (ym - y) / half)
+    fun bandAt(y: Float) =
+        if (soft > 0f) band * (LUX_BAND_MID - (LUX_BAND_MID - LUX_BAND_END) * bend(y).coerceAtMost(1.2f))
+        else band * (1f + BAND_TAPER * (ym - y) / half)
+    /** Ancho máximo de la franja (para el grosor de los trazos del perfil metálico). */
+    val bandMax get() = if (soft > 0f) band * LUX_BAND_MID else bandAt(y0 - band)
     /** x a la altura [y] de la línea que va a la fracción [t] del ancho de la franja (0 = fuera, 1 = dentro), más [extra]. */
     fun edgeX(y: Float, t: Float, extra: Float = 0f) = chevronX(y, bandAt(y) * t + extra)
     val half = (y1 - y0) / 2
@@ -636,7 +643,7 @@ private class GeoPx(
      * Distancia en horizontal del chevron a su vértice a la altura [y]: |y − ym| (vértice vivo) o,
      * con [soft], una hipérbola que redondea el vértice y llega igual a [cut] arriba y abajo.
      */
-    private fun bend(y: Float): Float {
+    fun bend(y: Float): Float {
         val d = y - ym
         return if (soft > 0f) (kotlin.math.sqrt(d * d + softR * softR) - softR) / softNorm else abs(d) / half
     }
@@ -1443,7 +1450,7 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
 
     /** Chevrons concéntricos con los que se pinta el perfil metálico de la franja. */
     val metal: List<Path> = List(METAL_STEPS) { i -> chevronF(g, (i + 0.5f) / METAL_STEPS, g.y0 - g.band, g.y1 + g.band) }
-    val metalStroke = Stroke(g.bandAt(g.y0 - g.band) / METAL_STEPS + 1f)
+    val metalStroke = Stroke(g.bandMax / METAL_STEPS + 1f)
     val full = Path().also { band(g, it, g.y0, g.y1) }
     val outer = chevron(g, 0f, g.y0, g.y1)
     /** Bisel exterior: solo por fuera de la franja; arriba y abajo lo cierran las líneas horizontales. */
@@ -1664,8 +1671,11 @@ private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
 private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
     val f = g.frame(mirrored)
     // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
+    // En Lux se funden en negro, como la imagen (los brazos de arriba y abajo cierran el marcador).
+    val endA = if (g.soft > 0f) 0.72f else 0.42f
+    val endF = if (g.soft > 0f) 0.13f else 0.09f
     val ends = Brush.verticalGradient(
-        0f to Color.Black.copy(alpha = 0.42f), 0.09f to Color.Transparent, 0.91f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.42f),
+        0f to Color.Black.copy(alpha = endA), endF to Color.Transparent, 1f - endF to Color.Transparent, 1f to Color.Black.copy(alpha = endA),
         startY = g.y0, endY = g.y1,
     )
     drawPath(f.full, ends)
@@ -1692,8 +1702,24 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     // Brillante junto a la barra y apagándose hacia el centro, igual a los dos lados (el degradado
     // empieza en la barra también en el lado reflejado).
     val fade = listOf(silver, Color.Transparent)
-    drawLine(Brush.horizontalGradient(fade, o(x0, 0f).x, o(topEnd, 0f).x), o(x0, g.y0), o(topEnd, g.y0), g.dp(2f))
-    drawLine(Brush.horizontalGradient(fade, o(x0, 0f).x, o(bottomEnd, 0f).x), o(g.chevronX(g.y1, -g.rimSide), g.y1), o(bottomEnd, g.y1), g.dp(2.5f))
+    if (g.soft > 0f) {
+        // iDrive Lux: brazos cromados arriba y abajo que abrazan el marcador y se funden en negro.
+        val xb0 = g.chevronX(g.y1, -g.rimSide)
+        val arms = listOf(Triple(x0, g.y0, x0 + g.w * 0.30f), Triple(xb0, g.y1, g.w * 0.5f - g.dp(40f)))
+        arms.forEach { (xa, y, xe) ->
+            val a = o(xa, y); val e = o(xe, y)
+            val chrome = Brush.horizontalGradient(
+                0f to Color.White, 0.18f to silver, 0.55f to Color(0xFF6F7C8C).copy(alpha = 0.55f), 1f to Color.Transparent,
+                startX = a.x, endX = e.x,
+            )
+            val shade = Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent, startX = a.x, endX = e.x)
+            drawLine(shade, a + Offset(0f, g.dp(2.5f)), e + Offset(0f, g.dp(2.5f)), g.dp(5f))
+            drawLine(chrome, a, e, g.dp(3f))
+        }
+    } else {
+        drawLine(Brush.horizontalGradient(fade, o(x0, 0f).x, o(topEnd, 0f).x), o(x0, g.y0), o(topEnd, g.y0), g.dp(2f))
+        drawLine(Brush.horizontalGradient(fade, o(x0, 0f).x, o(bottomEnd, 0f).x), o(g.chevronX(g.y1, -g.rimSide), g.y1), o(bottomEnd, g.y1), g.dp(2.5f))
+    }
 
     // Bisel cromado: sombra exterior, cuerpo de plata con reflejos y filo de luz; borde interior de acero.
     val outer = f.outer
