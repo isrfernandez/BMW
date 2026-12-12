@@ -609,8 +609,8 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
 private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
-private const val LUX_SOFT = 0.13f
-private const val LUX_CUT = 0.31f
+private const val LUX_SOFT = 0.08f
+private const val LUX_CUT = 0.36f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
 private const val LUX_BAND_MID = 1.20f
 private const val LUX_BAND_END = 0.60f
