@@ -103,18 +103,12 @@ val Jakarta = FontFamily(
     Font(R.font.jakarta_800, FontWeight.ExtraBold),
 )
 
-/** Orbitron (OFL): cifras grandes del estilo iDrive Lux (velocidad, rpm, marcha). Solo 500 y 700. */
-val Orbitron = FontFamily(
-    Font(R.font.orbitron_500, FontWeight.Medium),
-    Font(R.font.orbitron_700, FontWeight.Bold),
-)
-
 /**
- * Cifra grande del cuadro: Orbitron en iDrive Lux, Saira en el estilo Athoox. Orbitron no tiene
- * dígitos tabulares, pero es monoespaciada en las cifras, así que tampoco baila.
+ * Cifra grande del cuadro: en iDrive Lux, Plus Jakarta Sans seminegrita con cifras tabulares (limpia,
+ * como el «120» del modelo del usuario); en el estilo Athoox, Saira.
  */
 fun display(size: Int, weight: FontWeight = FontWeight.Bold): TextStyle =
-    if (DriveModes.idriveStyle) TextStyle(fontFamily = Orbitron, fontSize = size.sp, fontWeight = if (weight >= FontWeight.SemiBold) FontWeight.Bold else FontWeight.Medium, letterSpacing = (-0.02f * size).sp)
+    if (DriveModes.idriveStyle) TextStyle(fontFamily = Jakarta, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02f * size).sp, fontFeatureSettings = "tnum")
     else numeric(size, weight)
 
 /** Estilo numérico en Saira, con dígitos tabulares para que las cifras no bailen al cambiar. */
@@ -129,8 +123,8 @@ private fun style(size: Int, weight: FontWeight, spacing: Float = 0f, family: Fo
 
 /**
  * Estilo iDrive Lux: Plus Jakarta Sans para todo el texto (títulos en negrita, rótulos en
- * versalitas espaciadas como la propuesta), cifras grandes en Saira seminegrita (Orbitron va solo
- * en velocidad, rpm y marcha: es muy ancha para fichas). Nada baja de 15 sp.
+ * versalitas espaciadas como la propuesta), cifras grandes en Saira seminegrita (velocidad y marcha van en Jakarta, ver display();
+ * en las fichas, Saira). Nada baja de 15 sp.
  */
 private val idriveTypography = Typography(
     displayLarge = style(96, FontWeight.SemiBold, -1f, Saira),

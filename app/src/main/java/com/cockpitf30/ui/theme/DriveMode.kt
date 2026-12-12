@@ -59,7 +59,7 @@ enum class DayTheme(val label: String) {
  * (1.0.68, antes «iDrive limpio»; el nombre interno IDRIVE se conserva para no perder la
  * preferencia guardada) es la propuesta «Dark Lux» del usuario: obsidiana con fibra de carbono y
  * resplandores bronce/azul, cristal translúcido con bordes metálicos en degradado, acentos oro y
- * azul eléctrico, Plus Jakarta Sans para textos y Orbitron para las cifras grandes. Ver Lux.kt.
+ * azul eléctrico y Plus Jakarta Sans (también en las cifras grandes). Ver Lux.kt.
  */
 enum class UiStyle(val label: String, val subtitle: String) {
     ATHOOX("Athoox", "Metal y cristal"),
