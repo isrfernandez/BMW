@@ -457,6 +457,11 @@ class AppSettings(context: Context) {
         get() = prefs.getLong("last_briefing_at", 0L)
         set(value) = prefs.edit().putLong("last_briefing_at", value).apply()
 
+    /** Vídeo de la vista Athoox directo a la pantalla (SurfaceView), sin capa ni recorte: para la GPU de la radio. */
+    var athooxVideoLight: Boolean
+        get() = prefs.getBoolean("athoox_video_light", false)
+        set(value) = prefs.edit().putBoolean("athoox_video_light", value).apply()
+
     /** Halo de luz ambiente en los bordes de la pantalla. */
     var ambientLight: Boolean
         get() = prefs.getBoolean("ambient_light", true)

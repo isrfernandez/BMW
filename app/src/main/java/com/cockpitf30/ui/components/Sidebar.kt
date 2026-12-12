@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -176,10 +178,23 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
         }
     }
     BackHandler(enabled = moving != null) { cancel() }
+    // Nunca se queda «cogido»: si en 8 s no se mueve, o el foco sale de la barra (iDrive), se suelta
+    // guardando lo que se haya movido. Antes, a veces el primer botón se quedaba temblando sin fin.
+    androidx.compose.runtime.LaunchedEffect(moving, order) {
+        if (moving == null || touchDrag) return@LaunchedEffect
+        var waited = 0L
+        while (waited < 8_000L) {
+            kotlinx.coroutines.delay(250); waited += 250
+            if (touchDrag) return@LaunchedEffect
+            if (SidebarMove.focused == null && waited >= 1_000L) break
+        }
+        if (SidebarMove.moving.value != null && !touchDrag) finish()
+    }
     val stepPx = with(LocalDensity.current) { (TILE_HEIGHT + TILE_GAP).toPx() }
 
     Column(
         modifier
+            .onGloballyPositioned { c -> FocusOrder.sidebarRight = c.positionInRoot().x + c.size.width }
             .width(132.dp)
             .fillMaxHeight()
             .then(
@@ -385,12 +400,28 @@ private fun SideArtwork(art: SideArt, lit: Boolean, modifier: Modifier = Modifie
     Box(modifier) {
         Canvas(Modifier.matchParentSize()) { backdrop(art, dim) }
         if (art == SideArt.HOME) {
-            // El propio coche, en vista 3/4, ocupando la placa entera (antes dejaba sitio al rótulo).
+            // El logo de Athoox (1.0.62, antes el coche en 3/4). Va en dos capas: el resplandor, que
+            // toma el color del modo (azul Normal, rojo Sport, ámbar Night), y el metal y el cobre, que
+            // en el tema diurno se oscurecen para que se lean sobre la placa clara.
+            val light = Cockpit.Light
+            val glowTint = if (light) Cockpit.Blue else Cockpit.BlueLight
+            val logo = Modifier.matchParentSize().padding(horizontal = 14.dp, vertical = 10.dp)
+            // Halo de luz del color del modo detrás del logo: tecnológico, sin desentonar con las demás placas.
+            Canvas(Modifier.matchParentSize()) {
+                val c = Offset(size.width / 2f, size.height * 0.52f)
+                val r = size.minDimension * 0.62f
+                drawCircle(Brush.radialGradient(listOf(glowTint.copy(alpha = (if (light) 0.22f else 0.38f) * dim), glowTint.copy(alpha = 0.10f * dim), Color.Transparent), c, r), r, c)
+                drawCircle(glowTint.copy(alpha = (if (light) 0.25f else 0.35f) * dim), size.minDimension * 0.40f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            }
             Image(
-                cachedPainter(R.drawable.car_34_closed), null,
-                Modifier.matchParentSize().graphicsLayer { scaleX = 1.12f; scaleY = 1.12f },
-                contentScale = ContentScale.Crop,
-                alpha = dim,
+                cachedPainter(R.drawable.athoox_logo_glow), null, logo,
+                contentScale = ContentScale.Fit, alpha = dim,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(glowTint, androidx.compose.ui.graphics.BlendMode.SrcIn),
+            )
+            Image(
+                cachedPainter(R.drawable.athoox_logo_body), null, logo,
+                contentScale = ContentScale.Fit, alpha = dim,
+                colorFilter = if (light) DAY_LOGO else null,
             )
         } else {
             Canvas(Modifier.matchParentSize()) {
@@ -416,6 +447,16 @@ private fun SideArtwork(art: SideArt, lit: Boolean, modifier: Modifier = Modifie
 }
 
 private const val ART_SCALE = 1.22f
+
+/** Logo en el tema diurno: metal más oscuro y más opaco, para que no se pierda sobre el aluminio claro. */
+private val DAY_LOGO = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+    androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+        0.36f, 0f, 0f, 0f, 0f,
+        0f, 0.36f, 0f, 0f, 0f,
+        0f, 0f, 0.36f, 0f, 0f,
+        0f, 0f, 0f, 1.7f, 0f,
+    )),
+)
 
 /** Centro aproximado de cada dibujo (fracción de la placa), que se lleva al centro. */
 private val ART_CENTER = mapOf(

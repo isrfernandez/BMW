@@ -154,6 +154,10 @@ fun SettingsScreen(onOpen: (Screen) -> Unit = {}, initialSection: SettingsSectio
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Text(section.title, style = numeric(30, FontWeight.Medium), color = Cockpit.Text)
+                        if (section == SettingsSection.ASSISTANT || section == SettingsSection.DRIVING || section == SettingsSection.ALERTS || section == SettingsSection.MAPS) {
+                            val who = remember(profileVersion) { com.cockpitf30.system.Profiles.current(context).name }
+                            if (who.isNotBlank()) Text("Ajustes de $who: cada conductor tiene los suyos.", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
+                        }
                         when (section) {
                             SettingsSection.DISPLAY -> DisplaySettings()
                             SettingsSection.ASSISTANT -> AssistantSettings()
@@ -558,8 +562,16 @@ private fun KeyOf(ctx: android.content.Context, me: com.cockpitf30.system.Profil
             else "Sin asociar. Arranca el coche con tu llave y pulsa Asociar: desde entonces, al arrancar con ella, Athoox sabrá que eres tú.",
             if (has) "Cambiar" else "Asociar",
         ) {
-            if (com.cockpitf30.system.CarKey.associate(ctx, me.id)) { has = true; note = "Asociada a la llave de este arranque. Si otro conductor la tenía, se le ha quitado." }
+            if (com.cockpitf30.system.CarKey.associate(ctx, me.id)) {
+                has = true
+                val twin = com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)
+                note = if (twin != null) "Ojo: esta llave da la misma huella que la de ${twin.name}. La caja del coche no las distingue, así que al arrancar con cualquiera de las dos entrará el modo invitado."
+                else "Asociada a la llave de este arranque. Si la pulsas en otros arranques con la misma llave, Athoox aprende mejor qué datos la identifican."
+            }
             else note = "Aún no llegan los datos de la caja del coche. Espera unos segundos con el contacto puesto y vuelve a pulsar."
+        }
+        if (has) com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)?.let { twin ->
+            Labels("La huella de tu llave es igual que la de ${twin.name}: la caja no distingue las dos llaves.", null, false, Modifier.fillMaxWidth())
         }
         if (has) ActionRow("Quitar la llave", null, "Quitar") { com.cockpitf30.system.CarKey.forget(ctx, me.id); has = false; note = null }
     }
@@ -1034,46 +1046,54 @@ private fun RadioSlimSettings() {
 }
 
 /**
- * Brillo, contraste y color del panel (los del menú oculto de fábrica), a través del servicio del
- * coche. Solo se mueven alrededor del valor de fábrica y se pueden restaurar.
+ * Brillo y color: lo que de verdad cambia algo en esta radio (ver [com.cockpitf30.system.PanelTuning]).
+ * El brillo es el de Android (con permiso), el «brillo con luces» el de la radio, y el contraste y el
+ * color son los de Athoox.
  */
 @Composable
 private fun PanelSettings() {
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var states by remember { mutableStateOf<List<com.cockpitf30.system.PanelTuning.State>?>(null) }
+    val P = com.cockpitf30.system.PanelTuning
+    var canWrite by remember { mutableStateOf(P.canWrite(ctx)) }
+    var bright by remember { mutableStateOf(P.brightness(ctx)) }
+    var night by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    suspend fun reload() {
-        states = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.states(ctx) }
+    val look by P.look.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        night = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { P.nightLevel(ctx) }
+        // Al volver de la pantalla del permiso.
+        while (true) { kotlinx.coroutines.delay(1500); canWrite = P.canWrite(ctx); bright = P.brightness(ctx) }
     }
-    LaunchedEffect(Unit) { reload() }
-    fun change(st: com.cockpitf30.system.PanelTuning.State, value: Int) {
-        if (value < st.min || value > st.max) { message = "${st.item.label}: es el límite (no se aleja más del valor de fábrica)."; return }
-        scope.launch {
-            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.set(ctx, st, value) }
-            message = if (ok) null else "La radio no ha aceptado el cambio de ${st.item.label}."
-            reload()
-        }
-    }
-    SettingGroup("Panel de la pantalla") {
-        val list = states
-        when {
-            list == null -> Hint("Leyendo los ajustes del panel…")
-            list.isEmpty() -> Hint("Esta radio no deja leer el brillo ni el contraste del panel desde fuera (servicio del coche no disponible).")
-            else -> {
-                list.forEach { st ->
-                    StepperRow(st.item.label, st.item.note + " Fábrica: ${st.original}.", "${st.value}",
-                        onMinus = { change(st, st.value - st.step) }, onPlus = { change(st, st.value + st.step) })
-                }
-                ActionRow("Valores de fábrica", "Deja brillo, contraste y color como venían.", "Restaurar") {
-                    scope.launch {
-                        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.cockpitf30.system.PanelTuning.restore(ctx) }
-                        message = "Restaurados $n ajustes."
-                        reload()
-                    }
-                }
+    SettingGroup("Brillo y color") {
+        if (canWrite) {
+            val b = bright ?: 50
+            StepperRow("Brillo de la pantalla", "El de la radio. También por voz: «sube el brillo», «brillo al 60».", "$b %",
+                onMinus = { P.setBrightness(ctx, b - 10); bright = P.brightness(ctx) },
+                onPlus = { P.setBrightness(ctx, b + 10); bright = P.brightness(ctx) })
+        } else {
+            ActionRow("Brillo de la pantalla", "Para cambiarlo desde aquí y por voz, Android pide permiso: «Modificar ajustes del sistema» para Athoox.", "Permitir") {
+                if (!P.askPermission(ctx)) message = "Esta radio no abre esa pantalla. Usa el control de brillo de la radio."
+            }
+            ActionRow("Control de brillo de la radio", "La barra de brillo del sistema.", "Abrir") {
+                if (!P.openSystemDialog(ctx)) message = "Esta radio no deja abrir su control de brillo desde otra app."
             }
         }
+        night?.let { n ->
+            StepperRow("Brillo con las luces puestas", "El que pone la radio al encender las luces del coche. De fábrica, 30.", "$n",
+                onMinus = { scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { P.setNightLevel(ctx, n - 5) }; night = P.nightLevel(ctx) } },
+                onPlus = { scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { P.setNightLevel(ctx, n + 5) }; night = P.nightLevel(ctx) } })
+        }
+        StepperRow("Contraste de Athoox", "Negros más hondos y letras más marcadas. 100 = sin tocar.", "${look.contrast}",
+            onMinus = { P.setLook(ctx, contrast = look.contrast - 5) }, onPlus = { P.setLook(ctx, contrast = look.contrast + 5) })
+        StepperRow("Color de Athoox", "Más vivo o más apagado. 100 = sin tocar.", "${look.saturation}",
+            onMinus = { P.setLook(ctx, saturation = look.saturation - 10) }, onPlus = { P.setLook(ctx, saturation = look.saturation + 10) })
+        if (!look.neutral) ActionRow("Contraste y color", "Vuelve a como se diseñó.", "Restaurar") { P.setLook(ctx, 100, 100) }
+        var lightVideo by remember { mutableStateOf(AppSettings(ctx).athooxVideoLight) }
+        ToggleRow("Vídeo de Athoox ligero", "Para la radio: el vídeo va directo a la pantalla, como la presentación, sin filtros ni recortes. Al hablar solo salen los rayos (sin destello del cristal) y al deslizar de página aparece al pararse.", lightVideo) {
+            lightVideo = it; AppSettings(ctx).athooxVideoLight = it; com.cockpitf30.ui.components.AthooxVideoMode.light.value = it
+        }
+        Hint("La nitidez y el contraste del propio panel los fija la radio al encender (configuración de fábrica) y ninguna app los puede cambiar.")
         message?.let { Hint(it) }
     }
 }

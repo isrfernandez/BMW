@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,6 +109,19 @@ class MainActivity : ComponentActivity() {
             while (com.cockpitf30.system.AppCatalog.apps.value == null && System.currentTimeMillis() < until) Thread.sleep(50)
             com.cockpitf30.ui.components.Startup.ready.value = true
         }, "precarga").apply { priority = Thread.MIN_PRIORITY + 2 }.start()
+
+        // Contraste y color de la app (Ajustes › Pantalla): matriz de color sobre toda la ventana, solo si no es neutra.
+        com.cockpitf30.system.PanelTuning.loadLook(this)
+        lifecycleScope.launch {
+            com.cockpitf30.system.PanelTuning.look.collect { l ->
+                val v = window.decorView
+                if (l.neutral) v.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
+                else v.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply {
+                    colorFilter = android.graphics.ColorMatrixColorFilter(com.cockpitf30.system.PanelTuning.matrix(l))
+                })
+            }
+        }
+        Thread({ runCatching { com.cockpitf30.system.PanelTuning.undoOldFactoryTuning(applicationContext) } }, "panel").start()
 
         // El motor de voz arranca ya, mientras se ve la imagen: el briefing sonará sin esperar.
         VoiceAssistant.warmUp(this)
@@ -284,6 +298,8 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             }
             // Abajo en el último elemento de la barra lateral (o en una fila sin nada debajo)
             // sigue al siguiente elemento en orden, como el giro de la ruleta.
+            // Girar la ruleta: en orden de lectura (barra lateral, luego filas), no en el del código.
+            if (direction == null && com.cockpitf30.ui.components.FocusOrder.step(dir)) return@collect
             val moved = direction?.let { d -> focusManager.moveFocus(d) } ?: false
             if (!moved && !focusManager.moveFocus(if (dir > 0) FocusDirection.Next else FocusDirection.Previous)) {
                 // Nada se movió: probablemente el foco se perdió al cambiar de pantalla. Lo recolocamos.

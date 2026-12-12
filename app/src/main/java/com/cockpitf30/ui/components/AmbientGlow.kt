@@ -56,6 +56,9 @@ object AmbientLight {
 
     fun enabled(ctx: android.content.Context): Boolean = holder.value ?: AppSettings(ctx).ambientLight.also { holder.value = it }
 
+    /** Otro conductor: se vuelve a leer de su perfil. */
+    fun reload() { holder.value = null }
+
     fun set(ctx: android.content.Context, on: Boolean) {
         AppSettings(ctx).ambientLight = on
         holder.value = on

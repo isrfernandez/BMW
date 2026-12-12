@@ -28,4 +28,22 @@ class CarKeyTest {
         assertNull(CarKey.identify(keys, fp("70")))
         assertEquals("isra", CarKey.identify(keys, fp("64"))?.first)
     }
+
+    /** En el coche hay ~40 bytes: otra llave que solo cambia en uno NO es la del Capi (fallo de la 1.0.60). */
+    private fun big(keyByte: String) = CarKey.parse(mapOf(
+        0x12 to "12 01 00 01 01 00 31 40 23 01", 0x43 to "43 10 20 30 40 50 60 70", 0x44 to "44 11 21 31 41 51 61 71",
+        0x45 to "45 12 22 32 42 52 62 72", 0x46 to "46 01 $keyByte 00 13 23 33", 0x47 to "47 14 24 34 44 54 64 74"))
+
+    @Test
+    fun oneByteOfFortyIsAnotherKey() {
+        val keys = listOf("capi" to listOf(big("64")))
+        assertNull(CarKey.identify(keys, big("65")))
+        assertEquals("capi", CarKey.identify(keys, big("64"))?.first)
+    }
+
+    @Test
+    fun identicalKeysAreNobody() {
+        val keys = listOf("capi" to listOf(big("64")), "lourdes" to listOf(big("64")))
+        assertNull(CarKey.identify(keys, big("64")))
+    }
 }
