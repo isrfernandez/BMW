@@ -1260,11 +1260,15 @@ object VoiceAssistant {
     /** Frases sueltas ignoradas seguidas en la escucha seguida (eco, ruido). */
     private var ignoredInFollowUp = 0
 
+    /** Estamos contestando dentro de una conversación seguida: cambia el «no te he entendido» por charla. */
+    @Volatile private var replyingInFollowUp = false
+
     private fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
         val wasAuto = autoResume
         autoResume = false
         listenUntil = 0
         followUp = false
+        replyingInFollowUp = inFollowUp
         val now = System.currentTimeMillis()
         val waitingAnswer = conversation.pending != null
         val command = conversation.resolve(text, now)
@@ -1934,6 +1938,9 @@ object VoiceAssistant {
         }
         is Command.Unknown -> com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text)?.let { askTraffic(it) }
             ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) offerSearch(c.text, now)
+            // En plena charla, una frase de verdad que no es una orden ni una pregunta no se recibe con
+            // un «no te he entendido»: se comenta como si fuera parte de la conversación y se sigue hablando.
+            else if (replyingInFollowUp && c.text.trim().split(Regex("\\s+")).size >= 3) Personality.chat("chat.answer", humor())
             else Personality.line(unknownKey(c.text))
     }
 
