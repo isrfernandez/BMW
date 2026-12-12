@@ -204,6 +204,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
     // Muchos rótulos se miden en cada fotograma (hay animación continua): caché amplia.
     val measurer = rememberTextMeasurer(cacheSize = 96)
     val scaleStyle = numeric(28, FontWeight.SemiBold)
+    val luxScaleStyle = numeric(24, FontWeight.SemiBold)
     val smallStyle = numeric(17, FontWeight.SemiBold)
     val homeRes = cachedBitmap(R.drawable.home_car_scene)
     val trianglesRes = cachedBitmap(R.drawable.bg_triangles)
@@ -385,14 +386,25 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             drawAthosPanel(geo, pg, athosFeed, measurer, athosText, focused)
         }
         // 2) Franjas vacías de acero: fijas.
+        val lux = DriveModes.idriveStyle
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
+            if (lux) {
+                drawLuxGaugeBase(geo, mirrored = false, redFrom = null)
+                drawLuxGaugeBase(geo, mirrored = true, redFrom = LUX_RPM_RED)
+                return@Canvas
+            }
             drawFrameBase(geo, mirrored = false)
             drawFrameBase(geo, mirrored = true)
         }
         // 3) Relleno de velocidad y rpm: solo cuando se mueve la aguja.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
+            if (lux) {
+                drawLuxGaugeFill(geo, mirrored = false, fraction = speed, look = speedLook(speed))
+                drawLuxGaugeFill(geo, mirrored = true, fraction = rpm, look = rpmLook(rpm))
+                return@Canvas
+            }
             // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
             drawFrameFill(geo, mirrored = false, fraction = speed, look = speedLook(speed))
             // rpm: mismo formato que la velocidad; el tono del metal cambia con el régimen.
@@ -402,6 +414,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
             // Con las dos barras vacías (parado y motor apagado) no se lee la fase: no se repinta nada.
+            if (lux) return@Canvas
             val s = speed; val r = rpm
             if (s > 0f) drawFrameShimmer(geo, mirrored = false, fraction = s, phase = phase)
             if (r > 0f) drawFrameShimmer(geo, mirrored = true, fraction = r, phase = (phase + 0.5f) % 1f)
@@ -409,6 +422,20 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // 5) Marcas, bisel cromado, cifras y barras pequeñas: casi fijo.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
+            if (lux) {
+                drawLuxTicks(geo, mirrored = false, majors = SPEED_FRACTIONS)
+                drawLuxTicks(geo, mirrored = true, majors = RPM_FRACTIONS)
+                val sMask = speedEngraved
+                SPEED_MARKS.forEachIndexed { i, v ->
+                    if (i > 0 && i < SPEED_MARKS.lastIndex) drawLuxMark(geo, measurer, "$v", SPEED_FRACTIONS[i], false, luxScaleStyle, sMask and (1 shl i) != 0, false)
+                }
+                val rMask = rpmEngraved
+                (1..7).forEach { k ->
+                    drawLuxMark(geo, measurer, "$k", RPM_FRACTIONS[k], true, luxScaleStyle, rMask and (1 shl k) != 0, RPM_FRACTIONS[k] >= LUX_RPM_RED)
+                }
+                drawMiniBar(geo, measurer, fuelLevel, listOf("1", "1/2", "0"), mirrored = false, smallStyle)
+                return@Canvas
+            }
             drawFrameTop(geo, mirrored = false, look = SpeedMetal, marks = SPEED_FRACTIONS)
             drawFrameTop(geo, mirrored = true, look = RpmMetal, marks = RPM_FRACTIONS)
 
@@ -620,6 +647,9 @@ private class GeoPx(val w: Float, val h: Float, val y0: Float, val y1: Float, va
     private val left by lazy(LazyThreadSafetyMode.NONE) { FramePaths(this, false) }
     private val right by lazy(LazyThreadSafetyMode.NONE) { FramePaths(this, true) }
     fun frame(mirrored: Boolean) = if (mirrored) right else left
+    private val luxLeft by lazy(LazyThreadSafetyMode.NONE) { LuxGaugePaths(this, false) }
+    private val luxRight by lazy(LazyThreadSafetyMode.NONE) { LuxGaugePaths(this, true) }
+    fun lux(mirrored: Boolean) = if (mirrored) luxRight else luxLeft
 }
 
 /** Polígono con las esquinas redondeadas. */
@@ -2064,4 +2094,142 @@ private fun LuxChip(caption: String, value: String, unit: String, warn: Boolean,
 private fun luxGold(): Color = when {
     DriveModes.current == com.cockpitf30.ui.theme.DriveMode.NORMAL -> Color(0xFFE2A855)
     else -> DriveModes.darkPalette.copperLight
+}
+
+
+// ------------------------------------------------------------------ cuadro iDrive Lux
+
+/*
+ * Marcadores del estilo iDrive Lux, a partir de la imagen del usuario pero más angulosos: la misma
+ * silueta en chevron con vértice vivo, cortada en franjas finas. De fuera adentro: cifras, rayas,
+ * un filo cromado estrecho, la pista oscura (grafito con su relleno oro → cobre que sube desde
+ * abajo y derrama luz hacia el centro) y un filete interior. Los extremos van en bisel, no rectos.
+ * Fracción → altura igual que el estilo Athoox (y = y1 − (y1 − y0)·f), así marcas y cifras casan.
+ */
+private const val LUX_LABEL_T = 0.17f
+private const val LUX_TICK_T0 = 0.38f
+private const val LUX_RIM_T0 = 0.47f
+private const val LUX_RIM_T1 = 0.54f
+private const val LUX_TRACK_T0 = 0.57f
+private const val LUX_TRACK_T1 = 0.92f
+private const val LUX_INNER_T = 0.95f
+/** Zona roja de las rpm (diésel): desde 4.500. */
+private const val LUX_RPM_RED = 4500f / RPM_MAX
+
+private class LuxGaugePaths(val g: GeoPx, val mirrored: Boolean) {
+    fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
+    /** Bisel de los extremos: la arista interior se adelanta este tanto en vertical. */
+    val slant = g.dp(18f)
+
+    /** Franja entre las fracciones [t0] y [t1] del ancho, de [yTop] a [yBot], con extremos en bisel. */
+    fun strip(into: Path, t0: Float, t1: Float, yTop: Float, yBot: Float, bevelTop: Boolean = true, bevelBot: Boolean = true): Path {
+        into.rewind()
+        val k = (t1 - t0)
+        val topIn = if (bevelTop) (yTop + slant * k / 0.35f).coerceAtMost(yBot) else yTop
+        val botIn = if (bevelBot) (yBot - slant * k / 0.35f).coerceAtLeast(yTop) else yBot
+        var first = true
+        fun add(p: Offset) { if (first) { into.moveTo(p.x, p.y); first = false } else into.lineTo(p.x, p.y) }
+        add(o(g.edgeX(yBot, t0), yBot))
+        if (yTop < g.ym && yBot > g.ym) add(o(g.edgeX(g.ym, t0), g.ym))
+        add(o(g.edgeX(yTop, t0), yTop))
+        add(o(g.edgeX(topIn, t1), topIn))
+        if (topIn < g.ym && botIn > g.ym) add(o(g.edgeX(g.ym, t1), g.ym))
+        add(o(g.edgeX(botIn, t1), botIn))
+        into.close()
+        return into
+    }
+
+    fun line(t: Float, yTop: Float, yBot: Float) = Path().apply {
+        val a = o(g.edgeX(yBot, t), yBot); val v = o(g.edgeX(g.ym, t), g.ym); val b = o(g.edgeX(yTop, t), yTop)
+        moveTo(a.x, a.y); lineTo(v.x, v.y); lineTo(b.x, b.y)
+    }
+
+    val rim = strip(Path(), LUX_RIM_T0, LUX_RIM_T1, g.y0, g.y1)
+    val track = strip(Path(), LUX_TRACK_T0, LUX_TRACK_T1, g.y0 + g.dp(6f), g.y1 - g.dp(6f))
+    val rimLight = line((LUX_RIM_T0 + LUX_RIM_T1) / 2f, g.y0 + g.dp(4f), g.y1 - g.dp(4f))
+    val inner = line(LUX_INNER_T, g.y0 + g.dp(26f), g.y1 - g.dp(26f))
+    val fill = Path()
+    val spill = Path()
+    val red = Path()
+    val left = minOf(g.mirror(g.xv, mirrored), g.mirror(g.edgeX(g.y0, 1f), mirrored))
+    val right = maxOf(g.mirror(g.xv, mirrored), g.mirror(g.edgeX(g.y0, 1f), mirrored))
+}
+
+/** Pista vacía, filo cromado y zona roja: fijo (solo cambia con el modo). */
+private fun DrawScope.drawLuxGaugeBase(g: GeoPx, mirrored: Boolean, redFrom: Float?) {
+    val p = g.lux(mirrored)
+    // Pista de grafito con un reflejo frío arriba y más oscura abajo.
+    drawPath(p.track, Brush.verticalGradient(listOf(Color(0xFF1A2130), Color(0xFF0C1018), Color(0xFF07090E)), startY = g.y0, endY = g.y1))
+    drawPath(p.track, Color.White.copy(alpha = 0.10f), style = Stroke(g.dp(1f)))
+    // Filo cromado: plata fría, más clara arriba (la luz viene de arriba), con un hilo de luz.
+    drawPath(
+        p.rim,
+        if (Cockpit.Light) Brush.verticalGradient(
+            // De día, cromo oscuro (grafito → acero) para que el filo se recorte sobre el perla.
+            0f to Color(0xFF8A94A2), 0.25f to Color(0xFF3B4350), 0.5f to Color(0xFF7C8796), 0.75f to Color(0xFF2B323C), 1f to Color(0xFF66707E),
+            startY = g.y0, endY = g.y1,
+        ) else Brush.verticalGradient(
+            0f to Color(0xFFF2F5F9), 0.25f to Color(0xFFAEB7C3), 0.5f to Color(0xFFE3E8EE), 0.75f to Color(0xFF7D8794), 1f to Color(0xFFC9D0D9),
+            startY = g.y0, endY = g.y1,
+        ),
+    )
+    drawPath(p.rimLight, Color.White.copy(alpha = 0.75f), style = Stroke(g.dp(1f)))
+    drawPath(p.inner, Color.White.copy(alpha = 0.16f), style = Stroke(g.dp(1.2f)))
+    // Zona roja en el filo, de [redFrom] al final.
+    if (redFrom != null) {
+        val yTop = g.y0; val yBot = g.y1 - (g.y1 - g.y0) * redFrom
+        p.strip(p.red, LUX_TICK_T0 + 0.02f, LUX_RIM_T0 - 0.005f, yTop, yBot, bevelTop = true, bevelBot = false)
+        drawPath(p.red, Brush.verticalGradient(listOf(Color(0xFFFF3B30), Color(0xFFFF3B30).copy(alpha = 0.35f)), startY = yTop, endY = yBot))
+    }
+}
+
+/** Relleno oro → cobre desde abajo hasta [fraction], con la punta encendida y luz hacia dentro. */
+private fun DrawScope.drawLuxGaugeFill(g: GeoPx, mirrored: Boolean, fraction: Float, look: MetalLook) {
+    if (fraction <= 0.003f) return
+    val p = g.lux(mirrored)
+    val top = (g.y1 - g.dp(6f)) - ((g.y1 - g.dp(6f)) - (g.y0 + g.dp(6f))) * fraction.coerceIn(0f, 1f)
+    val bot = g.y1 - g.dp(6f)
+    p.strip(p.fill, LUX_TRACK_T0 + 0.02f, LUX_TRACK_T1 - 0.02f, top, bot, bevelTop = false, bevelBot = true)
+    drawPath(p.fill, Brush.verticalGradient(listOf(look.bright, look.mid, look.dark), startY = top, endY = bot))
+    // Brillo cilíndrico: franja clara en el tercio exterior.
+    p.strip(p.spill, LUX_TRACK_T0 + 0.05f, LUX_TRACK_T0 + 0.13f, top, bot, bevelTop = false, bevelBot = true)
+    drawPath(p.spill, Color.White.copy(alpha = 0.22f))
+    // Luz que se derrama hacia el centro del cuadro.
+    p.strip(p.spill, LUX_TRACK_T1, 1.30f, top, bot, bevelTop = false, bevelBot = true)
+    val x0 = g.mirror(g.edgeX(g.ym, LUX_TRACK_T1), mirrored); val x1 = g.mirror(g.edgeX(g.ym, 1.30f), mirrored)
+    drawPath(p.spill, Brush.horizontalGradient(listOf(look.light.copy(alpha = 0.26f), Color.Transparent), startX = x0, endX = x1))
+    // Punta encendida: arista blanca y halo.
+    val a = Offset(g.mirror(g.edgeX(top, LUX_TRACK_T0), mirrored), top)
+    val b = Offset(g.mirror(g.edgeX(top, LUX_TRACK_T1), mirrored), top)
+    drawLine(look.light.copy(alpha = 0.45f), a, b, g.dp(9f), StrokeCap.Butt, blendMode = BlendMode.Plus)
+    drawLine(look.tip, a, b, g.dp(2.5f))
+}
+
+/** Rayas de la escala junto al filo: largas en cada cifra y cortas entre medias. */
+private fun DrawScope.drawLuxTicks(g: GeoPx, mirrored: Boolean, majors: List<Float>) {
+    val c = if (Cockpit.Light) Color(0xFF2A3240) else Color(0xFFC9D0D9)
+    for (i in majors.indices) {
+        val y = g.y1 - (g.y1 - g.y0) * majors[i]
+        drawLine(c.copy(alpha = 0.85f), Offset(g.mirror(g.edgeX(y, LUX_TICK_T0), mirrored), y), Offset(g.mirror(g.edgeX(y, LUX_RIM_T0), mirrored), y), g.dp(2f))
+        if (i < majors.lastIndex) {
+            val ym = g.y1 - (g.y1 - g.y0) * (majors[i] + majors[i + 1]) / 2f
+            drawLine(c.copy(alpha = 0.45f), Offset(g.mirror(g.edgeX(ym, LUX_TICK_T0 + 0.05f), mirrored), ym), Offset(g.mirror(g.edgeX(ym, LUX_RIM_T0), mirrored), ym), g.dp(1.3f))
+        }
+    }
+}
+
+/** Cifra de la escala por fuera del filo: plata; oro cuando el relleno ya la ha pasado; roja en la zona roja. */
+private fun DrawScope.drawLuxMark(g: GeoPx, tm: TextMeasurer, text: String, fraction: Float, mirrored: Boolean, style: TextStyle, reached: Boolean, red: Boolean) {
+    val label = tm.measure(text, style)
+    val y = g.y1 - (g.y1 - g.y0) * fraction
+    val cy = y.coerceAtLeast(g.y0 + g.dp(3f) + label.size.height / 2f)
+    val cx = g.mirror(g.edgeX(cy, LUX_LABEL_T), mirrored)
+    // Las cifras van sobre el fondo de la pantalla (perla de día): de día, tinta oscura y oro tostado.
+    val day = Cockpit.Light
+    val color = when {
+        red -> if (day) Color(0xFFD62A1E) else Color(0xFFFF5A4E)
+        reached -> if (day) Cockpit.Copper else luxGold()
+        else -> if (day) Color(0xFF3A4352) else Color(0xFFB9C2CE)
+    }
+    drawText(label, color = color, topLeft = Offset(cx - label.size.width / 2f, cy - label.size.height / 2f), shadow = if (day) null else LabelShadow)
 }

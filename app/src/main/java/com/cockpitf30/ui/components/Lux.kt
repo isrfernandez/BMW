@@ -465,8 +465,8 @@ fun LuxSideContent(item: SideItem, lit: Boolean, focused: Boolean, modifier: Mod
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (item.art == SideArt.HOME) {
-                // Gira solo en el Inicio (activo); en las demás pantallas, quieto: coste cero.
-                LuxCrystal(Modifier.size(58.dp), spin = active, glow = if (active) 1f else 0.6f)
+                // Logo de Athoox animado solo en el Inicio (activo); en las demás pantallas, quieto.
+                LuxAthooxLogo(Modifier.size(62.dp), animate = active)
             } else {
                 Canvas(Modifier.size(34.dp)) { luxIcon(item.art, color) }
                 Spacer(Modifier.height(8.dp))
@@ -611,6 +611,87 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
                 }
                 else -> Unit
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ logo de Athoox animado
+
+/**
+ * Logo de Athoox animado para el botón Home del estilo Lux (en lugar del poliedro): el metal del
+ * logo, su resplandor del color del modo respirando despacio, un barrido de luz diagonal que
+ * recorre el metal cada pocos segundos (recortado a la silueta) y una chispa que da la vuelta a la
+ * órbita del logo. Solo se anima si [animate] (Home activo) y con la app delante; si no, queda fijo.
+ */
+@Composable
+fun LuxAthooxLogo(modifier: Modifier = Modifier, animate: Boolean = true) {
+    val clock = remember { mutableFloatStateOf(0f) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val life by lifecycle.currentStateFlow.collectAsState()
+    val resumed = life.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    if (animate && resumed) LaunchedEffect(Unit) {
+        val t0 = android.os.SystemClock.uptimeMillis() - (clock.floatValue * 1000f).toLong()
+        while (true) {
+            kotlinx.coroutines.delay(40)
+            clock.floatValue = ((android.os.SystemClock.uptimeMillis() - t0) % 600_000L) / 1000f
+        }
+    }
+    val light = Cockpit.Light
+    val glowTint = if (light) Cockpit.Blue else Cockpit.BlueLight
+    val glowPainter = cachedPainter(com.cockpitf30.R.drawable.athoox_logo_glow)
+    val bodyPainter = cachedPainter(com.cockpitf30.R.drawable.athoox_logo_body)
+    Box(modifier) {
+        // Halo detrás, que respira (3,6 s).
+        Canvas(Modifier.matchParentSize()) {
+            val t = clock.floatValue
+            val breathe = 0.5f + 0.5f * sin(t * (2f * Math.PI.toFloat() / 3.6f))
+            val c = Offset(size.width / 2, size.height * 0.55f)
+            val r = size.minDimension * (0.55f + 0.05f * breathe)
+            drawCircle(Brush.radialGradient(listOf(glowTint.copy(alpha = 0.18f + 0.18f * breathe), Color.Transparent), c, r), r, c)
+        }
+        // Resplandor del logo teñido del color del modo, latiendo con el halo.
+        androidx.compose.foundation.Image(
+            glowPainter, null, Modifier.matchParentSize().graphicsLayer {
+                alpha = 0.55f + 0.45f * (0.5f + 0.5f * sin(clock.floatValue * (2f * Math.PI.toFloat() / 3.6f)))
+            },
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(glowTint, BlendMode.SrcIn),
+        )
+        // Metal del logo con el barrido de luz recortado a su silueta (capa propia, pequeña).
+        Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            androidx.compose.foundation.Image(bodyPainter, null, Modifier.matchParentSize())
+            Canvas(Modifier.matchParentSize()) {
+                val t = clock.floatValue
+                val cycle = 4.2f
+                val k = (t % cycle) / 1.3f // barrido de 1,3 s y pausa hasta completar el ciclo
+                if (k < 1f) {
+                    val w = size.width; val h = size.height
+                    val x = -w * 0.4f + k * w * 1.8f
+                    drawRect(
+                        Brush.linearGradient(
+                            listOf(Color.Transparent, Color.White.copy(alpha = 0.85f), Color.Transparent),
+                            Offset(x - w * 0.18f, 0f), Offset(x + w * 0.18f, h * 0.35f),
+                        ),
+                        blendMode = BlendMode.SrcAtop,
+                    )
+                }
+            }
+        }
+        // Chispa en la órbita (elipse inclinada como el anillo del logo), 2,8 s por vuelta.
+        Canvas(Modifier.matchParentSize()) {
+            val t = clock.floatValue
+            val a = t * (2f * Math.PI.toFloat() / 2.8f)
+            val cx = size.width * 0.52f; val cy = size.height * 0.52f
+            val rx = size.width * 0.42f; val ry = size.height * 0.15f
+            val tilt = Math.toRadians(-20.0)
+            val ex = rx * cos(a); val ey = ry * sin(a)
+            val x = cx + ex * cos(tilt).toFloat() - ey * sin(tilt).toFloat()
+            val y = cy + ex * sin(tilt).toFloat() + ey * cos(tilt).toFloat()
+            val front = sin(a) > 0f
+            val alpha = if (front) 1f else 0.25f
+            val p = Offset(x, y)
+            val gold = Color(0xFFFFC27A)
+            drawCircle(Brush.radialGradient(listOf(gold.copy(alpha = 0.8f * alpha), Color.Transparent), p, size.minDimension * 0.12f), size.minDimension * 0.12f, p, blendMode = BlendMode.Plus)
+            drawCircle(Color.White.copy(alpha = alpha), size.minDimension * 0.022f, p)
         }
     }
 }
