@@ -113,11 +113,11 @@ object LinesConv {
 
         // ----- Temas nuevos -----
         "story" to listOf(
-            "Va una batallita: dicen que el primer viaje largo en coche lo hizo Bertha Benz en mil ochocientos ochenta y ocho, sin avisar a su marido, y de paso inventó las pastillas de freno por el camino. Ciento y pico kilómetros con un motor de un caballo. Con lo que tú llevas debajo del capó, habrías llegado a la Luna.",
-            "Te cuento una: un hombre llevaba veinte años conduciendo la misma carretera al trabajo. Un día tomó el desvío que nunca tomaba, solo por curiosidad. Encontró un mirador precioso que no sabía que existía a diez minutos de su casa. Moraleja: de vez en cuando, toma el desvío.",
-            "Historia breve: en los años sesenta, un piloto perdió una carrera por parar a ayudar a un rival accidentado. No ganó el trofeo, pero esa foto es más famosa que cualquier podio. A veces se gana perdiendo.",
-            "Había una vez un GPS que presumía de saberlo todo. Un día mandó a un camión por un callejón sin salida. El camionero, sabio, apagó el GPS y preguntó a un vecino. Llegó antes. Fin. No te fíes solo de las pantallas.",
-            "Dicen que Enzo Ferrari decía que el coche más bonito es el que aún no has construido. Yo diría que el mejor viaje es el que aún no has hecho. Y ese lo tienes siempre por delante.",
+            "Va una batallita: el primer viaje largo en coche lo hizo Bertha Benz en mil ochocientos ochenta y ocho, sin avisar a su marido. Cien kilómetros con un motor de un caballo. Tú, con este, habrías llegado a la Luna.",
+            "Te cuento una: un hombre llevaba veinte años yendo al trabajo por la misma carretera. Un día tomó el desvío que nunca tomaba y encontró un mirador precioso a diez minutos de casa. De vez en cuando, toma el desvío.",
+            "Historia breve: en los sesenta, un piloto perdió una carrera por parar a ayudar a un rival accidentado. No ganó el trofeo, pero esa foto es más famosa que cualquier podio. A veces se gana perdiendo.",
+            "Había una vez un GPS que presumía de saberlo todo. Mandó a un camión por un callejón sin salida. El camionero apagó el GPS, preguntó a un vecino y llegó antes. No te fíes solo de las pantallas.",
+            "Decía Enzo Ferrari que el coche más bonito es el que aún no has construido. Yo diría que el mejor viaje es el que aún no has hecho. Y ese lo tienes siempre por delante.",
         ),
         "games" to listOf(
             "Venga, jugamos. Te pongo una adivinanza: di, adivinanza. O prefieres que te haga preguntas, di, pregúntame algo.",

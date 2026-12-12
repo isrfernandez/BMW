@@ -725,7 +725,7 @@ object VoiceCommands {
         "autonomia", "consumo", "velocidad", "radar", "kilometros", "giro", "llegada", "llego", "llegamos", "emisora", "aparcad")
 
     /** Charla sobre él mismo o la vida que tiene respuesta propia aunque suene a pregunta general. */
-    private val OWN_TOPICS = setOf("creator", "whoareyou", "age", "alive", "feelings", "where", "sleep", "life", "rivals", "dream", "fear", "secret", "smart", "fact", "riddle", "saying")
+    private val OWN_TOPICS = setOf("creator", "whoareyou", "age", "alive", "feelings", "where", "sleep", "life", "rivals", "dream", "fear", "secret", "smart", "fact", "riddle", "saying", "story", "games", "musictalk", "season", "tonguetwister")
 
     private val PERSONAL_WORDS = setOf(
         "me", "mi", "mis", "nos", "nuestro", "nuestra", "tengo", "llevo", "voy", "vamos", "estoy", "estamos", "queda", "quedan",
@@ -780,13 +780,13 @@ object VoiceCommands {
                 "veo veo", "piedra papel tijera", "echamos una partida") -> "games"
             h("un trabalenguas", "trabalenguas", "dime un trabalenguas") -> "tonguetwister"
             h("feliz navidad", "felices fiestas", "feliz ano", "feliz ano nuevo", "feliz anno", "felices pascuas",
-                "feliz cumpleanos", "es mi cumpleanos", "hoy es mi cumpleanos", "felicidades") -> "holiday"
+                "feliz cumpleanos", "es mi cumpleanos", "hoy es mi cumpleanos") -> "holiday"
             h("recomiendame musica", "que musica me pongo", "que pongo de musica", "aconsejame musica", "que escucho",
                 "que cancion pongo", "que musica pongo", "recomiendame una cancion") -> "musictalk"
             h("tu estacion favorita", "que estacion te gusta", "que estacion prefieres", "te gusta el verano",
                 "te gusta el invierno", "te gusta el otono", "te gusta la primavera", "estacion del ano favorita") -> "season"
             h("te repites", "siempre dices lo mismo", "eres muy repetitivo", "siempre la misma frase", "ya me lo has dicho", "eres monotono") -> "boringrobot"
-            h("donde estamos", "por donde vamos", "donde nos encontramos", "en que punto estamos") -> "whereweare"
+            h("donde estamos", "donde nos encontramos", "en que punto estamos") -> "whereweare"
             h("adivinanza", "acertijo", "adivina adivinanza") -> "riddle"
             h("refran", "refranes", "dicho popular", "frase celebre", "una cita", "una frase bonita", "frase motivadora", "frase del dia") -> "saying"
             h("preguntame algo", "hazme una pregunta", "pregunta algo", "preguntame lo que quieras", "preguntame tu") -> "question"

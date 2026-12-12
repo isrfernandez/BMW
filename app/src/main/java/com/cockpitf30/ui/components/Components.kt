@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import com.cockpitf30.ui.theme.Cockpit
 import com.cockpitf30.ui.theme.numeric
@@ -222,9 +223,11 @@ fun TopBar(title: String, modifier: Modifier = Modifier, trailing: @Composable (
 
 /**
  * Texto que se encoge para caber entero (nombres largos de gasolinera, radar, sitios…) en vez de
- * cortarse con puntos suspensivos y que «no se vea». Prueba tamaños cada vez menores hasta [minScale]
- * del original; si ni así cabe, termina con puntos suspensivos (nunca se queda oculto). Para una o
- * dos líneas. Barato: solo mide (no hay efectos de GPU).
+ * cortarse con puntos suspensivos y que «no se vea». Prueba tamaños cada vez menores hasta [minSp]
+ * (nunca por debajo, que es la talla mínima legible conduciendo de DESIGN.md); si ni así cabe,
+ * termina con puntos suspensivos (nunca se queda oculto). Para una o dos líneas. Barato: solo mide
+ * (no hay efectos de GPU). Mientras busca el tamaño no dibuja, así que al aparecer ya está a su talla
+ * final (un breve retardo, no un salto de tamaño a la vista).
  */
 @Composable
 fun FitText(
@@ -233,9 +236,11 @@ fun FitText(
     style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge,
     color: Color = Color.Unspecified,
     maxLines: Int = 1,
-    minScale: Float = 0.62f,
+    minSp: androidx.compose.ui.unit.TextUnit = 15.sp,
 ) {
     val base = style.fontSize
+    // Escala mínima: la que deja la letra justo en [minSp]. Si el estilo no fija tamaño, un 62 %.
+    val minScale = if (base.isSp && base.value > 0f) (minSp.value / base.value).coerceIn(0.3f, 1f) else 0.62f
     var scale by remember(text, maxLines) { mutableStateOf(1f) }
     var ready by remember(text, maxLines) { mutableStateOf(false) }
     Text(

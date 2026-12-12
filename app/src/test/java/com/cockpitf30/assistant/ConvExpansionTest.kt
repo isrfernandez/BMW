@@ -18,6 +18,8 @@ class ConvExpansionTest {
         assertEquals(Command.Chat("holiday"), p("feliz navidad"))
         assertEquals(Command.Chat("holiday"), p("hoy es mi cumpleaños"))
         assertEquals(Command.Chat("musictalk"), p("recomiéndame música"))
+        assertEquals(Command.Chat("musictalk"), p("¿qué pongo de música?"))
+        assertEquals(Command.Chat("story"), p("cuéntame una anécdota"))
         assertEquals(Command.Chat("season"), p("¿te gusta el verano?"))
         assertEquals(Command.Chat("boringrobot"), p("siempre dices lo mismo"))
         assertEquals(Command.Chat("whereweare"), p("¿dónde estamos?"))
