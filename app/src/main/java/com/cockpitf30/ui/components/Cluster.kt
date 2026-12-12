@@ -411,6 +411,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // 5) Marcas, bisel cromado, cifras y barras pequeñas: casi fijo.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
+            if (geo.soft > 0f) drawLuxPanelInset(geo)
             drawFrameTop(geo, mirrored = false, look = SpeedMetal, marks = SPEED_FRACTIONS)
             drawFrameTop(geo, mirrored = true, look = RpmMetal, marks = RPM_FRACTIONS)
 
@@ -614,6 +615,8 @@ private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
 private const val LUX_BAND_MID = 1.06f
 private const val LUX_BAND_END = 0.80f
+/** iDrive Lux: franja algo más fina que la de Athoox. */
+private const val LUX_BAND_SCALE = 0.84f
 
 private class GeoPx(
     val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
@@ -627,10 +630,10 @@ private class GeoPx(
      * iDrive 8.5). A media altura mide [band], así que el panel central queda donde estaba.
      */
     fun bandAt(y: Float) =
-        if (soft > 0f) band * (LUX_BAND_MID - (LUX_BAND_MID - LUX_BAND_END) * bend(y).coerceAtMost(1.2f))
+        if (soft > 0f) band * LUX_BAND_SCALE * (LUX_BAND_MID - (LUX_BAND_MID - LUX_BAND_END) * bend(y).coerceAtMost(1.2f))
         else band * (1f + BAND_TAPER * (ym - y) / half)
     /** Ancho máximo de la franja (para el grosor de los trazos del perfil metálico). */
-    val bandMax get() = if (soft > 0f) band * LUX_BAND_MID else bandAt(y0 - band)
+    val bandMax get() = if (soft > 0f) band * LUX_BAND_SCALE * LUX_BAND_MID else bandAt(y0 - band)
     /** x a la altura [y] de la línea que va a la fracción [t] del ancho de la franja (0 = fuera, 1 = dentro), más [extra]. */
     fun edgeX(y: Float, t: Float, extra: Float = 0f) = chevronX(y, bandAt(y) * t + extra)
     val half = (y1 - y0) / 2
@@ -1409,8 +1412,12 @@ private val SteelMetal: MetalLook get() = when (DriveModes.current) {
  * metal curvada: filo brillante, banda clara, zona oscura y reflejo suave cerca del interior.
  */
 private fun luxMetalShade(look: MetalLook, t: Float): Color {
-    val deep = androidx.compose.ui.graphics.lerp(look.mid, look.dark, 0.55f)
-    val stops = listOf(0f to look.mid, 0.16f to look.bright, 0.42f to look.mid, 1f to deep)
+    // Volumen de tubo pulido: filo oscuro fuera, brillo alto, cuerpo y sombra hacia dentro.
+    val deep = androidx.compose.ui.graphics.lerp(look.mid, look.dark, 0.75f)
+    val stops = listOf(
+        0f to look.dark, 0.08f to look.mid, 0.2f to look.bright, 0.3f to look.tip, 0.42f to look.bright,
+        0.66f to look.mid, 0.9f to deep, 1f to look.dark,
+    )
     for (i in 1 until stops.size) {
         val (t1, c1) = stops[i]
         if (t <= t1) {
@@ -1660,6 +1667,32 @@ private fun DrawScope.drawFrameShimmer(g: GeoPx, mirrored: Boolean, fraction: Fl
  * desde el borde de fuera, luz rasante en el de dentro, sombra que la franja proyecta sobre el
  * panel y un filo cromado fino en el borde interior. Solo trazos (sin desenfoques: GPU débil).
  */
+/**
+ * iDrive Lux: la pantalla central hundida un plano por debajo de las franjas. Sombra interior por
+ * todo el borde (más fuerte arriba, donde el borde tapa la luz) y labio de cristal: arista oscura
+ * arriba y filo de luz abajo. Solo trazos y degradados lineales.
+ */
+private fun DrawScope.drawLuxPanelInset(g: GeoPx) {
+    val (panel, box, _) = panelShape(g)
+    val day = Cockpit.Light
+    val k = if (day) 0.6f else 1f
+    clipPath(panel) {
+        for (i in 1..10) drawPath(panel, Color.Black.copy(alpha = 0.05f * k), style = Stroke(g.dp(6f * i)))
+        drawRect(
+            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f * k), 0.22f to Color.Transparent, startY = box.top, endY = box.bottom),
+            box.topLeft, box.size,
+        )
+    }
+    drawPath(
+        panel,
+        Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.8f), 0.5f to Color.Black.copy(alpha = 0.35f), 0.92f to Color.White.copy(alpha = 0.10f), 1f to Color.White.copy(alpha = 0.35f),
+            startY = box.top, endY = box.bottom,
+        ),
+        style = Stroke(g.dp(2.5f)),
+    )
+}
+
 private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
     val day = Cockpit.Light
     clipPath(f.full) {
@@ -1668,7 +1701,7 @@ private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
     }
     clipPath(f.full, ClipOp.Difference) {
         val k = if (day) 0.6f else 1f
-        for (i in 1..8) drawPath(f.inner, Color.Black.copy(alpha = 0.05f * k), style = Stroke(g.dp(5f * i)))
+        for (i in 1..10) drawPath(f.inner, Color.Black.copy(alpha = 0.07f * k), style = Stroke(g.dp(5f * i)))
     }
     drawPath(
         f.inner,
@@ -1700,7 +1733,8 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     ticks.forEach { fr ->
         val y = g.y1 - (g.y1 - g.y0) * fr
         val major = fr in marks
-        val len = g.bandAt(y) * if (major) 0.26f else 0.14f
+        // En Lux la franja es más fina: rayas más cortas para que no toquen las cifras.
+        val len = g.bandAt(y) * if (g.soft > 0f) (if (major) 0.15f else 0.09f) else if (major) 0.26f else 0.14f
         val a = o(g.chevronX(y, g.dp(3f)), y); val b = o(g.chevronX(y, len), y)
         drawLine(Color.Black.copy(alpha = 0.45f), a + Offset(0f, g.dp(1.5f)), b + Offset(0f, g.dp(1.5f)), g.dp(2f))
         drawLine(Color.White.copy(alpha = if (major) 0.85f else 0.5f), a, b, g.dp(if (major) 2f else 1.4f))
@@ -1774,7 +1808,7 @@ private fun DrawScope.drawMark(
     // La cifra va centrada en la altura de su marca (el 1 en la raya de 1000 rpm), a la derecha
     // de la raya. Solo la de arriba del todo baja lo justo para no salirse de la franja.
     val cy = y.coerceAtLeast(g.y0 + g.dp(3f) + label.size.height / 2f)
-    val cx = g.edgeX(cy, 0.60f)
+    val cx = g.edgeX(cy, if (g.soft > 0f) 0.63f else 0.60f)
     val center = g.mirror(cx, mirrored)
     val topLeft = Offset(center - label.size.width / 2f, cy - label.size.height / 2f)
     if (engraved) drawText(label, color = look.dark.copy(alpha = 0.92f), topLeft = topLeft, shadow = EngraveLight)
