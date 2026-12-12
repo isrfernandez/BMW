@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -605,7 +606,7 @@ private class Geometry(val width: Dp, val height: Dp) {
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
 private fun softness() = if (DriveModes.idriveStyle) LUX_SOFT else 0f
-private const val LUX_SOFT = 0.62f
+private const val LUX_SOFT = 0.30f
 
 private class GeoPx(
     val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
@@ -1626,6 +1627,36 @@ private fun DrawScope.drawFrameShimmer(g: GeoPx, mirrored: Boolean, fraction: Fl
 }
 
 /** Marcas de escala grabadas en la franja y bisel cromado por fuera. */
+/**
+ * iDrive Lux: profundidad de la franja, como un canal pulido hundido bajo el bisel. Sombra interior
+ * desde el borde de fuera, luz rasante en el de dentro, sombra que la franja proyecta sobre el
+ * panel y un filo cromado fino en el borde interior. Solo trazos (sin desenfoques: GPU débil).
+ */
+private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
+    val day = Cockpit.Light
+    clipPath(f.full) {
+        drawPath(f.outer, Color.Black.copy(alpha = 0.10f), style = Stroke(g.dp(30f)))
+        drawPath(f.outer, Color.Black.copy(alpha = 0.14f), style = Stroke(g.dp(16f)))
+        drawPath(f.outer, Color.Black.copy(alpha = 0.22f), style = Stroke(g.dp(6f)))
+        drawPath(f.inner, Color.White.copy(alpha = 0.08f), style = Stroke(g.dp(12f)))
+    }
+    clipPath(f.full, ClipOp.Difference) {
+        val k = if (day) 0.6f else 1f
+        drawPath(f.inner, Color.Black.copy(alpha = 0.10f * k), style = Stroke(g.dp(40f)))
+        drawPath(f.inner, Color.Black.copy(alpha = 0.14f * k), style = Stroke(g.dp(20f)))
+        drawPath(f.inner, Color.Black.copy(alpha = 0.22f * k), style = Stroke(g.dp(7f)))
+    }
+    drawPath(
+        f.inner,
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.85f), 0.35f to Color(0xFF9AA6B4).copy(alpha = 0.6f), 0.5f to Color.White.copy(alpha = 0.95f),
+            0.7f to Color(0xFF8592A1).copy(alpha = 0.55f), 1f to Color(0xFFC9D2DC).copy(alpha = 0.7f),
+            startY = g.y0, endY = g.y1,
+        ),
+        style = Stroke(g.dp(2.2f), join = StrokeJoin.Round),
+    )
+}
+
 private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
     val f = g.frame(mirrored)
     // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
@@ -1635,6 +1666,7 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     )
     drawPath(f.full, ends)
     drawPath(f.rim, ends)
+    if (g.soft > 0f) drawLuxDepth(g, f)
     fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
     // Marcas de escala grabadas en la franja: largas en cada cifra, cortas a mitad de camino.
     val ticks = marks + marks.zipWithNext { a, b -> (a + b) / 2 }
