@@ -1027,7 +1027,8 @@ private const val VIDEO_FADE_MS = 1000
 private val VIDEO_NIGHT_BG = Color(0xFF121316)
 private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
 /**
- * athoox_core_lux.mp4 (iDrive Lux): el poliedro de Israel (poliedro_organico_loop, 1920×720, 5 s)
+ * athoox_core_lux.mp4 (iDrive Lux): el poliedro de Israel (poliedro_organico_loop, 1920×720, 5 s;
+ * 1.0.85: bucle sin salto, último segundo fundido con el primero → 4 s)
  * reducido a 1280×480 y centrado en una franja de 1920×480 de su color de fondo, con los lados
  * fundidos; así el cristal cabe en el anillo como el de siempre. H.264 Main 3.1, sin B, ~2,1 Mb/s.
  */
