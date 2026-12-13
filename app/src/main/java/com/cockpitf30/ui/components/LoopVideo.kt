@@ -53,6 +53,7 @@ internal object SharedLoop {
         val owners = HashSet<Any>()
         /** Parado unos segundos entre vuelta y vuelta (ver [pauseMs] en [LoopVideo]). */
         var holding = false
+        var retries = 0
         val endHold = Runnable { holding = false; update() }
         val releaseIdle = Runnable { if (owners.isEmpty()) release() }
         fun update() { player.playWhenReady = !holding && wants.values.any { it } }
@@ -74,6 +75,18 @@ internal object SharedLoop {
                     prepare()
                 },
         ).also { e ->
+            // 1.0.83: si el decodificador falla (en la radio el vídeo de noche con «Vídeo ligero» no
+            // salía), se apunta para Diagnóstico y se vuelve a preparar, hasta 3 veces seguidas.
+            e.player.addListener(object : Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    val name = runCatching { ctx.resources.getResourceEntryName(id) }.getOrDefault(id.toString())
+                    note("$name: ${error.errorCodeName} ${error.cause?.message ?: error.message ?: ""}".take(160))
+                    if (e.retries >= 3) return
+                    e.retries++
+                    main.postDelayed({ if (entries[id] === e) { e.player.prepare(); e.update() } }, 600L * e.retries)
+                }
+                override fun onRenderedFirstFrame() { e.retries = 0 }
+            })
             // Con pausa: al acabar vuelve al fotograma 0 (enlaza con el último, así que no se nota
             // el salto), se queda quieto [pauseMs] y sigue.
             if (pauseMs > 0) e.player.addListener(object : Player.Listener {
@@ -89,7 +102,18 @@ internal object SharedLoop {
         }
     }
 
+    /** Últimos fallos del vídeo (los más recientes primero), para Diagnóstico. */
+    val errors = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    private fun note(msg: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("es", "ES")).format(java.util.Date())
+        android.util.Log.w("SharedLoop", msg)
+        errors.value = (listOf("$time $msg") + errors.value).take(5)
+    }
+
     fun join(ctx: Context, @RawRes id: Int, owner: Any, pauseMs: Long = 0): ExoPlayer {
+        // Los que ya no ve nadie se liberan al pedir otro (p. ej. el vídeo de día al pasar a noche):
+        // la radio tiene pocos decodificadores y el nuevo podría quedarse sin ninguno.
+        entries.filter { (k, v) -> k != id && v.owners.isEmpty() }.values.toList().forEach { main.removeCallbacks(it.releaseIdle); it.release() }
         val e = entry(ctx, id, pauseMs)
         e.owners += owner
         main.removeCallbacks(e.releaseIdle)
@@ -106,7 +130,11 @@ internal object SharedLoop {
             is android.view.SurfaceView -> player.clearVideoSurfaceView(view)
         }
         e.update()
-        if (e.owners.isEmpty()) main.postDelayed(e.releaseIdle, IDLE_RELEASE_MS)
+        if (e.owners.isEmpty()) {
+            // Sustituido por otro vídeo que ya se ve (día ⇄ noche, presentación → cuadro): fuera ya.
+            if (entries.values.any { it !== e && it.owners.isNotEmpty() }) e.release()
+            else main.postDelayed(e.releaseIdle, IDLE_RELEASE_MS)
+        }
     }
 
     fun attach(player: ExoPlayer, view: android.view.View) {

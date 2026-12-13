@@ -983,7 +983,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
                 .background(videoBg),
         ) {
-            androidx.compose.runtime.key(surface) { LoopVideo(
+            androidx.compose.runtime.key(surface, light) { LoopVideo(
                 if (light) R.raw.athoox_core_day else R.raw.athoox_core_night, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
                 modifier = Modifier.fillMaxSize(), focus = CORE_FOCUS,
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
