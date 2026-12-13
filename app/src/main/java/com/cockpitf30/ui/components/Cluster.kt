@@ -588,9 +588,10 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
     val statusHeight = 50.dp
     val frameBottom = height - statusHeight
     /** Margen exterior: las cifras van ya dentro de la franja, así que basta un respiro. */
-    val scaleWidth = 18.dp
-    /** Ancho de las barras laterales (antes 64 dp): caben dentro las cifras de la escala. */
-    val band = 100.dp
+    /** Cuadro anguloso: las cifras van fuera de la franja, así que hace falta sitio por fuera. */
+    val scaleWidth = if (lux) 66.dp else 18.dp
+    /** Ancho de las barras laterales (antes 64 dp). En el cuadro anguloso, franja fina de canal. */
+    val band = if (lux) 44.dp else 100.dp
     /** iDrive Lux: vértice más hundido (ángulo más pronunciado, como la imagen de referencia). */
     val cut = (frameBottom - frameTop) * if (lux) LUX_CUT else 0.24f
     val contentInset = scaleWidth + cut + band + 20.dp
@@ -614,10 +615,10 @@ private fun softness() = LUX_SOFT
 private const val LUX_SOFT = 0.035f
 private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
-private const val LUX_BAND_MID = 1.06f
-private const val LUX_BAND_END = 0.80f
+private const val LUX_BAND_MID = 1.12f
+private const val LUX_BAND_END = 0.82f
 /** iDrive Lux: franja algo más fina que la de Athoox. */
-private const val LUX_BAND_SCALE = 0.84f
+private const val LUX_BAND_SCALE = 1f
 
 private class GeoPx(
     val w: Float, val h: Float, val y0: Float, val y1: Float, val xv: Float, val cut: Float, val band: Float, val density: Float,
@@ -625,7 +626,7 @@ private class GeoPx(
 ) {
     val ym = (y0 + y1) / 2
     /** Bisel metálico claro por fuera de la franja: ancho en el lado y alto en las puntas. */
-    val rimSide = 16f * density
+    val rimSide = (if (soft > 0f) 7f else 16f) * density
     /**
      * Ancho de la franja a la altura [y]: más estrecha abajo y más ancha arriba (como el cuadro del
      * iDrive 8.5). A media altura mide [band], así que el panel central queda donde estaba.
@@ -1538,10 +1539,17 @@ private fun engravedMask(fractions: List<Float>, level: Float): Int {
 private fun DrawScope.drawFrameBase(g: GeoPx, mirrored: Boolean) {
     val f = g.frame(mirrored)
     fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
+    if (g.soft > 0f) {
+        // Sombra del marcador sobre el fondo: está en un plano por encima del panel.
+        translate(top = g.dp(5f)) {
+            for (i in 1..6) drawPath(f.rim, Color.Black.copy(alpha = 0.07f), style = Stroke(g.dp(5f * i), join = StrokeJoin.Round))
+            for (i in 1..6) drawPath(f.full, Color.Black.copy(alpha = 0.07f), style = Stroke(g.dp(5f * i), join = StrokeJoin.Round))
+        }
+    }
     drawRim(g, f)
-    drawPath(f.full, Color(0xFF111A24))
+    drawPath(f.full, if (g.soft > 0f) Color(0xFF0A0E14) else Color(0xFF111A24))
     clipPath(f.full) {
-        metal(f, SteelMetal, 0.72f)
+        metal(f, SteelMetal, if (g.soft > 0f) 0.32f else 0.72f)
         // Placa interior: un brillo suave y cálido en la parte baja, como luz sobre metal satinado.
         val glowY = g.ym + g.half * 0.38f
         val glowC = o(g.edgeX(glowY, 0.42f), glowY)
@@ -1711,8 +1719,9 @@ private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
             0.7f to Color(0xFF8592A1).copy(alpha = 0.55f), 1f to Color(0xFFC9D2DC).copy(alpha = 0.7f),
             startY = g.y0, endY = g.y1,
         ),
-        style = Stroke(g.dp(2.2f), join = StrokeJoin.Round),
+        style = Stroke(g.dp(4.5f), join = StrokeJoin.Round),
     )
+    drawPath(f.inner, Color.White.copy(alpha = 0.55f), style = Stroke(g.dp(1f), join = StrokeJoin.Round))
 }
 
 private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
@@ -1735,7 +1744,14 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
         val y = g.y1 - (g.y1 - g.y0) * fr
         val major = fr in marks
         // En Lux la franja es más fina: rayas más cortas para que no toquen las cifras.
-        val len = g.bandAt(y) * if (g.soft > 0f) (if (major) 0.15f else 0.09f) else if (major) 0.26f else 0.14f
+        val len = g.bandAt(y) * if (major) 0.26f else 0.14f
+        if (g.soft > 0f) {
+            // Rayas por fuera del filo cromado, hacia las cifras.
+            val l = g.dp(if (major) 12f else 6f)
+            val a0 = o(g.chevronX(y, -g.rimSide - g.dp(3f)), y); val b0 = o(g.chevronX(y, -g.rimSide - g.dp(3f) - l), y)
+            drawLine(if (Cockpit.Light) Color(0xFF3A4352).copy(alpha = if (major) 0.8f else 0.5f) else Color.White.copy(alpha = if (major) 0.7f else 0.35f), a0, b0, g.dp(if (major) 2f else 1.4f))
+            return@forEach
+        }
         val a = o(g.chevronX(y, g.dp(3f)), y); val b = o(g.chevronX(y, len), y)
         drawLine(Color.Black.copy(alpha = 0.45f), a + Offset(0f, g.dp(1.5f)), b + Offset(0f, g.dp(1.5f)), g.dp(2f))
         drawLine(Color.White.copy(alpha = if (major) 0.85f else 0.5f), a, b, g.dp(if (major) 2f else 1.4f))
@@ -1751,7 +1767,13 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     // empieza en la barra también en el lado reflejado).
     val fade = listOf(silver, Color.Transparent)
     if (g.soft > 0f) {
-        // iDrive Lux: brazos cromados arriba y abajo que abrazan el marcador y se funden en negro.
+        // Remates de las puntas: tapa cromada en bisel arriba y abajo (sin brazos: el marcador va solo).
+        listOf(g.y0, g.y1).forEach { y ->
+            val a = o(g.chevronX(y, -g.rimSide), y); val e = o(g.edgeX(y, 1f, g.dp(5f)), y)
+            drawLine(Color.Black.copy(alpha = 0.5f), a + Offset(0f, g.dp(1.5f)), e + Offset(0f, g.dp(1.5f)), g.dp(4f))
+            drawLine(Brush.horizontalGradient(listOf(Color(0xFF8E9AA8), Color.White, Color(0xFFB9C3CE)), a.x, e.x), a, e, g.dp(3f), StrokeCap.Round)
+        }
+    } else if (false) {
         val xb0 = g.chevronX(g.y1, -g.rimSide)
         val arms = listOf(Triple(x0, g.y0, x0 + g.w * 0.30f), Triple(xb0, g.y1, g.w * 0.5f - g.dp(40f)))
         arms.forEach { (xa, y, xe) ->
@@ -1808,8 +1830,24 @@ private fun DrawScope.drawMark(
     val y = g.y1 - (g.y1 - g.y0) * fraction
     // La cifra va centrada en la altura de su marca (el 1 en la raya de 1000 rpm), a la derecha
     // de la raya. Solo la de arriba del todo baja lo justo para no salirse de la franja.
+    if (g.soft > 0f) {
+        // Cuadro anguloso: cifra fuera de la franja, más allá del filo cromado y de su raya; las ya
+        // alcanzadas en cobre, las demás en plata.
+        val cyO = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
+        val right = g.chevronX(cyO, -g.rimSide - g.dp(20f))
+        val cxO = right - label.size.width / 2f
+        val day = Cockpit.Light
+        val c = when {
+            engraved -> if (day) Color(0xFFA8741F) else Color(0xFFE2A855)
+            day -> Color(0xFF3A4352)
+            else -> Color(0xFFC3CBD6)
+        }
+        val center = g.mirror(cxO, mirrored)
+        drawText(label, color = c, topLeft = Offset(center - label.size.width / 2f, cyO - label.size.height / 2f), shadow = if (day) null else LabelShadow)
+        return
+    }
     val cy = y.coerceAtLeast(g.y0 + g.dp(3f) + label.size.height / 2f)
-    val cx = g.edgeX(cy, if (g.soft > 0f) 0.63f else 0.60f)
+    val cx = g.edgeX(cy, 0.60f)
     val center = g.mirror(cx, mirrored)
     val topLeft = Offset(center - label.size.width / 2f, cy - label.size.height / 2f)
     if (engraved) drawText(label, color = look.dark.copy(alpha = 0.92f), topLeft = topLeft, shadow = EngraveLight)
@@ -1822,7 +1860,7 @@ private fun DrawScope.drawMark(
  */
 private fun DrawScope.drawLuxFuelBar(g: GeoPx, tm: TextMeasurer, fraction: Float?, style: TextStyle) {
     val yTop = g.ym + g.dp(34f)
-    val yBottom = g.y1 - g.dp(PANEL_BOTTOM.value) - g.dp(22f)
+    val yBottom = g.y1 - g.dp(PANEL_BOTTOM.value) - g.dp(30f)
     val x = { y: Float -> g.edgeX(y, 1f, g.dp(14f + 34f)) }
     val w = g.dp(7f)
     fun seg(from: Float, to: Float) = Path().also { g.trace(it, from, to, true, x) { px, py -> Offset(px, py) } }
