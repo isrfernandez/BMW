@@ -591,7 +591,7 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
     /** Cuadro anguloso: las cifras van fuera de la franja, así que hace falta sitio por fuera. */
     val scaleWidth = if (lux) 66.dp else 18.dp
     /** Ancho de las barras laterales (antes 64 dp). En el cuadro anguloso, franja fina de canal. */
-    val band = if (lux) 44.dp else 100.dp
+    val band = if (lux) 56.dp else 100.dp
     /** iDrive Lux: vértice más hundido (ángulo más pronunciado, como la imagen de referencia). */
     val cut = (frameBottom - frameTop) * if (lux) LUX_CUT else 0.24f
     val contentInset = scaleWidth + cut + band + 20.dp
@@ -1743,8 +1743,8 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     val f = g.frame(mirrored)
     // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
     // En Lux se funden en negro, como la imagen (los brazos de arriba y abajo cierran el marcador).
-    val endA = if (g.soft > 0f) 0.92f else 0.42f
-    val endF = if (g.soft > 0f) 0.24f else 0.09f
+    val endA = if (g.soft > 0f) 0.88f else 0.42f
+    val endF = if (g.soft > 0f) 0.09f else 0.09f
     val ends = Brush.verticalGradient(
         0f to Color.Black.copy(alpha = endA), endF * 0.4f to Color.Black.copy(alpha = endA * 0.5f), endF to Color.Transparent,
         1f - endF to Color.Transparent, 1f - endF * 0.4f to Color.Black.copy(alpha = endA * 0.5f), 1f to Color.Black.copy(alpha = endA),

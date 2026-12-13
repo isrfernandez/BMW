@@ -142,8 +142,26 @@ object CarKey {
         val st = keys.map { (id, s) -> id to stable(s) }.filter { it.second.isNotEmpty() }
         if (st.isEmpty()) return null
         val n = noise(keys)
+        // Con dos o más llaves guardadas ya sabemos qué bytes las distinguen (los de la llave). Esos
+        // deben coincidir todos; en el resto se toleran unos pocos cambios de un arranque a otro
+        // (contadores, ajustes), que antes hacían que la llave de siempre pasara por Invitado.
+        val dist = distinguishingKeys(st, n)
+        if (dist.isNotEmpty()) {
+            val hits = st.filter { (_, m) -> dist.all { k -> fp[k] == m[k] } && mismatches(m, fp, n) <= MAX_DRIFT }
+            return if (hits.size == 1) hits[0].first to 1.0 else null
+        }
         val hits = st.filter { (_, m) -> exact(m, fp, n) }
         return if (hits.size == 1) hits[0].first to 1.0 else null
+    }
+
+    /** Cambios tolerados fuera de los bytes de la llave (además de los que ya se saben ruido). */
+    private const val MAX_DRIFT = 3
+
+    /** Bytes (no ruido, presentes en todas) en los que difieren las huellas estables guardadas. */
+    private fun distinguishingKeys(st: List<Pair<String, Map<String, Int>>>, n: Set<String>): List<String> {
+        if (st.size < 2) return emptyList()
+        val common = st.map { it.second.keys }.reduce { a, b -> a intersect b }.filter { it !in n }
+        return common.filter { k -> st.map { it.second[k] }.toSet().size > 1 }
     }
 
     /** Para Diagnóstico: las tramas de la llave de este arranque. */
