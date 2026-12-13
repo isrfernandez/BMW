@@ -628,6 +628,11 @@ private class GeoPx(
     /** Bisel metálico claro por fuera de la franja: ancho en el lado y alto en las puntas. */
     val rimSide = (if (soft > 0f) 7f else 16f) * density
     /**
+     * Cuadro anguloso: el borde interior de la franja es más corto que el exterior, así que las
+     * puntas se cortan en bisel hacia el centro (fuga de perspectiva: la franja parece en relieve).
+     */
+    val bevel = (if (soft > 0f) 44f else 0f) * density
+    /**
      * Ancho de la franja a la altura [y]: más estrecha abajo y más ancha arriba (como el cuadro del
      * iDrive 8.5). A media altura mide [band], así que el panel central queda donde estaba.
      */
@@ -1009,7 +1014,7 @@ object AthooxVideoMode { val light = androidx.compose.runtime.mutableStateOf<Boo
 
 /** Fondos con los que se han horneado los vídeos de la vista Athoox (athoox_core_night/day). */
 /** Fundido de entrada del vídeo ligero al pararse la página. */
-private const val VIDEO_FADE_MS = 650
+private const val VIDEO_FADE_MS = 1000
 private val VIDEO_NIGHT_BG = Color(0xFF121316)
 private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
 
@@ -1503,7 +1508,7 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
     val rimStroke = Stroke(g.rimSide / RIM_STEPS + 1f)
     /** Filo de luz a lo largo del borde exterior del bisel. */
     val rimEdge = chevron(g, -g.rimSide + g.dp(2.5f), g.y0, g.y1)
-    val inner = chevronF(g, 1f, g.y0, g.y1)
+    val inner = chevronF(g, 1f, g.y0 + g.bevel, g.y1 - g.bevel)
     /** Trazado del relleno: se reutiliza en cada fotograma. */
     val filled = Path()
     val shimmer = Path()
@@ -1513,7 +1518,10 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
         into.rewind()
         val t = width / g.band
         g.trace(into, yBottom, yTop, true, { y -> g.chevronX(y, 0f) }) { x, y -> o(g, x, y) }
-        g.trace(into, yTop, yBottom, false, { y -> g.edgeX(y, t) }) { x, y -> o(g, x, y) }
+        // Por dentro, la franja empieza y acaba [bevel] antes: puntas en bisel hacia el centro.
+        val bt = g.bevel * t
+        val iTop = maxOf(yTop, g.y0 + bt); val iBottom = minOf(yBottom, g.y1 - bt)
+        g.trace(into, iTop, iBottom, false, { y -> g.edgeX(y, t) }) { x, y -> o(g, x, y) }
         into.close()
         return into
     }
@@ -1768,10 +1776,17 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     val fade = listOf(silver, Color.Transparent)
     if (g.soft > 0f) {
         // Remates de las puntas: tapa cromada en bisel arriba y abajo (sin brazos: el marcador va solo).
-        listOf(g.y0, g.y1).forEach { y ->
-            val a = o(g.chevronX(y, -g.rimSide), y); val e = o(g.edgeX(y, 1f, g.dp(5f)), y)
-            drawLine(Color.Black.copy(alpha = 0.5f), a + Offset(0f, g.dp(1.5f)), e + Offset(0f, g.dp(1.5f)), g.dp(4f))
-            drawLine(Brush.horizontalGradient(listOf(Color(0xFF8E9AA8), Color.White, Color(0xFFB9C3CE)), a.x, e.x), a, e, g.dp(3f), StrokeCap.Round)
+        // Bisel de las puntas: del filo de fuera (arriba del todo) al borde de dentro, que fuga hacia
+        // el centro. Cara del bisel en sombra y arista cromada.
+        listOf(g.y0 to g.y0 + g.bevel, g.y1 to g.y1 - g.bevel).forEach { (yo, yi) ->
+            val a = o(g.chevronX(yo, -g.rimSide * 0.5f), yo); val e = o(g.edgeX(yi, 1f), yi)
+            val face = Path().apply {
+                moveTo(a.x, a.y); lineTo(e.x, e.y)
+                val ei = o(g.edgeX(yo, 1f), yo); lineTo(ei.x, ei.y); close()
+            }
+            drawPath(face, Brush.linearGradient(listOf(Color.Black.copy(alpha = 0.0f), Color.Black.copy(alpha = 0.55f)), a, e))
+            drawLine(Color.Black.copy(alpha = 0.55f), a + Offset(0f, g.dp(1.5f)), e + Offset(0f, g.dp(1.5f)), g.dp(4f), StrokeCap.Round)
+            drawLine(Brush.linearGradient(listOf(Color.White, Color(0xFFB9C3CE), Color(0xFF6E7A88)), a, e), a, e, g.dp(2.5f), StrokeCap.Round)
         }
     } else if (false) {
         val xb0 = g.chevronX(g.y1, -g.rimSide)
