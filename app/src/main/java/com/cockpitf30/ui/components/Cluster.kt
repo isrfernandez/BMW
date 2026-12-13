@@ -1555,9 +1555,10 @@ private fun DrawScope.drawFrameBase(g: GeoPx, mirrored: Boolean) {
     fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
     if (g.soft > 0f) {
         // Sombra del marcador sobre el fondo: está en un plano por encima del panel.
-        translate(top = g.dp(5f)) {
-            for (i in 1..6) drawPath(f.rim, Color.Black.copy(alpha = 0.07f), style = Stroke(g.dp(5f * i), join = StrokeJoin.Round))
-            for (i in 1..6) drawPath(f.full, Color.Black.copy(alpha = 0.07f), style = Stroke(g.dp(5f * i), join = StrokeJoin.Round))
+        // Muchos trazos tenues: degradado continuo (sin aros). De día, casi nada sobre el fondo claro.
+        val a = if (Cockpit.Light) 0.012f else 0.035f
+        translate(top = g.dp(4f)) {
+            for (i in 1..10) drawPath(f.full, Color.Black.copy(alpha = a), style = Stroke(g.dp(3f * i), join = StrokeJoin.Round))
         }
     }
     drawRim(g, f)
@@ -1787,11 +1788,6 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
         // el centro. Cara del bisel en sombra y arista cromada.
         listOf(g.y0 to g.y0 + g.bevel, g.y1 to g.y1 - g.bevel).forEach { (yo, yi) ->
             val a = o(g.chevronX(yo, -g.rimSide * 0.5f), yo); val e = o(g.edgeX(yi, 1f), yi)
-            val face = Path().apply {
-                moveTo(a.x, a.y); lineTo(e.x, e.y)
-                val ei = o(g.edgeX(yo, 1f), yo); lineTo(ei.x, ei.y); close()
-            }
-            drawPath(face, Brush.linearGradient(listOf(Color.Black.copy(alpha = 0.0f), Color.Black.copy(alpha = 0.55f)), a, e))
             drawLine(Color.Black.copy(alpha = 0.55f), a + Offset(0f, g.dp(1.5f)), e + Offset(0f, g.dp(1.5f)), g.dp(4f), StrokeCap.Round)
             drawLine(Brush.linearGradient(listOf(Color.White, Color(0xFFB9C3CE), Color(0xFF6E7A88)), a, e), a, e, g.dp(2.5f), StrokeCap.Round)
         }
