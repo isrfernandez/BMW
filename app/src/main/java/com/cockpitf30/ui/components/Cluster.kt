@@ -631,7 +631,13 @@ private class GeoPx(
      * Cuadro anguloso: el borde interior de la franja es más corto que el exterior, así que las
      * puntas se cortan en bisel hacia el centro (fuga de perspectiva: la franja parece en relieve).
      */
-    val bevel = (if (soft > 0f) 44f else 0f) * density
+    val bevel: Float by lazy(LazyThreadSafetyMode.NONE) {
+        if (soft <= 0f) 0f else {
+            // El corte sigue la línea que va de la punta de fuera al centro de la pantalla (punto de fuga).
+            val xo = chevronX(y0, 0f); val xi = edgeX(y0, 1f)
+            (xi - xo) * (ym - y0) / (w / 2f - xo)
+        }
+    }
     /**
      * Ancho de la franja a la altura [y]: más estrecha abajo y más ancha arriba (como el cuadro del
      * iDrive 8.5). A media altura mide [band], así que el panel central queda donde estaba.
@@ -1736,14 +1742,15 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
     val f = g.frame(mirrored)
     // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
     // En Lux se funden en negro, como la imagen (los brazos de arriba y abajo cierran el marcador).
-    val endA = if (g.soft > 0f) 0.72f else 0.42f
-    val endF = if (g.soft > 0f) 0.13f else 0.09f
+    val endA = if (g.soft > 0f) 0.92f else 0.42f
+    val endF = if (g.soft > 0f) 0.24f else 0.09f
     val ends = Brush.verticalGradient(
-        0f to Color.Black.copy(alpha = endA), endF to Color.Transparent, 1f - endF to Color.Transparent, 1f to Color.Black.copy(alpha = endA),
+        0f to Color.Black.copy(alpha = endA), endF * 0.4f to Color.Black.copy(alpha = endA * 0.5f), endF to Color.Transparent,
+        1f - endF to Color.Transparent, 1f - endF * 0.4f to Color.Black.copy(alpha = endA * 0.5f), 1f to Color.Black.copy(alpha = endA),
         startY = g.y0, endY = g.y1,
     )
-    drawPath(f.full, ends)
-    drawPath(f.rim, ends)
+    // En el cuadro anguloso las puntas se funden a oscuro al final, por encima de todo el cromo.
+    if (g.soft <= 0f) { drawPath(f.full, ends); drawPath(f.rim, ends) }
     if (g.soft > 0f) drawLuxDepth(g, f)
     fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
     // Marcas de escala grabadas en la franja: largas en cada cifra, cortas a mitad de camino.
@@ -1827,6 +1834,12 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
         Brush.verticalGradient(listOf(chrome(Color(0xFFB8C7D8)), chrome(Color(0xFF4A5A6E)), chrome(Color(0xFF9AAAC0))), startY = g.y0, endY = g.y1),
         style = Stroke(g.dp(1.6f)),
     )
+    if (g.soft > 0f) {
+        drawPath(f.full, ends)
+        drawPath(f.rim, ends)
+        drawPath(f.inner, ends, style = Stroke(g.dp(6f)))
+        drawPath(f.outer, ends, style = Stroke(g.dp(4f)))
+    }
 }
 
 private val EngraveLight = Shadow(Color.White.copy(alpha = 0.45f), Offset(0f, 1.5f), 1.5f)
