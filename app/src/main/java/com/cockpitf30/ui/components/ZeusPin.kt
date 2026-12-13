@@ -61,3 +61,50 @@ fun ZeusPinDialog() {
         dismissButton = { TextButton(onClick = { DriverId.askPin.value = null }) { Text("Cancelar") } },
     )
 }
+
+/**
+ * 1.0.84: «Llave nueva». Se ha arrancado con una llave que no es de nadie: ¿de quién es? Se elige un
+ * conductor que ya existe o se escribe el nombre de uno nuevo, y la llave queda unida a su perfil.
+ * La llave es por comodidad (cargar los ajustes de cada uno), no por seguridad: «Ahora no» sigue con
+ * el perfil de antes. Se cierra sola a los 3 minutos.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun NewKeyDialog() {
+    val show by DriverId.newKey.collectAsStateWithLifecycle()
+    if (!show) return
+    val ctx = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    val known = remember { Profiles.list(ctx).filter { it.name.isNotBlank() } }
+    LaunchedEffect(Unit) { delay(180_000); DriverId.newKey.value = false }
+    AlertDialog(
+        onDismissRequest = { DriverId.newKey.value = false },
+        title = { Text("Llave nueva") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(
+                    "Athoox no conoce esta llave. Dime de quién es y cargaré sus ajustes cada vez que arranque con ella.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                if (known.isNotEmpty()) {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        known.forEach { p ->
+                            androidx.compose.material3.OutlinedButton(onClick = { VoiceAssistant.newKeyOwner(ctx, p.name) }) {
+                                Text("Es de ${p.name}", style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = name, onValueChange = { v -> name = v.take(24) }, singleLine = true,
+                    label = { Text(if (known.isEmpty()) "Tu nombre" else "O el nombre de un conductor nuevo") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = { VoiceAssistant.newKeyOwner(ctx, name.trim()) }) { Text("Crear usuario") }
+        },
+        dismissButton = { TextButton(onClick = { DriverId.newKey.value = false }) { Text("Ahora no") } },
+    )
+}

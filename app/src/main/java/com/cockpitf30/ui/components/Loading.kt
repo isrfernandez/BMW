@@ -129,6 +129,8 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     var playing by remember { androidx.compose.runtime.mutableStateOf(false) }
     val firstFrame = remember { kotlinx.coroutines.CompletableDeferred<Unit>() }
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
+    // 1.0.84: en el estilo iDrive Lux la presentación es el vídeo del rótulo ATHOOX de Israel.
+    val lux = remember { com.cockpitf30.ui.theme.DriveModes.idriveStyle }
     LaunchedEffect(Unit) {
         val started = System.currentTimeMillis()
         if (replay) { Startup.replaying.value = true; Startup.clusterVideo.value = false }
@@ -161,10 +163,12 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         playing = true
         withFrameNanos { }
         veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
-        delay(HOLD_MS)
+        // iDrive Lux: el vídeo con el rótulo dura lo que el sonido del logo (5,65 s, se apaga hacia
+        // 5,5 s): el negro final llega con el último eco.
+        delay(if (lux) LUX_HOLD_MS else HOLD_MS)
         // Si la app aún no ha terminado de cargar, el vídeo sigue en bucle (como mucho hasta maxMs).
         while (!Startup.ready.value && System.currentTimeMillis() - started < maxMs) delay(50)
-        veil.animateTo(1f, androidx.compose.animation.core.tween(FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
+        veil.animateTo(1f, androidx.compose.animation.core.tween(if (lux) LUX_FADE_OUT_MS else FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
         // En negro: el vídeo pasa al cuadro y, cuando ya se ve allí, el negro se funde al Inicio.
         handedOver = true
         if (replay) {
@@ -183,7 +187,7 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         if (!handedOver) {
             LoopVideo(
-                com.cockpitf30.R.raw.athos_intro, aspect = 1920f / 720f, playing = playing, surface = true,
+                if (lux) com.cockpitf30.R.raw.athoox_intro_lux else com.cockpitf30.R.raw.athos_intro, aspect = 1920f / 720f, playing = playing, surface = true,
                 modifier = Modifier.fillMaxSize(),
                 onFirstFrame = { firstFrame.complete(Unit) },
             )
@@ -227,6 +231,8 @@ internal fun logoPlayer(ctx: android.content.Context): android.media.MediaPlayer
 private const val FADE_IN_MS = 900
 private const val HOLD_MS = 3_500L
 private const val FADE_OUT_MS = 500
+private const val LUX_HOLD_MS = 4_100L
+private const val LUX_FADE_OUT_MS = 600
 private const val FIRST_FRAME_MAX_MS = 2_000L
 private const val SCREEN_WAIT_MAX_MS = 8_000L
 private const val HANDOVER_MAX_MS = 800L

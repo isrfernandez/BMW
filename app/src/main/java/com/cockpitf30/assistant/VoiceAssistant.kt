@@ -905,23 +905,31 @@ object VoiceAssistant {
     }
 
     /**
-     * Se ha arrancado con una llave que no es de ningún conductor: se entra como invitado (ajustes de
-     * fábrica, sin rol Zeus) en vez de seguir con el último perfil. Ajustes › Usuarios para cambiar.
+     * 1.0.84: se ha arrancado con una llave que no es de ningún conductor. Sin modo invitado: se sigue
+     * con el último perfil y la pantalla pregunta de quién es la llave (usuario nuevo o uno que ya existe).
      */
     fun unknownKey(context: Context) {
         app = context.applicationContext
-        val P = com.cockpitf30.system.Profiles
-        val cur = P.current(app)
-        if (cur.name.isBlank()) return
-        val guest = com.cockpitf30.system.DriverId.GUEST_NAME
-        if (P.norm(cur.name) != P.norm(guest)) {
-            saveRecent()
-            P.switchTo(app, guest)
-            loadProfileState()
-        }
-        val now = P.current(app)
-        com.cockpitf30.system.DriverId.greeting.value = com.cockpitf30.system.DriverId.Greeting(now.id, now.name, false, com.cockpitf30.system.DriverId.How.GUEST)
-        announceIfFree("No reconozco esta llave, así que entro en modo invitado. Si eres un conductor conocido, elige tu perfil en Ajustes, Usuarios, y asocia allí esta llave.")
+        com.cockpitf30.system.DriverId.greeting.value = null
+        announceIfFree("Esta llave es nueva para mí. Dime en la pantalla de quién es y guardaré con ella sus ajustes.")
+    }
+
+    /**
+     * Pantalla «Llave nueva»: la llave de este arranque es de [name]. Pasa a su perfil (lo crea, con los
+     * ajustes de fábrica, si no existe) y le asocia la llave, para entrar directamente la próxima vez.
+     */
+    fun newKeyOwner(context: Context, name: String) {
+        app = context.applicationContext
+        com.cockpitf30.system.DriverId.newKey.value = false
+        val existed = com.cockpitf30.system.Profiles.find(app, name) != null
+        switchUser(name)
+        val now = com.cockpitf30.system.Profiles.current(app)
+        com.cockpitf30.system.CarKey.associate(app, now.id)
+        com.cockpitf30.system.DriverId.greeting.value = com.cockpitf30.system.DriverId.Greeting(now.id, now.name, now.capi, com.cockpitf30.system.DriverId.How.KEY)
+        announceIfFree(
+            if (existed) "Hecho, ${now.name}. Esta llave ya es tuya: la próxima vez entrarás directamente con tus ajustes."
+            else "Encantado, ${now.name}. He creado tu usuario y lo he unido a esta llave: la próxima vez entrarás directamente con tus ajustes.",
+        )
     }
 
     /** Ajustes › Usuarios: se ha cambiado el nombre del perfil actual. */

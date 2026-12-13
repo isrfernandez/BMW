@@ -591,7 +591,7 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
     /** Cuadro anguloso: las cifras van fuera de la franja, así que hace falta sitio por fuera. */
     val scaleWidth = if (lux) 66.dp else 18.dp
     /** Ancho de las barras laterales (antes 64 dp). En el cuadro anguloso, franja fina de canal. */
-    val band = if (lux) 56.dp else 100.dp
+    val band = if (lux) 66.dp else 100.dp
     /** iDrive Lux: vértice más hundido (ángulo más pronunciado, como la imagen de referencia). */
     val cut = (frameBottom - frameTop) * if (lux) LUX_CUT else 0.24f
     val contentInset = scaleWidth + cut + band + 20.dp
@@ -886,10 +886,13 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     // (PowerVR GE8320) no daba abasto: en la tablet iba suave y en la radio a tirones. Callado, sin
     // filtro ninguno; solo al hablar se aplica el destello.
     val videoBg = if (light) VIDEO_DAY_BG else VIDEO_NIGHT_BG
+    // 1.0.84: en el estilo iDrive Lux, el vídeo del poliedro de Israel (oscuro, de día y de noche).
+    val lux = com.cockpitf30.ui.theme.DriveModes.idriveStyle
+    val lightVideo = light && !lux
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.
     val surface = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
-    LaunchedEffect(visible, resumed, light, surface) {
+    LaunchedEffect(visible, resumed, lightVideo, surface) {
         val tv = texture[0]
         val base: android.graphics.Paint? = null
         tv?.isOpaque = true
@@ -918,7 +921,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
                 // Vídeo ligero: no hay capa a la que aplicar filtro; el destello son solo los rayos.
                 if (surface || tv == null) continue
                 if (shown < 0.02f) { tv.setLayerPaint(base); continue }
-                if (light) {
+                if (lightVideo) {
                     // De día el destello es más contraste alrededor del fondo (el dibujo se oscurece con la voz).
                     val k = 1f + 0.6f * shown
                     val b = floatArrayOf(videoBg.red * 255f, videoBg.green * 255f, videoBg.blue * 255f)
@@ -981,11 +984,11 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
         Box(
             Modifier.offset(left, top).size(panelW, panelH)
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
-                .background(videoBg),
+                .background(if (lux) VIDEO_LUX_BG else videoBg),
         ) {
-            androidx.compose.runtime.key(surface, light) { LoopVideo(
-                if (light) R.raw.athoox_core_day else R.raw.athoox_core_night, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
-                modifier = Modifier.fillMaxSize(), focus = CORE_FOCUS,
+            androidx.compose.runtime.key(surface, lightVideo, lux) { LoopVideo(
+                when { lux -> R.raw.athoox_core_lux; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
+                modifier = Modifier.fillMaxSize(), focus = if (lux) LUX_CORE_FOCUS else CORE_FOCUS,
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
                 onView = { texture[0] = it; it.isOpaque = true },
                 surface = surface,
@@ -1023,6 +1026,13 @@ object AthooxVideoMode { val light = androidx.compose.runtime.mutableStateOf<Boo
 private const val VIDEO_FADE_MS = 1000
 private val VIDEO_NIGHT_BG = Color(0xFF121316)
 private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
+/**
+ * athoox_core_lux.mp4 (iDrive Lux): el poliedro de Israel (poliedro_organico_loop, 1920×720, 5 s)
+ * reducido a 1280×480 y centrado en una franja de 1920×480 de su color de fondo, con los lados
+ * fundidos; así el cristal cabe en el anillo como el de siempre. H.264 Main 3.1, sin B, ~2,1 Mb/s.
+ */
+private val VIDEO_LUX_BG = Color(0xFF0A111A)
+private val LUX_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.514f)
 
 /** Sube el negro del vídeo a [bg] sin tocar el blanco: c' = c·(1 − bg) + bg. */
 internal fun liftMatrix(bg: Color): android.graphics.ColorMatrix {
