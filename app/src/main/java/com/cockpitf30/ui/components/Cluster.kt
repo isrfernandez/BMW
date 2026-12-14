@@ -401,8 +401,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
             if (IMAGE_FRAME) {
-                drawFrameImageFill(geo.fm, frameFull, speed, right = false, geo.y0, geo.y1)
-                drawFrameImageFill(geo.fm, frameFull, rpm, right = true, geo.y0, geo.y1)
+                drawFrameImageFill(geo.fm, frameFull, speedBar(geo, speed), right = false, geo.y0, geo.y1)
+                drawFrameImageFill(geo.fm, frameFull, rpmBar(geo, rpm), right = true, geo.y0, geo.y1)
                 return@Canvas
             }
             // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
@@ -422,10 +422,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // 5) Marcas, bisel cromado, cifras y barras pequeñas: casi fijo.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            if (IMAGE_FRAME) {
-                drawImageTicks(geo, SPEED_FRACTIONS, right = false)
-                drawImageTicks(geo, RPM_FRACTIONS, right = true)
-            } else {
+            if (!IMAGE_FRAME) { // con la imagen fija, sus rayas son las de la escala
+
                 if (geo.soft > 0f) drawLuxPanelInset(geo)
                 drawFrameTop(geo, mirrored = false, look = SpeedMetal, marks = SPEED_FRACTIONS)
                 drawFrameTop(geo, mirrored = true, look = RpmMetal, marks = RPM_FRACTIONS)
@@ -436,13 +434,13 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             val sLook = speedTone
             // Arriba del todo (250 / 8) no se rotula nada: quedaba muy justo y nunca se llega ahí.
             SPEED_MARKS.forEachIndexed { i, v ->
-                if (i > 0 && i < SPEED_MARKS.lastIndex) drawMark(geo, measurer, "$v", SPEED_FRACTIONS[i], false, scaleStyle, SpeedLabel, sMask and (1 shl i) != 0, sLook)
+                if (i > 0 && i < SPEED_MARKS.lastIndex) drawMark(geo, measurer, "$v", speedBar(geo, SPEED_FRACTIONS[i]), false, scaleStyle, SpeedLabel, sMask and (1 shl i) != 0, sLook)
             }
             // Como en la velocidad: la cifra que cubre el relleno pasa a oscuro, grabada en el metal.
             val rMask = rpmEngraved
             val rLook = rpmTone
             (1..7).forEach { k ->
-                drawMark(geo, measurer, "$k", RPM_FRACTIONS[k], true, scaleStyle, RpmLabel, rMask and (1 shl k) != 0, rLook)
+                drawMark(geo, measurer, "$k", rpmBar(geo, RPM_FRACTIONS[k]), true, scaleStyle, RpmLabel, rMask and (1 shl k) != 0, rLook)
             }
 
             // Solo combustible: la temperatura del aceite no llega por ninguna vía (ni CAN ni radio).
@@ -633,6 +631,10 @@ private fun softness() = LUX_SOFT
  * relleno. El cuadro dibujado por código queda detrás de este interruptor por si hiciera falta volver.
  */
 private const val IMAGE_FRAME = true
+
+/** Altura en la barra de la imagen para una altura de la escala (las cifras van en las rayas de la imagen). */
+private fun speedBar(g: GeoPx, f: Float) = if (IMAGE_FRAME) g.fm.barFraction(f, SPEED_FRACTIONS, FrameImageData.SPEED_TICKS) else f
+private fun rpmBar(g: GeoPx, f: Float) = if (IMAGE_FRAME) g.fm.barFraction(f, RPM_FRACTIONS, FrameImageData.RPM_TICKS) else f
 private const val LUX_SOFT = 0.035f
 private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
@@ -894,10 +896,15 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val lifeState by lifecycle.currentStateFlow.collectAsState()
     val resumed = lifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-    val left = g.scaleWidth + 6.dp + g.band + PANEL_GAP.dp
-    val top = g.frameTop + PANEL_TOP
-    val panelW = width - left * 2
-    val panelH = g.frameBottom - PANEL_BOTTOM - top
+    // Con la imagen fija, el vídeo ocupa justo la pantalla interior del marco (se recorta a su forma).
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imageBox = if (IMAGE_FRAME) remember(width, density, g) {
+        with(density) { FrameMap(width.toPx(), 0f, g.frameTop.toPx(), g.frameBottom.toPx()).panelBox.let { r -> listOf(r.left.toDp(), r.top.toDp(), r.width.toDp(), r.height.toDp()) } }
+    } else null
+    val left = imageBox?.get(0) ?: (g.scaleWidth + 6.dp + g.band + PANEL_GAP.dp)
+    val top = imageBox?.get(1) ?: (g.frameTop + PANEL_TOP)
+    val panelW = imageBox?.get(2) ?: (width - left * 2)
+    val panelH = imageBox?.get(3) ?: (g.frameBottom - PANEL_BOTTOM - top)
     // Cuando habla el asistente, el propio cristal se ilumina con la voz: el vídeo se pinta con un
     // filtro de color (más brillo y un punto de azul) que sigue el nivel de la voz, fotograma a
     // fotograma. Callado o fuera de la vista, sin filtro (coste cero).
@@ -1235,7 +1242,8 @@ private fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm:
     clipPath(panel) {
         translate(left = (-1f - page) * pw) {
             // Lo que entra la esquina de arriba (recortada en diagonal) respecto al borde del panel.
-            val edgeInset = g.edgeX(bounds.top, 1f, g.dp(PANEL_GAP)) - bounds.left
+            val edgeInset = (if (IMAGE_FRAME) g.fm.at(FrameImageData.panelLeft, bounds.top + g.dp(2f)) ?: bounds.left
+                else g.edgeX(bounds.top, 1f, g.dp(PANEL_GAP))) - bounds.left
             clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
         }
     }
@@ -1864,22 +1872,6 @@ private fun DrawScope.drawLuxFrame(g: GeoPx, f: FramePaths) {
     drawPath(f.full, Color.Black.copy(alpha = 0.8f), style = Stroke(g.dp(2.5f), join = StrokeJoin.Round))
 }
 
-/** Rayas de escala por fuera del marco de la imagen: largas en cada cifra, cortas a mitad de camino. */
-private fun DrawScope.drawImageTicks(g: GeoPx, marks: List<Float>, right: Boolean) {
-    val day = Cockpit.Light
-    val ticks = marks + marks.zipWithNext { a, b -> (a + b) / 2 }
-    ticks.forEach { fr ->
-        val y = g.y1 - (g.y1 - g.y0) * fr
-        val edge = g.fm.frameEdge(y, right) ?: return@forEach
-        val major = fr in marks
-        val l = g.dp(if (major) 12f else 6f)
-        val gap = g.dp(4f)
-        val a = Offset(if (right) edge + gap else edge - gap, y)
-        val b = Offset(if (right) edge + gap + l else edge - gap - l, y)
-        drawLine(if (day) Color(0xFF3A4352).copy(alpha = if (major) 0.8f else 0.5f) else Color(0xFFE2B98A).copy(alpha = if (major) 0.85f else 0.45f), a, b, g.dp(if (major) 2f else 1.4f))
-    }
-}
-
 private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
     val f = g.frame(mirrored)
     // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
@@ -1987,7 +1979,7 @@ private fun DrawScope.drawMark(
         // Cuadro anguloso: cifra fuera de la franja, más allá del filo cromado y de su raya; las ya
         // alcanzadas en cobre, las demás en plata.
         val cyO = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
-        val right = if (IMAGE_FRAME) (g.fm.frameEdge(cyO, mirrored)?.let { if (mirrored) g.w - it else it } ?: g.chevronX(cyO, -g.rimSide)) - g.dp(22f)
+        val right = if (IMAGE_FRAME) (g.fm.frameEdge(cyO, mirrored)?.let { if (mirrored) g.w - it else it } ?: g.chevronX(cyO, -g.rimSide)) - 30f * g.fm.s - g.dp(6f)
             else g.chevronX(cyO, -g.rimSide - g.dp(20f))
         val cxO = right - label.size.width / 2f
         val day = Cockpit.Light
@@ -2014,8 +2006,10 @@ private fun DrawScope.drawMark(
  */
 private fun DrawScope.drawLuxFuelBar(g: GeoPx, tm: TextMeasurer, fraction: Float?, style: TextStyle) {
     val yTop = g.ym + g.dp(34f)
-    val yBottom = g.y1 - g.dp(PANEL_BOTTOM.value) - g.dp(30f)
-    val x = { y: Float -> g.edgeX(y, 1f, g.dp(14f + 34f)) }
+    // Con la imagen fija va dentro de la pantalla interior, paralela a su borde y sin tocar el marco.
+    val yBottom = if (IMAGE_FRAME) g.fm.panelBox.bottom - g.dp(30f) else g.y1 - g.dp(PANEL_BOTTOM.value) - g.dp(30f)
+    val x = if (IMAGE_FRAME) { y: Float -> (g.fm.at(FrameImageData.panelLeft, y) ?: g.fm.panelBox.left) + g.dp(16f) }
+        else { y: Float -> g.edgeX(y, 1f, g.dp(14f + 34f)) }
     val w = g.dp(7f)
     fun seg(from: Float, to: Float) = Path().also { g.trace(it, from, to, true, x) { px, py -> Offset(px, py) } }
     drawPath(seg(yBottom, yTop), Color.White.copy(alpha = 0.14f), style = Stroke(w, cap = StrokeCap.Round))
@@ -2032,6 +2026,8 @@ private fun DrawScope.drawLuxFuelBar(g: GeoPx, tm: TextMeasurer, fraction: Float
             style = Stroke(w, cap = StrokeCap.Round),
         )
     }
+    // Con la imagen fija no hay sitio para las cifras sin pisar las fichas: el depósito ya va en su ficha.
+    if (IMAGE_FRAME) return
     listOf("1", "1/2", "0").forEachIndexed { i, text ->
         val y = yTop + (yBottom - yTop) * i / 2f
         val label = tm.measure(text, style)

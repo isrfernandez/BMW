@@ -21,24 +21,20 @@ fo_l, fo_r = [], []
 for i, y in enumerate(rows):
     xs = np.nonzero(metal[y, :W//2])[0]; fo_l.append(float(xs.min()) if len(xs) else -1.0)
     xs = np.nonzero(metal[y, W//2:])[0]; fo_r.append(float(xs.max() + W//2) if len(xs) else -1.0)
-# panel interior: scan from the centre to the panel border ring
+# 1.0.88: el panel es la pantalla interior (lo oscuro dentro del filo de luz), por relleno desde el centro
 sm = cv2.GaussianBlur(lum, (0, 0), 1.2)
-cx = W // 2
-col = sm[:, cx]
-top = H//2
-while top > 0 and col[top] < 42: top -= 1
-bot = H//2
-while bot < H-1 and col[bot] < 42: bot += 1
+flood = sm < 38
+flab, _ = ndi.label(flood)
+flood = flab == flab[H//2, W//2]
+INSET = 3  # el contenido no toca el filo de luz
+pr_rows = np.nonzero(flood.any(1))[0]
+top, bot = pr_rows[0] + INSET - 1, pr_rows[-1] - INSET + 1
 pl, pr = [], []
 for y in rows:
-    if y <= top + 2 or y >= bot - 2: pl.append(-1.0); pr.append(-1.0); continue
-    x = cx
-    while x > 0 and sm[y, x] < 42: x -= 1
-    pl.append(float(x + 1))
-    x = cx
-    while x < W-1 and sm[y, x] < 42: x += 1
-    pr.append(float(x - 1))
-print('panel top', top, 'bottom', bot, 'mid', pl[H//2//STEP], pr[H//2//STEP], 'near top', pl[(top+12)//STEP], pr[(top+12)//STEP])
+    xs = np.nonzero(flood[y, :W//2])[0]
+    if y <= top or y >= bot or not len(xs): pl.append(-1.0); pr.append(-1.0); continue
+    pl.append(float(xs.min() + INSET)); pr.append(-1.0)
+print('panel top', top, 'bottom', bot, 'mid', pl[H//2//STEP])
 def smooth(v, k=5):
     v = np.array(v); out = v.copy()
     for i in range(len(v)):
@@ -46,10 +42,19 @@ def smooth(v, k=5):
         win = [x for x in v[max(0, i-k//2):i+k//2+1] if x >= 0]
         out[i] = float(np.median(win))
     return list(out)
-clo, cli, cri, cro, fo_l, fo_r, pl, pr = [smooth(a) for a in (clo, cli, cri, cro, fo_l, fo_r, pl, pr)]
+clo, cli, cri, cro, fo_l, fo_r = [smooth(a) for a in (clo, cli, cri, cro, fo_l, fo_r)]
+pl = smooth(pl, 9)
+# la mitad de abajo se toma de la de arriba (simétrica; abajo el relleno se cuela por algunos huecos)
+cmid = (top + bot) / 2
+valid = [i for i, v in enumerate(pl) if v >= 0]
+pl = [(-1.0 if v < 0 else v) if y <= cmid else (float(np.interp(max((2*cmid - y) / STEP, valid[0]), valid, [pl[i] for i in valid])) if v >= 0 else -1.0) for y, v in zip(rows, pl)]
 # el panel es simétrico: el lado derecho se toma del izquierdo (a la derecha había restos de rayas)
 pr = [(W - 1 - x) if x >= 0 else -1.0 for x in pl]
 crow = np.nonzero(chan.any(1))[0]
+# medidas a ojo de la imagen 1596x608 (222.jpg): tramos lisos del panel y rayas exteriores de la escala
+STRETCH = [380, 500, 610, 990, 1100, 1215]
+SPEED_TICKS = [517.5, 445.5, 370.0, 300.0, 232.5, 125.5]
+RPM_TICKS = [515.0, 446.0, 375.0, 300.0, 232.5, 162.0, 91.0]
 def arr(name, v): return f"    val {name} = floatArrayOf({', '.join(f'{x:.1f}f' for x in v)})\n"
 kt = f"""package com.cockpitf30.ui.components
 
@@ -67,6 +72,11 @@ internal object FrameImageData {{
     /** Filas de arriba y abajo del panel por dentro de su marco. */
     const val PANEL_TOP = {top + 1}f
     const val PANEL_BOTTOM = {bot - 1}f
+    /** Tramos lisos (de x a x) que se estiran a lo ancho; el resto va a su proporción. */
+    val STRETCH = floatArrayOf({', '.join(f'{v}f' for v in STRETCH)})
+    /** Filas de las rayas exteriores de la imagen, de abajo arriba: velocidad 30…200 y rpm 1…7. */
+    val SPEED_TICKS = floatArrayOf({', '.join(f'{v}f' for v in SPEED_TICKS)})
+    val RPM_TICKS = floatArrayOf({', '.join(f'{v}f' for v in RPM_TICKS)})
 {arr('chanLeftOuter', clo)}{arr('chanLeftInner', cli)}{arr('chanRightInner', cri)}{arr('chanRightOuter', cro)}{arr('frameLeft', fo_l)}{arr('frameRight', fo_r)}{arr('panelLeft', pl)}{arr('panelRight', pr)}}}
 """
 open(d + '/FrameImageData.kt', 'w').write(kt)

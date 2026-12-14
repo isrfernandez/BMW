@@ -23,7 +23,8 @@ thin = (lum - np.maximum(up, dn)) > 22
 run = ndi.binary_opening(thin, structure=np.ones((1, 7)))
 ticks = ticks | (run & ~ndi.binary_dilation(chan, iterations=2))
 ticks = ndi.binary_dilation(ticks, iterations=3)
-clean = cv2.inpaint(im, ticks.astype(np.uint8)*255, 6, cv2.INPAINT_TELEA)
+# 1.0.88: la imagen se deja tal cual (con sus rayas de escala); --borrar-rayas recupera el borrado antiguo
+clean = cv2.inpaint(im, ticks.astype(np.uint8)*255, 6, cv2.INPAINT_TELEA) if '--borrar-rayas' in sys.argv else im.copy()
 # channel region (solid, filled): close holes per side
 chan_s = ndi.binary_closing(chan, iterations=4)
 chan_s = ndi.binary_fill_holes(chan_s)
@@ -33,7 +34,7 @@ cl = 0.3*cr + 0.59*cg + 0.11*cb
 k = cl/255.0
 dark = np.stack([14 + 70*k**1.3*1.08, 13 + 66*k**1.3*1.0, 12 + 58*k**1.3*0.95], -1)  # BGR cool steel
 area = ndi.binary_dilation(chan_s, iterations=9)
-warm = ((cr - cb) > 3) & area
+warm = ((cr - cb) > 3) & area & ~ticks  # las rayas doradas junto al canal se quedan
 target = ndi.binary_dilation(chan_s, iterations=2) | warm
 alpha = cv2.GaussianBlur(target.astype(np.float32), (0, 0), 1.4)[..., None]
 empty = clean.astype(float)*(1-alpha) + dark*alpha
@@ -68,6 +69,10 @@ dist = ndi.distance_transform_edt(bg)
 shadow = 0.6*np.exp(-dist/9.0)
 edge = np.clip(1.0 - dist/1.5, 0, 1)  # antialias of the frame edge
 a = np.where(bg, np.maximum(edge, shadow), 1.0)
+if '--borrar-rayas' not in sys.argv:
+    # las rayas de fuera del marco también son de la imagen: opacas según su brillo, sin el fondo de alrededor
+    ta = np.where(bg & ticks, np.clip((L - 25.0) / 70.0, 0, 1), 0.0)
+    a = np.maximum(a, ta); edge = np.maximum(edge, (ta > 0).astype(float))
 col_w = np.where(bg, edge, 1.0)[..., None]   # colour weight: frame colour at the edge, black shadow beyond
 for name, img in (('full', clean.astype(float)), ('empty', np.clip(empty, 0, 255))):
     rgb = img*col_w

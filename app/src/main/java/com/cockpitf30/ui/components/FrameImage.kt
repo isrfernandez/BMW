@@ -22,21 +22,30 @@ import com.cockpitf30.ui.components.FrameImageData as D
  * hasta el nivel: lo único que se anima. Las dos se generan con tools/cuadro desde la imagen del
  * diseño; sus medidas (canal, borde exterior, panel) están en [FrameImageData].
  *
- * Se pinta en tres tiras: los dos laterales con su proporción y el centro (panel liso) estirado a lo
- * ancho, para que encaje en cualquier ancho sin deformar las barras.
+ * Se pinta en tiras: solo los tramos lisos del marco ([FrameImageData.STRETCH]) se estiran a lo ancho;
+ * laterales, esquinas y rampas van a su proporción, sin deformarse.
  */
 internal class FrameMap(val w: Float, val h: Float, y0: Float, y1: Float) {
     /** Escala de la imagen: el canal de las barras ocupa justo de [y0] a [y1]. */
     val s = (y1 - y0) / (D.CHAN_BOTTOM - D.CHAN_TOP)
     val top = y0 - D.CHAN_TOP * s
-    private val leftW = XS1 * s
-    private val rightW = (D.W - XS2) * s
-    private val mid = (w - leftW - rightW) / (XS2 - XS1)
+    /** Cortes de la imagen (x de origen) y dónde caen en pantalla: solo se estiran los tramos lisos. */
+    private val srcX = floatArrayOf(0f, *D.STRETCH, D.W)
+    private val dstX: FloatArray = run {
+        val flat = D.STRETCH.toList().chunked(2).sumOf { (a, b) -> (b - a).toDouble() }.toFloat()
+        val k = 1f + (w - D.W * s) / (flat * s)  // cuánto se estiran los tramos lisos
+        val out = FloatArray(srcX.size)
+        for (i in 1 until srcX.size) out[i] = out[i - 1] + (srcX[i] - srcX[i - 1]) * s * (if (i % 2 == 0) k else 1f)
+        out
+    }
+    val cuts: Int get() = srcX.size - 1
+    fun src(i: Int) = srcX[i]
 
-    fun x(xi: Float) = when {
-        xi <= XS1 -> xi * s
-        xi >= XS2 -> w - (D.W - xi) * s
-        else -> leftW + (xi - XS1) * mid
+    fun x(xi: Float): Float {
+        var i = 1
+        while (i < srcX.size - 1 && xi > srcX[i]) i++
+        val f = (xi - srcX[i - 1]) / (srcX[i] - srcX[i - 1])
+        return dstX[i - 1] + (dstX[i] - dstX[i - 1]) * f
     }
     fun y(yi: Float) = top + yi * s
     fun yImg(y: Float) = (y - top) / s
@@ -73,10 +82,18 @@ internal class FrameMap(val w: Float, val h: Float, y0: Float, y1: Float) {
     }
     val panelBox: Rect by lazy(LazyThreadSafetyMode.NONE) { panel.getBounds() }
 
-    companion object {
-        /** Columnas de corte: a la izquierda y derecha de ellas la imagen va sin estirar. */
-        const val XS1 = 330f
-        val XS2 = D.W - 330f
+    /**
+     * Altura (0..1) en la barra de la imagen para una altura lógica [f] de la escala: las cifras van en
+     * las rayas que trae la imagen ([D.SPEED_TICKS], [D.RPM_TICKS]), así que el relleno se ajusta a ellas.
+     */
+    fun barFraction(f: Float, marks: List<Float>, ticks: FloatArray): Float {
+        val span = D.CHAN_BOTTOM - D.CHAN_TOP
+        val img = listOf(0f) + ticks.map { (D.CHAN_BOTTOM - it) / span } + 1f
+        val log = listOf(0f) + marks.subList(1, ticks.size + 1) + 1f
+        val v = f.coerceIn(0f, 1f)
+        var i = 1
+        while (i < log.size - 1 && v > log[i]) i++
+        return img[i - 1] + (img[i] - img[i - 1]) * ((v - log[i - 1]) / (log[i] - log[i - 1]).coerceAtLeast(1e-4f))
     }
 }
 
@@ -97,9 +114,7 @@ private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap) {
             filterQuality = FilterQuality.High,
         )
     }
-    part(0f, FrameMap.XS1)
-    part(FrameMap.XS1, FrameMap.XS2)
-    part(FrameMap.XS2, D.W)
+    for (i in 0 until m.cuts) part(m.src(i), m.src(i + 1))
 }
 
 /**
