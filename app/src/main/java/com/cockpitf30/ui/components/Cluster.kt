@@ -626,7 +626,7 @@ private class GeoPx(
 ) {
     val ym = (y0 + y1) / 2
     /** Bisel metálico claro por fuera de la franja: ancho en el lado y alto en las puntas. */
-    val rimSide = (if (soft > 0f) 7f else 16f) * density
+    val rimSide = (if (soft > 0f) 13f else 16f) * density
     /**
      * Cuadro anguloso: el borde interior de la franja es más corto que el exterior, así que las
      * puntas se cortan en bisel hacia el centro (fuga de perspectiva: la franja parece en relieve).
@@ -657,6 +657,18 @@ private class GeoPx(
      * para que apunte al centro de la pantalla (punto de fuga), en vez de ser horizontal. Es el mismo
      * corte que el de las puntas ([bevel]), a cualquier altura: el frente del llenado sigue la perspectiva.
      */
+    /**
+     * Pared interior de la franja (1.0.87): la cara lateral que se ve al mirar la franja en relieve
+     * desde el centro, entre el borde interior y el panel. Ocupa el hueco de 14 dp hasta el panel.
+     */
+    val wall = (PANEL_GAP - 1f) * density
+    /** Como [bevel], para una línea [extra] px más hacia dentro que el borde interior. */
+    fun bevelAt(extra: Float): Float {
+        if (soft <= 0f) return 0f
+        val xo = chevronX(y0, 0f); val xi = edgeX(y0, 1f, extra)
+        return (xi - xo) * (ym - y0) / (w / 2f - xo)
+    }
+
     fun slantAt(y: Float, t: Float = 1f): Float {
         val xo = chevronX(y, 0f); val xi = edgeX(y, t)
         val run = w / 2f - xo
@@ -734,7 +746,7 @@ private fun DrawScope.drawPanel(
     g: GeoPx, scene: CarScene, rangeKm: Int?, outsideTemp: String?, tm: TextMeasurer, st: Overlay,
     page: Float, map: MapFrame, mapText: MapText, focused: Boolean,
 ) {
-    val inset = g.band + g.dp(14f)
+    val inset = g.band + g.dp(PANEL_GAP)
     val top = g.y0 + g.dp(PANEL_TOP.value)
     val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
     val (panel, pts) = panelOutline(g, top, bottom, inset)
@@ -794,7 +806,7 @@ private fun DrawScope.drawFacets(g: GeoPx, pts: List<Offset>, triangles: ImageBi
  * lados son curvos como las franjas y solo se redondean las cuatro esquinas.
  */
 private fun panelOutline(g: GeoPx, top: Float, bottom: Float, inset: Float): Pair<Path, List<Offset>> {
-    val xt = g.edgeX(top, 1f, g.dp(14f)); val xb = g.edgeX(bottom, 1f, g.dp(14f))
+    val xt = g.edgeX(top, 1f, g.dp(PANEL_GAP)); val xb = g.edgeX(bottom, 1f, g.dp(PANEL_GAP))
     val pts = listOf(
         Offset(xt, top), Offset(g.w - xt, top),
         Offset(g.w - g.xv - inset, g.ym), Offset(g.w - xb, bottom),
@@ -802,7 +814,7 @@ private fun panelOutline(g: GeoPx, top: Float, bottom: Float, inset: Float): Pai
     )
     if (g.soft <= 0f) return roundedPolygon(pts, g.dp(22f)) to pts
     val corner = g.dp(12f)
-    val left = { y: Float -> g.edgeX(y, 1f, g.dp(14f)) }
+    val left = { y: Float -> g.edgeX(y, 1f, g.dp(PANEL_GAP)) }
     // Lados curvos en tramos cortos; las esquinas se redondean con una curva de [corner].
     val poly = ArrayList<Offset>(); val radii = ArrayList<Float>()
     fun side(from: Float, to: Float, x: (Float) -> Float) {
@@ -851,7 +863,7 @@ private fun roundedPolygonR(points: List<Offset>, radii: List<Float>) = Path().a
 /** Dos marcas abajo en el centro: cuál de las dos vistas del panel se está viendo. */
 /** Forma y rectángulo del panel central (compartido por el coche/mapa y la vista Athos). */
 private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
-    val inset = g.band + g.dp(14f)
+    val inset = g.band + g.dp(PANEL_GAP)
     val top = g.y0 + g.dp(PANEL_TOP.value)
     val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
     val panel = panelOutline(g, top, bottom, inset).first
@@ -873,7 +885,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val lifeState by lifecycle.currentStateFlow.collectAsState()
     val resumed = lifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-    val left = g.scaleWidth + 6.dp + g.band + 14.dp
+    val left = g.scaleWidth + 6.dp + g.band + PANEL_GAP.dp
     val top = g.frameTop + PANEL_TOP
     val panelW = width - left * 2
     val panelH = g.frameBottom - PANEL_BOTTOM - top
@@ -1214,7 +1226,7 @@ private fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm:
     clipPath(panel) {
         translate(left = (-1f - page) * pw) {
             // Lo que entra la esquina de arriba (recortada en diagonal) respecto al borde del panel.
-            val edgeInset = g.edgeX(bounds.top, 1f, g.dp(14f)) - bounds.left
+            val edgeInset = g.edgeX(bounds.top, 1f, g.dp(PANEL_GAP)) - bounds.left
             clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
         }
     }
@@ -1493,6 +1505,9 @@ private const val METAL_STEPS = 56
 /** Cuánto más ancha es la franja arriba (y más estrecha abajo) que a media altura. */
 private const val BAND_TAPER = 0.16f
 private const val RIM_STEPS = 16
+private const val WALL_STEPS = 16
+/** Hueco entre el borde interior de la franja y el panel (1.0.87: 20 dp, antes 14): lo ocupa la pared interior. */
+private const val PANEL_GAP = 20f
 
 /** Trazados de un marco (izquierdo o reflejado) que no dependen del valor. */
 private class FramePaths(g: GeoPx, val mirrored: Boolean) {
@@ -1537,6 +1552,20 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
     /** Filo de luz a lo largo del borde exterior del bisel. */
     val rimEdge = chevron(g, -g.rimSide + g.dp(2.5f), g.y0, g.y1)
     val inner = chevronF(g, 1f, g.y0 + g.bevel, g.y1 - g.bevel)
+    /** Borde de la pared interior contra el panel (sus puntas también fugan al centro). */
+    val wallEdge = chevronF(g, 1f, g.y0 + g.bevelAt(g.wall), g.y1 - g.bevelAt(g.wall), g.wall)
+    /** Cara de la pared interior: del borde interior de la franja a [wallEdge]. */
+    val wall: Path = Path().apply {
+        g.trace(this, g.y0 + g.bevel, g.y1 - g.bevel, true, { y -> g.edgeX(y, 1f) }) { x, y -> o(g, x, y) }
+        g.trace(this, g.y1 - g.bevelAt(g.wall), g.y0 + g.bevelAt(g.wall), false, { y -> g.edgeX(y, 1f, g.wall) }) { x, y -> o(g, x, y) }
+        close()
+    }
+    /** Líneas a lo ancho de la pared para su degradado de luz (de la arista de la franja al fondo). */
+    val wallSteps: List<Path> = List(WALL_STEPS) { i ->
+        val e = g.wall * (i + 0.5f) / WALL_STEPS
+        chevronF(g, 1f, g.y0 + g.bevelAt(e), g.y1 - g.bevelAt(e), e)
+    }
+    val wallStroke = Stroke(g.wall / WALL_STEPS + 1f)
     /** Trazado del relleno: se reutiliza en cada fotograma. */
     val filled = Path()
     val shimmer = Path()
@@ -1624,6 +1653,34 @@ private fun DrawScope.drawRim(g: GeoPx, f: FramePaths) {
     )
     // Bisel: de un filo casi blanco por fuera a acero más oscuro contra la franja, suavizado.
     clipPath(f.rim) {
+        if (g.soft > 0f) {
+            // 1.0.87: bisel de pieza maciza, como la referencia: filo de luz por fuera, cara de acero
+            // pavonado con un segundo reflejo y garganta oscura contra la franja (no plata plana).
+            val day = Cockpit.Light
+            val k = if (day) 0.55f else 0f
+            fun d(c: Color) = androidx.compose.ui.graphics.lerp(c, Color(0xFFE8ECF0), k)
+            for (i in 0 until RIM_STEPS) {
+                val t = (i + 0.5f) / RIM_STEPS
+                val c = when {
+                    t < 0.10f -> androidx.compose.ui.graphics.lerp(Color.White, Color(0xFFB8C1CB), t / 0.10f)
+                    t < 0.40f -> androidx.compose.ui.graphics.lerp(Color(0xFFB8C1CB), Color(0xFF4C5561), (t - 0.10f) / 0.30f)
+                    t < 0.62f -> androidx.compose.ui.graphics.lerp(Color(0xFF4C5561), Color(0xFF9AA4B0), (t - 0.40f) / 0.22f)
+                    t < 0.85f -> androidx.compose.ui.graphics.lerp(Color(0xFF9AA4B0), Color(0xFF3A414B), (t - 0.62f) / 0.23f)
+                    else -> androidx.compose.ui.graphics.lerp(Color(0xFF3A414B), Color(0xFF0C0F13), (t - 0.85f) / 0.15f)
+                }
+                drawPath(
+                    f.rimSteps[i],
+                    Brush.verticalGradient(
+                        0f to d(androidx.compose.ui.graphics.lerp(c, Color.White, 0.25f)), 0.45f to d(c),
+                        0.5f to d(androidx.compose.ui.graphics.lerp(c, Color.White, 0.35f)), 0.58f to d(c),
+                        1f to d(androidx.compose.ui.graphics.lerp(c, Color.Black, 0.3f)),
+                        startY = g.y0, endY = g.y1,
+                    ),
+                    style = f.rimStroke,
+                )
+            }
+            return@clipPath
+        }
         for (i in 0 until RIM_STEPS) {
             val t = (i + 0.5f) / RIM_STEPS
             val c = when {
@@ -1752,10 +1809,20 @@ private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
         // Sombra interior en muchos trazos finos y tenues: degradado continuo, sin escalones.
         for (i in 1..8) drawPath(f.outer, Color.Black.copy(alpha = 0.045f), style = Stroke(g.dp(4f * i)))
     }
+    clipPath(f.full) {
+        // 1.0.87: la franja queda hundida entre dos paredes: sombra también desde el borde interior,
+        // por encima del relleno (el cobre se ve en el fondo de un canal, como la imagen de referencia).
+        for (i in 1..6) drawPath(f.inner, Color.Black.copy(alpha = 0.06f), style = Stroke(g.dp(3.5f * i)))
+        // Garganta: costura oscura justo en los dos cantos del canal.
+        drawPath(f.inner, Color.Black.copy(alpha = 0.45f), style = Stroke(g.dp(5f), join = StrokeJoin.Round))
+        drawPath(f.outer, Color.Black.copy(alpha = 0.45f), style = Stroke(g.dp(5f), join = StrokeJoin.Round))
+    }
     clipPath(f.full, ClipOp.Difference) {
         val k = if (day) 0.6f else 1f
-        for (i in 1..10) drawPath(f.inner, Color.Black.copy(alpha = 0.07f * k), style = Stroke(g.dp(5f * i)))
+        // Sombra que el bloque (franja + pared) proyecta sobre el panel, desde el pie de la pared.
+        for (i in 1..10) drawPath(f.wallEdge, Color.Black.copy(alpha = 0.07f * k), style = Stroke(g.dp(5f * i)))
     }
+    drawLuxWall(g, f)
     drawPath(
         f.inner,
         Brush.verticalGradient(
@@ -1766,6 +1833,37 @@ private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
         style = Stroke(g.dp(4.5f), join = StrokeJoin.Round),
     )
     drawPath(f.inner, Color.White.copy(alpha = 0.55f), style = Stroke(g.dp(1f), join = StrokeJoin.Round))
+}
+
+/**
+ * Pared interior de la franja: acero pavonado que se oscurece hacia el fondo (el panel), con la luz
+ * por arriba y un reflejo a media altura; arista de luz al pie, donde toca el panel. Es lo que da el
+ * grosor de pieza maciza de la imagen de referencia. Fijo (capa estática).
+ */
+private fun DrawScope.drawLuxWall(g: GeoPx, f: FramePaths) {
+    val day = Cockpit.Light
+    val top = if (day) Color(0xFFDDE2E8) else Color(0xFFAEB8C4)
+    val bottom = if (day) Color(0xFF6F7985) else Color(0xFF0E1216)
+    clipPath(f.wall) {
+        drawPath(f.wall, bottom)
+        for (i in 0 until WALL_STEPS) {
+            val t = (i + 0.5f) / WALL_STEPS
+            // Curva suave: la arista de arriba brilla y la mayor parte de la cara cae en sombra.
+            val c = androidx.compose.ui.graphics.lerp(top, bottom, (t * (2f - t)).coerceIn(0f, 1f))
+            drawPath(
+                f.wallSteps[i],
+                Brush.verticalGradient(
+                    0f to androidx.compose.ui.graphics.lerp(c, Color.White, 0.22f), 0.42f to c,
+                    0.5f to androidx.compose.ui.graphics.lerp(c, Color.White, 0.30f), 0.6f to c,
+                    1f to androidx.compose.ui.graphics.lerp(c, Color.Black, 0.35f),
+                    startY = g.y0, endY = g.y1,
+                ),
+                style = f.wallStroke,
+            )
+        }
+    }
+    // Arista al pie de la pared: un filo fino de luz, como el canto del panel que la toca.
+    drawPath(f.wallEdge, Color.White.copy(alpha = if (day) 0.55f else 0.22f), style = Stroke(g.dp(1f), join = StrokeJoin.Round))
 }
 
 private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
@@ -1815,8 +1913,10 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
         // Remates de las puntas: tapa cromada en bisel arriba y abajo (sin brazos: el marcador va solo).
         // Bisel de las puntas: del filo de fuera (arriba del todo) al borde de dentro, que fuga hacia
         // el centro. Cara del bisel en sombra y arista cromada.
-        listOf(g.y0 to g.y0 + g.bevel, g.y1 to g.y1 - g.bevel).forEach { (yo, yi) ->
-            val a = o(g.chevronX(yo, -g.rimSide * 0.5f), yo); val e = o(g.edgeX(yi, 1f), yi)
+        // 1.0.87: llega hasta el pie de la pared interior (la tapa cierra el bloque entero).
+        val bw = g.bevelAt(g.wall)
+        listOf(g.y0 to g.y0 + bw, g.y1 to g.y1 - bw).forEach { (yo, yi) ->
+            val a = o(g.chevronX(yo, -g.rimSide * 0.5f), yo); val e = o(g.edgeX(yi, 1f, g.wall), yi)
             drawLine(Color.Black.copy(alpha = 0.55f), a + Offset(0f, g.dp(1.5f)), e + Offset(0f, g.dp(1.5f)), g.dp(4f), StrokeCap.Round)
             drawLine(Brush.linearGradient(listOf(Color.White, Color(0xFFB9C3CE), Color(0xFF6E7A88)), a, e), a, e, g.dp(2.5f), StrokeCap.Round)
         }
@@ -1863,6 +1963,7 @@ private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook,
         drawPath(f.full, ends)
         drawPath(f.rim, ends)
         drawPath(f.inner, ends, style = Stroke(g.dp(6f)))
+        drawPath(f.wall, ends)
         drawPath(f.outer, ends, style = Stroke(g.dp(4f)))
     }
 }
