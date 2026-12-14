@@ -75,6 +75,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
@@ -356,6 +357,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 ?.takeIf { it.level != com.cockpitf30.vehicle.ServiceLevel.UNKNOWN }
         }
         val scene = remember(homeRes, trianglesRes) { CarScene(homeRes, trianglesRes) }
+        val frameEmpty = ImageBitmap.imageResource(com.cockpitf30.R.drawable.cuadro_vacio)
+        val frameFull = ImageBitmap.imageResource(com.cockpitf30.R.drawable.cuadro_lleno)
         // El cuadro se pinta en capas independientes: cada una solo se vuelve a dibujar cuando cambia
         // lo suyo. Antes un único lienzo repintaba todo (coche, mapa, marcos, cifras) en cada
         // fotograma por el destello de las barras; ahora ese destello es una capa mínima.
@@ -390,12 +393,18 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // 2) Franjas vacías de acero: fijas.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
+            if (IMAGE_FRAME) { drawFrameImage(geo.fm, frameEmpty); return@Canvas }
             drawFrameBase(geo, mirrored = false)
             drawFrameBase(geo, mirrored = true)
         }
         // 3) Relleno de velocidad y rpm: solo cuando se mueve la aguja.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
+            if (IMAGE_FRAME) {
+                drawFrameImageFill(geo.fm, frameFull, speed, right = false, geo.y0, geo.y1)
+                drawFrameImageFill(geo.fm, frameFull, rpm, right = true, geo.y0, geo.y1)
+                return@Canvas
+            }
             // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
             drawFrameFill(geo, mirrored = false, fraction = speed, look = speedLook(speed))
             // rpm: mismo formato que la velocidad; el tono del metal cambia con el régimen.
@@ -406,15 +415,21 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             val geo = geoCache.get(g, this)
             // Con las dos barras vacías (parado y motor apagado) no se lee la fase: no se repinta nada.
             val s = speed; val r = rpm
+            if (IMAGE_FRAME) return@Canvas
             if (s > 0f) drawFrameShimmer(geo, mirrored = false, fraction = s, phase = phase)
             if (r > 0f) drawFrameShimmer(geo, mirrored = true, fraction = r, phase = (phase + 0.5f) % 1f)
         }
         // 5) Marcas, bisel cromado, cifras y barras pequeñas: casi fijo.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            if (geo.soft > 0f) drawLuxPanelInset(geo)
-            drawFrameTop(geo, mirrored = false, look = SpeedMetal, marks = SPEED_FRACTIONS)
-            drawFrameTop(geo, mirrored = true, look = RpmMetal, marks = RPM_FRACTIONS)
+            if (IMAGE_FRAME) {
+                drawImageTicks(geo, SPEED_FRACTIONS, right = false)
+                drawImageTicks(geo, RPM_FRACTIONS, right = true)
+            } else {
+                if (geo.soft > 0f) drawLuxPanelInset(geo)
+                drawFrameTop(geo, mirrored = false, look = SpeedMetal, marks = SPEED_FRACTIONS)
+                drawFrameTop(geo, mirrored = true, look = RpmMetal, marks = RPM_FRACTIONS)
+            }
 
             // El 0 no se rotula (no cabe colgando bajo la última marca); su marca sí se dibuja.
             val sMask = speedEngraved
@@ -584,8 +599,9 @@ private val PANEL_BOTTOM = 10.dp
 /** Medidas del cuadro en dp, compartidas entre el dibujo y los textos. */
 private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) {
     /** Margen de arriba: sin los rótulos «km/h» y «1/min x 1000» (1.0) basta un respiro hasta el borde. */
-    val frameTop = 12.dp
-    val statusHeight = 50.dp
+    // Con la imagen fija del cuadro, su marco sobresale del canal por arriba y por abajo: más margen.
+    val frameTop = if (IMAGE_FRAME) 24.dp else 12.dp
+    val statusHeight = if (IMAGE_FRAME) 62.dp else 50.dp
     val frameBottom = height - statusHeight
     /** Margen exterior: las cifras van ya dentro de la franja, así que basta un respiro. */
     /** Cuadro anguloso: las cifras van fuera de la franja, así que hace falta sitio por fuera. */
@@ -612,6 +628,11 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
 private fun softness() = LUX_SOFT
+/**
+ * 1.0.87: el marco y las barras son la imagen del diseño de Israel ([FrameMap]); solo se anima el
+ * relleno. El cuadro dibujado por código queda detrás de este interruptor por si hiciera falta volver.
+ */
+private const val IMAGE_FRAME = true
 private const val LUX_SOFT = 0.035f
 private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
@@ -647,6 +668,8 @@ private class GeoPx(
     fun edgeX(y: Float, t: Float, extra: Float = 0f) = chevronX(y, bandAt(y) * t + extra)
     val half = (y1 - y0) / 2
     fun dp(v: Float) = v * density
+    /** Colocación de la imagen fija del cuadro (1.0.87, [IMAGE_FRAME]). */
+    val fm: FrameMap by lazy(LazyThreadSafetyMode.NONE) { FrameMap(w, h, y0, y1) }
 
     /**
      * 1.0.86: cuánto baja (o sube) el borde interior de un corte de la franja hecho a la altura [y]
@@ -751,7 +774,7 @@ private fun DrawScope.drawPanel(
         drawPath(panel, tint, alpha = 0.9f, blendMode = BlendMode.Hue)
         if (DriveModes.palette.dim > 0f) drawPath(panel, Color.Black.copy(alpha = DriveModes.palette.dim))
     }
-    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f)
+    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = if (IMAGE_FRAME) 0f else 0.10f)
     if (focused) drawPath(panel, Cyan.copy(alpha = 0.25f), style = Stroke(g.dp(8f)), blendMode = BlendMode.Plus)
     drawPath(panel, edge, style = Stroke(g.dp(if (focused) 2f else 1.2f)))
     drawPageDots(g, bottom, page)
@@ -796,6 +819,7 @@ private fun panelOutline(g: GeoPx, top: Float, bottom: Float, inset: Float): Pai
         Offset(g.w - g.xv - inset, g.ym), Offset(g.w - xb, bottom),
         Offset(xb, bottom), Offset(g.xv + inset, g.ym),
     )
+    if (IMAGE_FRAME) return g.fm.panel to pts
     if (g.soft <= 0f) return roundedPolygon(pts, g.dp(22f)) to pts
     val corner = g.dp(12f)
     val left = { y: Float -> g.edgeX(y, 1f, g.dp(PANEL_GAP)) }
@@ -851,6 +875,7 @@ private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
     val top = g.y0 + g.dp(PANEL_TOP.value)
     val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
     val panel = panelOutline(g, top, bottom, inset).first
+    if (IMAGE_FRAME) { val b = g.fm.panelBox; return Triple(panel, b, b.width) }
     return Triple(panel, Rect(g.xv + inset, top, g.w - g.xv - inset, bottom), g.w - 2 * (g.xv + inset))
 }
 
@@ -1214,7 +1239,7 @@ private fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm:
             clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
         }
     }
-    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f)
+    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = if (IMAGE_FRAME) 0f else 0.10f)
     drawPath(panel, edge, style = Stroke(g.dp(if (focused) 2f else 1.2f)))
     drawPageDots(g, bounds.bottom, page)
 }
@@ -1839,6 +1864,22 @@ private fun DrawScope.drawLuxFrame(g: GeoPx, f: FramePaths) {
     drawPath(f.full, Color.Black.copy(alpha = 0.8f), style = Stroke(g.dp(2.5f), join = StrokeJoin.Round))
 }
 
+/** Rayas de escala por fuera del marco de la imagen: largas en cada cifra, cortas a mitad de camino. */
+private fun DrawScope.drawImageTicks(g: GeoPx, marks: List<Float>, right: Boolean) {
+    val day = Cockpit.Light
+    val ticks = marks + marks.zipWithNext { a, b -> (a + b) / 2 }
+    ticks.forEach { fr ->
+        val y = g.y1 - (g.y1 - g.y0) * fr
+        val edge = g.fm.frameEdge(y, right) ?: return@forEach
+        val major = fr in marks
+        val l = g.dp(if (major) 12f else 6f)
+        val gap = g.dp(4f)
+        val a = Offset(if (right) edge + gap else edge - gap, y)
+        val b = Offset(if (right) edge + gap + l else edge - gap - l, y)
+        drawLine(if (day) Color(0xFF3A4352).copy(alpha = if (major) 0.8f else 0.5f) else Color(0xFFE2B98A).copy(alpha = if (major) 0.85f else 0.45f), a, b, g.dp(if (major) 2f else 1.4f))
+    }
+}
+
 private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
     val f = g.frame(mirrored)
     // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
@@ -1946,7 +1987,8 @@ private fun DrawScope.drawMark(
         // Cuadro anguloso: cifra fuera de la franja, más allá del filo cromado y de su raya; las ya
         // alcanzadas en cobre, las demás en plata.
         val cyO = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
-        val right = g.chevronX(cyO, -g.rimSide - g.dp(20f))
+        val right = if (IMAGE_FRAME) (g.fm.frameEdge(cyO, mirrored)?.let { if (mirrored) g.w - it else it } ?: g.chevronX(cyO, -g.rimSide)) - g.dp(22f)
+            else g.chevronX(cyO, -g.rimSide - g.dp(20f))
         val cxO = right - label.size.width / 2f
         val day = Cockpit.Light
         val c = when {
