@@ -193,6 +193,10 @@ object VoiceAssistant {
     private const val ANNOUNCE_WAIT_MS = 60_000L
     /** Tras una indicación de Maps, un respiro antes de hablar (Maps a veces encadena dos frases). */
     private const val MAPS_AFTER_MS = 1_200L
+    /** Cola del altavoz tras el último audio (latencia de salida de la radio). */
+    private const val TAIL_MS = 120L
+    /** Reintentos de Google en un mismo turno (fallos al abrirse, o ruido sin palabras). */
+    private const val GOOGLE_RETRIES = 2
 
     private val _humor = MutableStateFlow(Personality.DEFAULT_HUMOR)
     /** Nivel de humor, 0..100 % (se guarda en Ajustes). */
@@ -378,6 +382,7 @@ object VoiceAssistant {
         stopAudio()
         dropRecognizer()
         stopSpeaking()
+        releaseTones()
         _state.update { it.copy(phase = AssistantPhase.PAUSED, level = 0f) }
     }
 
@@ -498,6 +503,8 @@ object VoiceAssistant {
         audioJob = null
     }
 
+    private var aecLogged = false
+
     /** El micrófono ha dejado de dar audio: hay que cerrarlo y abrirlo otra vez. */
     private class MicLost(msg: String) : Exception(msg)
 
@@ -515,6 +522,8 @@ object VoiceAssistant {
                 android.media.audiofx.AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true }
             else null
         }.getOrNull()
+        // Sin cancelador de eco en la radio, «callarse al hablarle encima» se oye a sí misma: queda en Diagnóstico.
+        if (!aecLogged) { aecLogged = true; logState("cancelador de eco del sistema: " + if (echo?.enabled == true) "sí" else "no (la voz encima se confunde con su eco)") }
         // Dos reconocedores: uno restringido a la frase de activación (mucho más fiable que buscarla en
         // texto libre, porque el modelo no conoce «BMW») y otro libre para la orden.
         val wakeRec = Recognizer(m, RATE.toFloat(), VoiceCommands.WAKE_GRAMMAR).apply { setWords(true) }
@@ -976,6 +985,7 @@ object VoiceAssistant {
     /** «Hola Athos»: pitido y a escuchar la orden. */
     private fun wake() {
         if (demoHold) return
+        ignoredInFollowUp = 0
         // Las órdenes las entiende mucho mejor el reconocedor de Google (si la radio lo tiene); Vosk
         // solo escucha «Hola Athos» y las interrupciones.
         if (useGoogle()) { listenWithGoogle(); return }
@@ -986,21 +996,24 @@ object VoiceAssistant {
         beep()
     }
 
-    private fun beep() {
-        runCatching {
-            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 150)
-            scope.launch { delay(400); tone.release() }
-        }
-    }
+    private fun beep() { tone(loud = true)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP2, 150) } } }
 
     /** Aviso suave de «ya te escucho» en la conversación seguida (antes no había ninguno y se hablaba antes de tiempo). */
-    private fun cue() {
-        runCatching {
-            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 35)
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 60)
-            scope.launch { delay(300); tone.release() }
-        }
+    private fun cue() { tone(loud = false)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP, 60) } } }
+
+    /**
+     * 1.0.86: los dos tonos se crean una vez y se reutilizan. Antes se creaba un ToneGenerator (con su
+     * AudioTrack) en cada pitido: en la radio eso retrasaba el pitido justo cuando ya se podía hablar.
+     */
+    private var beepTone: ToneGenerator? = null
+    private var cueTone: ToneGenerator? = null
+    private fun tone(loud: Boolean): ToneGenerator? = runCatching {
+        if (loud) beepTone ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70).also { beepTone = it }
+        else cueTone ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 35).also { cueTone = it }
+    }.getOrNull()
+    private fun releaseTones() {
+        beepTone?.let { runCatching { it.release() } }; beepTone = null
+        cueTone?.let { runCatching { it.release() } }; cueTone = null
     }
 
     // ---------------------------------------------------------------- toque en la tarjeta
@@ -1069,6 +1082,9 @@ object VoiceAssistant {
         }
     }
 
+    /** Se puede seguir escuchando: con Google o con el micrófono de Vosk abierto. */
+    private fun canListen() = resumed && (useGoogle() || audioJob?.isActive == true)
+
     /** Vuelve a abrir el micrófono de Vosk sin tocar la fase (puede estar respondiendo). */
     private fun backToVosk() {
         if (!resumed || audioJob?.isActive == true || !VoiceModel.isReady(app) || !settings().assistantEnabled) return
@@ -1099,44 +1115,47 @@ object VoiceAssistant {
     /** Sesión de escucha de Google en curso: los avisos de una anterior se ignoran. */
     private var googleSession = 0
 
-    private fun startGoogle(followUp: Boolean, timeoutMs: Long, retried: Boolean = false) {
+    /**
+     * Una escucha de Google (un turno). 1.0.86, rehecho para la conversación seguida:
+     * - Si Google falla ANTES de que hables (el reconocedor reutilizado da «ocupado», «error de cliente»
+     *   o «no coincide» al instante; pasa mucho al abrirlo turno tras turno), se crea uno nuevo y se
+     *   reintenta en el acto, sin pitar otra vez. Antes, en la conversación seguida, se caía a Vosk
+     *   libre: el modelo pequeño no entiende frases normales, así que a la segunda o tercera frase «no
+     *   entendía nada», ignoraba lo oído dos veces y cerraba la conversación.
+     * - Si oye algo sin palabras (ruido, la cola de su propia voz) y queda tiempo, vuelve a escuchar
+     *   con Google el tiempo que queda (con aviso suave).
+     * - Vosk solo vuelve a abrir el micrófono cuando Google ha terminado del todo (Android 10 da el
+     *   micrófono a la app de delante: con Vosk abierto a la vez, Google solo oiría silencio).
+     */
+    private fun startGoogle(followUp: Boolean, timeoutMs: Long, attempt: Int = 0, cueOnReady: Boolean = true) {
         val r = recognizer()
         if (r == null) { _state.update { it.copy(engine = "Vosk") }; settingsFallback(); return }
         google = r
         val session = ++googleSession
         var started = false
         var ready = false
-        // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda 1-2 s en
-        // abrirse): antes contaba desde que se pedía y quedaban 3-4 s para contestar.
-        var readyAt = System.currentTimeMillis()
+        val askedAt = System.currentTimeMillis()
+        // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda en abrirse).
+        var readyAt = askedAt
         fun left() = readyAt + timeoutMs - System.currentTimeMillis()
         fun live() = google === r && googleSession == session
+        /** Otra escucha de Google en el mismo turno, con reconocedor nuevo si el de ahora se ha roto. */
+        fun again(why: String, fresh: Boolean, ms: Long, cue: Boolean) {
+            logState("Google $why: reintento ${attempt + 1}")
+            quickJob?.cancel()
+            if (fresh) dropRecognizer() else stopGoogle()
+            startGoogle(followUp, ms, attempt + 1, cueOnReady = cue)
+        }
         fun finish(text: String?, error: Int?) {
             if (!live()) return
             quickJob?.cancel()
             stopGoogle()
             this.followUp = false
-            // Primero se reabre Vosk (para poder interrumpir la respuesta) y luego se contesta.
             if (_state.value.phase == AssistantPhase.LISTENING) set(if (VoiceModel.isReady(app)) AssistantPhase.WAITING else AssistantPhase.NO_MODEL)
-            backToVosk()
             when {
                 !text.isNullOrBlank() -> {
                     val cmd = VoiceCommands.afterWakeWord(text)?.ifBlank { null } ?: text
                     execute(cmd, followUp)
-                }
-                // Conversación seguida y Google falla sin haber oído nada (ocupado, error de
-                // cliente…: pasa al abrirlo dos veces seguidas en la radio): antes se cortaba la
-                // charla al segundo turno; ahora sigue escuchando con Vosk el tiempo que quedaba.
-                followUp && !started && error != null && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    logState("seguida: Google error $error, sigo con Vosk")
-                    listenFollowUp(timeoutMs.coerceAtLeast(4_000L), paused = false)
-                }
-                // Google ha oído algo pero no lo ha entendido (ruido, su propio eco…): antes se cortaba
-                // la conversación ahí, a los dos o tres turnos. Ahora se sigue escuchando con Vosk el
-                // tiempo que quedaba (mínimo 4 s).
-                followUp && error != null && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && left() > 1_500 -> {
-                    logState("seguida: Google error $error, sigo con Vosk ${left() / 1000} s")
-                    listenFollowUp(left().coerceAtLeast(4_000L), paused = false)
                 }
                 followUp -> logState("seguida: fin (${error?.let { "Google $it" } ?: "sin nada"})")
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == null ->
@@ -1146,14 +1165,16 @@ object VoiceAssistant {
                     say("El reconocedor de Google ha fallado. Prueba otra vez")
                 }
             }
+            // Si no ha vuelto a escuchar con Google, Vosk recupera el micrófono («Athoox», cortarla hablando).
+            if (google == null && !(_state.value.phase == AssistantPhase.LISTENING && _state.value.engine == "Google")) backToVosk()
         }
         /** Ya graba: pitido (o aviso suave en la conversación seguida) en ese momento, no antes. */
         fun onReady() {
             if (ready || !live()) return
             ready = true
             readyAt = System.currentTimeMillis()
-            logState("Google listo en ${System.currentTimeMillis() - googleAskedAt} ms")
-            if (followUp) cue() else beep()
+            logState("Google listo en ${readyAt - googleAskedAt} ms" + if (attempt > 0) " (intento ${attempt + 1})" else "")
+            if (cueOnReady) { if (followUp) cue() else beep() }
         }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = onReady()
@@ -1170,14 +1191,18 @@ object VoiceAssistant {
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
-                // Reutilizar el reconocedor ahorra conectarse cada vez, pero algunas versiones dan «ocupado» o
-                // «error de cliente» al volver a empezar enseguida: se crea uno nuevo y se reintenta una vez.
-                val restartable = error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                    error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED || error == 10 /* ERROR_TOO_MANY_REQUESTS */
-                if (restartable && live() && !started && !retried) {
-                    logState("Google error $error al empezar: reconocedor nuevo")
-                    dropRecognizer()
-                    startGoogle(followUp, timeoutMs, retried = true)
+                if (!live()) return
+                val now = System.currentTimeMillis()
+                // Falla al abrirse (antes de oír nada y enseguida): reconocedor nuevo y otra vez, sin pitar de nuevo.
+                val glitch = !started && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
+                    error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && (!ready || now - readyAt < 1_500)
+                if (glitch && attempt < GOOGLE_RETRIES) {
+                    again("error $error al abrirse", fresh = true, ms = if (ready) left().coerceAtLeast(3_000L) else timeoutMs, cue = !ready && cueOnReady)
+                    return
+                }
+                // Conversación seguida: ha oído algo sin palabras (ruido, la cola de su voz) y queda tiempo.
+                if (followUp && error == SpeechRecognizer.ERROR_NO_MATCH && left() > 1_500 && attempt < GOOGLE_RETRIES) {
+                    again("sin palabras", fresh = false, ms = left(), cue = true)
                     return
                 }
                 // Cualquier fallo de verdad: la próxima vez, un reconocedor nuevo (no arrastrar uno roto).
@@ -1217,9 +1242,9 @@ object VoiceAssistant {
                     .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName),
             )
         }.onFailure {
-            dropRecognizer()
-            if (!retried) { startGoogle(followUp, timeoutMs, retried = true); return }
-            finish(null, -1); return
+            if (attempt < GOOGLE_RETRIES) { again("no arranca (${it.javaClass.simpleName})", fresh = true, ms = timeoutMs, cue = cueOnReady); return }
+            finish(null, -1)
+            dropRecognizer(); return
         }
         // Si nadie habla en el tiempo de escucha, se cierra (Google a veces espera mucho más).
         scope.launch {
@@ -1301,9 +1326,9 @@ object VoiceAssistant {
             (inFollowUp && !waitingAnswer && guidanceLike))
         if (mapsVoice) {
             logState("voz de Google Maps, no es una orden: «${text.take(40)}»")
-            if (inFollowUp && listen && audioJob?.isActive == true && ignoredInFollowUp < 2) {
+            if (inFollowUp && listen && canListen() && ignoredInFollowUp < 2) {
                 ignoredInFollowUp++
-                listenFollowUp(followMs().coerceAtLeast(4_000L), paused = false)
+                keepListening(followMs().coerceAtLeast(4_000L))
             } else _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false, paused = false) }
             return
         }
@@ -1314,10 +1339,10 @@ object VoiceAssistant {
             // Un trozo de su propio eco o un ruido no acaba la conversación: se sigue escuchando
             // (hasta dos veces seguidas, para que la radio o una charla no la tengan abierta siempre).
             // Antes se cerraba aquí y la charla se cortaba a los dos o tres turnos.
-            if (inFollowUp && listen && ignoredInFollowUp < 2 && audioJob?.isActive == true) {
+            if (inFollowUp && listen && ignoredInFollowUp < 2 && canListen()) {
                 ignoredInFollowUp++
                 logState("seguida: «${text.take(30)}» ignorado, sigo escuchando")
-                listenFollowUp(followMs().coerceAtLeast(4_000L), paused = false)
+                keepListening(followMs().coerceAtLeast(4_000L))
                 return
             }
             ignoredInFollowUp = 0
@@ -3023,9 +3048,10 @@ object VoiceAssistant {
         var w = 0L
         while (w < 60_000L && player === track &&
             runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames }.getOrDefault(false)) {
-            delay(100); w += 100
+            delay(40); w += 40
         }
-        delay(150)
+        // Lo que aún está en el altavoz (la cabeza de lectura va por delante de lo que se oye).
+        delay(TAIL_MS)
     }
 
     /**
@@ -3039,8 +3065,8 @@ object VoiceAssistant {
         var waited = 0L
         while (waited < 120_000L && (runCatching { tts?.isSpeaking == true }.getOrDefault(false) ||
                 player?.playState == AudioTrack.PLAYSTATE_PLAYING)) {
-            delay(300)
-            waited += 300
+            delay(50)
+            waited += 50
         }
         doneSpeaking(why)
     }
@@ -3055,7 +3081,10 @@ object VoiceAssistant {
         // aún en el altavoz; se volvía a escuchar antes de tiempo y se oía a sí misma.
         // Si se sabe lo que suena y con qué retraso vuelve, se espera justo a que acabe (antes 0,5 s fijos).
         val end = echoRef.refEndMs
-        val margin = if (echoRef.ready && end > 0) (end + echoRef.lag * EchoRef.FRAME_MS + 150 - System.currentTimeMillis()).coerceIn(100L, 1_500L) else 500L
+        // 1.0.86: el motor de Android avisa onDone cuando el audio YA ha sonado (espera a la pista): la
+        // cola es solo la latencia del altavoz. Antes 0,5 s fijos + sondeo cada 0,3 s = hasta 0,8 s de
+        // silencio antes del pitido en cada turno.
+        val margin = if (echoRef.ready && end > 0) (end + echoRef.lag * EchoRef.FRAME_MS + 80 - System.currentTimeMillis()).coerceIn(60L, 800L) else TAIL_MS
         unmuteJob = finishWhenSilent(margin, why)
     }
 
@@ -3121,7 +3150,7 @@ object VoiceAssistant {
             null -> wake()
             VoiceCommands.Barge.STOP -> _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, followUp = false, paused = false, replyUntil = 0, speaking = false) }
             VoiceCommands.Barge.PAUSE -> listenFollowUp(PAUSE_MS, paused = rest != null)
-            else -> listenFollowUp(maxOf(HOLD_MS, followMs()), paused = false)
+            else -> keepListening(maxOf(HOLD_MS, followMs()))
         }
     }
 
@@ -3155,6 +3184,15 @@ object VoiceAssistant {
 
     /** Tiempo de escucha tras responder, de Ajustes (5 s por defecto). */
     private fun followMs() = settings().assistantFollowSeconds * 1_000L
+
+    /**
+     * Sigue la conversación sin «Athoox»: con Google si las órdenes van con Google (entiende frases
+     * normales); Vosk libre solo si no hay Google. Antes siempre Vosk aquí, y su modelo pequeño
+     * transcribía mal: la charla se cerraba a los dos o tres turnos.
+     */
+    private fun keepListening(ms: Long) {
+        if (useGoogle() && resumed) listenWithGoogle(followUp = true, timeoutMs = ms) else listenFollowUp(ms, paused = false)
+    }
 
     private fun listenFollowUp(ms: Long, paused: Boolean) {
         logState("escucha ${ms / 1000} s" + if (paused) " (en pausa, «sigue»)" else "")
@@ -3231,14 +3269,14 @@ object VoiceAssistant {
         val follow = listenAfterReply
         listenAfterReply = 0
         when {
-            audioJob?.isActive == true && resumed && follow > 0 && useGoogle() -> {
+            resumed && follow > 0 && useGoogle() -> {
                 // Se abre Google solo cuando su voz ya ha callado del todo (si no, se oye a sí misma).
                 val id = replyId
                 scope.launch {
                     var waited = 0L
-                    // Antes siempre 300 ms de más; ahora en cuanto calla (y un poco por la cola del altavoz).
-                    while (stillTalking() && waited < 60_000) { delay(100); waited += 100 }
-                    delay(150)
+                    // Ya se ha esperado la cola del altavoz al terminar (finishSoon / waitPlayed): sin más
+                    // retraso fijo (antes 150 ms + sondeo de 100 ms), solo por si aún suena algo.
+                    while (stillTalking() && waited < 60_000) { delay(40); waited += 40 }
                     if (replyId == id && _state.value.phase == AssistantPhase.ANSWERING) listenWithGoogle(followUp = true, timeoutMs = follow)
                 }
             }

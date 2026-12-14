@@ -652,6 +652,17 @@ private class GeoPx(
     val half = (y1 - y0) / 2
     fun dp(v: Float) = v * density
 
+    /**
+     * 1.0.86: cuánto baja (o sube) el borde interior de un corte de la franja hecho a la altura [y]
+     * para que apunte al centro de la pantalla (punto de fuga), en vez de ser horizontal. Es el mismo
+     * corte que el de las puntas ([bevel]), a cualquier altura: el frente del llenado sigue la perspectiva.
+     */
+    fun slantAt(y: Float, t: Float = 1f): Float {
+        val xo = chevronX(y, 0f); val xi = edgeX(y, t)
+        val run = w / 2f - xo
+        return if (run <= 1f) 0f else (xi - xo) * (ym - y) / run
+    }
+
     private val softR = soft * half
     private val softNorm = if (soft > 0f) kotlin.math.sqrt(half * half + softR * softR) - softR else half
 
@@ -1537,7 +1548,9 @@ private class FramePaths(g: GeoPx, val mirrored: Boolean) {
         g.trace(into, yBottom, yTop, true, { y -> g.chevronX(y, 0f) }) { x, y -> o(g, x, y) }
         // Por dentro, la franja empieza y acaba [bevel] antes: puntas en bisel hacia el centro.
         val bt = g.bevel * t
-        val iTop = maxOf(yTop, g.y0 + bt); val iBottom = minOf(yBottom, g.y1 - bt)
+        val iBottom = minOf(yBottom, g.y1 - bt)
+        // El frente del llenado (corte de arriba) también apunta al punto de fuga, no en horizontal.
+        val iTop = (if (yTop > g.y0) yTop + g.slantAt(yTop, t) else yTop).coerceAtLeast(g.y0 + bt).coerceAtMost(iBottom)
         g.trace(into, iTop, iBottom, false, { y -> g.edgeX(y, t) }) { x, y -> o(g, x, y) }
         into.close()
         return into
@@ -1651,11 +1664,13 @@ private fun DrawScope.drawFrameFill(g: GeoPx, mirrored: Boolean, fraction: Float
                 0f to look.tip.copy(alpha = 0.55f), 0.18f to look.bright.copy(alpha = 0.18f), 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.30f),
                 startY = level, endY = level + maxOf(span, g.dp(60f)),
             ),
-            Offset(0f, level), Size(size.width, span),
+            // Desde arriba del todo: el frente inclinado puede quedar por encima de [level] por dentro.
+            Offset(0f, g.y0), Size(size.width, g.y1 - g.y0),
         )
     }
     // Luz que sale de la barra hacia el centro del indicador, más intensa cuanto más alto el valor.
-    val innerX = g.edgeX(level, 1f)
+    val innerY = level + g.slantAt(level)
+    val innerX = g.edgeX(innerY, 1f)
     val clipLeft = if (mirrored) g.w / 2 else 0f
     val clipRight = if (mirrored) g.w else g.w / 2
     val pool = g.band * (3.2f + 2.8f * fraction)
@@ -1663,13 +1678,15 @@ private fun DrawScope.drawFrameFill(g: GeoPx, mirrored: Boolean, fraction: Float
         drawCircle(
             Brush.radialGradient(
                 0f to look.light.copy(alpha = 0.10f + 0.20f * fraction), 0.5f to look.mid.copy(alpha = 0.05f + 0.08f * fraction), 1f to Color.Transparent,
-                center = o(innerX, level), radius = pool,
+                center = o(innerX, innerY), radius = pool,
             ),
-            radius = pool, center = o(innerX, level), blendMode = BlendMode.Screen,
+            radius = pool, center = o(innerX, innerY), blendMode = BlendMode.Screen,
         )
     }
     // Punta: filo blanco cálido y un foco suave.
-    val tip = o(g.edgeX(level, width / g.band * 0.45f), level)
+    val wt = width / g.band
+    val tipY = level + g.slantAt(level, wt) * 0.45f
+    val tip = o(g.edgeX(tipY, wt * 0.45f), tipY)
     val bloom = g.band * 1.3f
     drawCircle(
         Brush.radialGradient(
@@ -1678,7 +1695,8 @@ private fun DrawScope.drawFrameFill(g: GeoPx, mirrored: Boolean, fraction: Float
         ),
         radius = bloom, center = tip, blendMode = BlendMode.Plus,
     )
-    drawLine(look.tip, o(g.chevronX(level, 0f), level), o(g.edgeX(level, width / g.band), level), g.dp(3f), StrokeCap.Round)
+    val endY = level + g.slantAt(level, wt)
+    drawLine(look.tip, o(g.chevronX(level, 0f), level), o(g.edgeX(endY, wt), endY), g.dp(3f), StrokeCap.Round)
 }
 
 /** Reflejo que recorre la barra hasta el nivel, una y otra vez. */

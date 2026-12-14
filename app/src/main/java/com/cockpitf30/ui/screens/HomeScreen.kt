@@ -569,7 +569,12 @@ private fun ServiceBody() {
     val st = remember { com.cockpitf30.vehicle.Maintenance.mostUrgent(com.cockpitf30.ui.screens.serviceStatuses(AppSettings(context))) }
     Column {
         Text(st?.item?.label ?: "Sin datos", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, maxLines = 1)
-        val c = st?.let { com.cockpitf30.ui.screens.serviceColor(it.level) }
+        // iDrive Lux: el verde de «al día» sobre la tarjeta turquesa no se leía. Al día va en el color
+        // del texto; solo «pronto» (ámbar) y «toca ya» (rojo) se colorean.
+        val c = st?.let {
+            if (com.cockpitf30.ui.theme.DriveModes.idriveStyle && it.level == com.cockpitf30.vehicle.ServiceLevel.OK) Cockpit.Text
+            else com.cockpitf30.ui.screens.serviceColor(it.level)
+        }
         Text(st?.text ?: "Pon los km", style = MaterialTheme.typography.titleLarge, maxLines = 1, color = c ?: Cockpit.TextDim)
     }
 }

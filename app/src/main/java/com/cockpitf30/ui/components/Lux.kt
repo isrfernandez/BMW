@@ -595,7 +595,14 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
                     for (k in 1..3) drawArc(ink.copy(alpha = 1f - (k - 1) * 0.2f), 225f, 90f, false, p(0.5f - 0.15f * k, 0.78f - 0.15f * k), Size(s * 0.30f * k, s * 0.30f * k), style = st)
                     drawCircle(ink, s * 0.06f, p(0.5f, 0.78f + 0.0f))
                 }
-                CardTheme.SERVICE -> luxIcon(SideArt.PERF, ink)
+                CardTheme.SERVICE -> {
+                    // 1.0.86: llave inglesa dentro del anillo (antes se había colado el velocímetro de
+                    // Rendimiento, dibujado al tamaño de todo el lienzo, encima del texto).
+                    val head = p(0.30f, 0.30f)
+                    drawArc(ink, 20f, 290f, false, Offset(head.x - s * 0.20f, head.y - s * 0.20f), Size(s * 0.40f, s * 0.40f), style = st)
+                    drawLine(ink, p(0.44f, 0.44f), p(0.84f, 0.84f), s * 0.13f, StrokeCap.Round)
+                    drawCircle(ink.copy(alpha = 0.45f), s * 0.035f, p(0.78f, 0.78f))
+                }
                 CardTheme.DIAG -> {
                     val path = Path().apply {
                         moveTo(0f, s * 0.55f); lineTo(s * 0.28f, s * 0.55f); lineTo(s * 0.38f, s * 0.22f); lineTo(s * 0.52f, s * 0.85f); lineTo(s * 0.62f, s * 0.45f); lineTo(s, s * 0.45f)
