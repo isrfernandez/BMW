@@ -87,6 +87,7 @@ internal class FrameMap(val w: Float, val h: Float, y0: Float, y1: Float) {
      * las rayas que trae la imagen ([D.SPEED_TICKS], [D.RPM_TICKS]), así que el relleno se ajusta a ellas.
      */
     fun barFraction(f: Float, marks: List<Float>, ticks: FloatArray): Float {
+        if (ticks.isEmpty()) return f // imagen sin rayas: la escala va como siempre
         val span = D.CHAN_BOTTOM - D.CHAN_TOP
         val img = listOf(0f) + ticks.map { (D.CHAN_BOTTOM - it) / span } + 1f
         val log = listOf(0f) + marks.subList(1, ticks.size + 1) + 1f

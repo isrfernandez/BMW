@@ -1990,7 +1990,7 @@ private fun DrawScope.drawMark(
         // Cuadro anguloso: cifra fuera de la franja, más allá del filo cromado y de su raya; las ya
         // alcanzadas en cobre, las demás en plata.
         val cyO = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
-        val right = if (IMAGE_FRAME) (g.fm.frameEdge(cyO, mirrored)?.let { if (mirrored) g.w - it else it } ?: g.chevronX(cyO, -g.rimSide)) - 30f * g.fm.s - g.dp(6f)
+        val right = if (IMAGE_FRAME) (g.fm.frameEdge(cyO, mirrored)?.let { if (mirrored) g.w - it else it } ?: g.chevronX(cyO, -g.rimSide)) - g.dp(16f)
             else g.chevronX(cyO, -g.rimSide - g.dp(20f))
         val cxO = right - label.size.width / 2f
         val day = Cockpit.Light
