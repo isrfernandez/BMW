@@ -395,7 +395,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // 2) Franjas vacías de acero: fijas.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            if (IMAGE_FRAME) { drawFrameImage(geo.fm, frameEmpty); drawFrameImageEmpty(geo.fm, frameCanal); return@Canvas }
+            if (IMAGE_FRAME) { drawFrameImage(geo.fm, frameEmpty); return@Canvas }
             drawFrameBase(geo, mirrored = false)
             drawFrameBase(geo, mirrored = true)
         }

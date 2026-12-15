@@ -116,12 +116,6 @@ private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap, filter: and
 }
 
 /**
- * Barra vacía: el canal de la imagen en grafito (el mismo metal, con su relieve y sus brillos, pero
- * apagado), para que la barra se lea como metal y no como un hueco.
- */
-internal fun DrawScope.drawFrameImageEmpty(m: FrameMap, canal: ImageBitmap) = drawFrameStrips(m, canal, Graphite)
-
-/**
  * Relleno de una barra: el canal de la imagen (cuadro_canal, transparente fuera de él) recortado por
  * debajo del frente y con el color del valor ([barTint]). Nada se pinta fuera del canal, así que el
  * marco queda siempre limpio. El frente apunta al centro de la pantalla (punto de fuga) y lleva un
@@ -164,8 +158,6 @@ private val RED = mat(1.25f, 0.12f, 0f, 0f, 0f, 0f, 0.32f, 0f, 0f, 0f, 0f, 0f, 0
 private fun mix(a: FloatArray, b: FloatArray, t: Float) = FloatArray(20) { a[it] + (b[it] - a[it]) * t }
 private fun filter(v: FloatArray) = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(v))
 
-/** Grafito de la barra vacía: el acero muy apagado. */
-private val Graphite = filter(FloatArray(20) { if (it % 5 == 4 || it >= 15) STEEL[it] else STEEL[it] * 0.68f })
 /** Filo del frente del relleno: el canal casi blanco, con un punto cálido. */
 private val FrontLight = filter(run {
     fun row(d: Float, b: Float) = floatArrayOf(0.3f * 1.5f * (b - d), 0.59f * 1.5f * (b - d), 0.11f * 1.5f * (b - d), 0f, d * 255f)

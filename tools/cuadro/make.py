@@ -90,20 +90,34 @@ lx[ok] = uniform_filter1d(median_filter(lx[ok], 15), 5); rx[ok] = uniform_filter
 for y in np.nonzero(ok)[0]: env[y, int(lx[y]):int(rx[y]) + 1] = True
 env = ndi.binary_opening(ndi.binary_closing(env, iterations=3), iterations=2)
 env = ndi.binary_fill_holes(env)
-bg = ~env
-dist = ndi.distance_transform_edt(bg)
-shadow = 0.6*np.exp(-dist/9.0)
-edge = np.clip(1.0 - dist/1.5, 0, 1)  # antialias of the frame edge
-a = np.where(bg, np.maximum(edge, shadow), 1.0)
-if '--borrar-rayas' not in sys.argv:
-    # las rayas de fuera del marco también son de la imagen: opacas según su brillo, sin el fondo de alrededor
-    ta = np.where(bg & ticks, np.clip((L - 25.0) / 70.0, 0, 1), 0.0)
-    a = np.maximum(a, ta); edge = np.maximum(edge, (ta > 0).astype(float))
-col_w = np.where(bg, edge, 1.0)[..., None]   # colour weight: frame colour at the edge, black shadow beyond
+# 1.0.94: borde del marco suave y sin escalones: la silueta binaria se difumina y se vuelve a
+# afilar (contorno con precisión de subpíxel); los colores del borde son los de la imagen (sin
+# oscurecer) y fuera, una sombra negra suave.
+# silueta real del metal (no por filas: arriba y abajo rellenaba los huecos entre las puntas de las
+# barras y el marco de la pantalla); el cierre une las rendijas estrechas entre piezas
+CLOSE = int(([v.split('=')[1] for v in sys.argv if v.startswith('--cierre=')] or ['6'])[0])
+disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * CLOSE + 1, 2 * CLOSE + 1))
+env = cv2.morphologyEx(metal.astype(np.uint8), cv2.MORPH_CLOSE, disk) > 0
+env = ndi.binary_fill_holes(env)
+elab, en = ndi.label(env); esz = ndi.sum(env, elab, range(1, en + 1))
+env = np.isin(elab, [i + 1 for i, z in enumerate(esz) if z > 20000])  # solo las piezas del marco
+matte = cv2.GaussianBlur(env.astype(np.float32), (0, 0), 2.0)
+matte = np.clip((matte - 0.5) * 2.2 + 0.5, 0, 1)
+dist = ndi.distance_transform_edt(~env)
+shadow = 0.6 * np.exp(-dist / 9.0)
+A = matte + (1 - matte) * shadow
+if '--borrar-rayas' in sys.argv or '--rayas' in sys.argv:
+    # las rayas de fuera del marco también son de la imagen: opacas según su brillo
+    ta = np.where(~env & ticks, np.clip((L - 25.0) / 70.0, 0, 1), 0.0)
+    matte = np.maximum(matte, ta); A = np.maximum(A, ta)
+vac = [a for a in sys.argv if a.startswith('--vacio=')]
+if vac:
+    # 1.0.94: la imagen de Israel con las barras ya en grafito, alineada con la de cobre
+    g_img = cv2.imread(vac[0].split('=', 1)[1])
+    empty = cv2.resize(g_img, (W, H), interpolation=cv2.INTER_CUBIC).astype(float)
 for name, img in (('full', clean.astype(float)), ('empty', np.clip(empty, 0, 255))):
-    rgb = img*col_w
-    out_a = np.dstack([rgb, a*255]).astype(np.uint8)
-    cv2.imwrite(out + f'/{name}_a.png', out_a)
+    rgb = img * (matte / np.maximum(A, 1e-4))[..., None]
+    cv2.imwrite(out + f'/{name}_a.png', np.dstack([np.clip(rgb, 0, 255), A * 255]).astype(np.uint8))
 # --- 1.0.92: solo el canal de las barras (con su borde suavizado), para teñirlo según el valor sin
 # tocar nada del marco: transparente fuera del canal.
 ca = cv2.GaussianBlur(span.astype(np.float32), (0, 0), 0.8)
