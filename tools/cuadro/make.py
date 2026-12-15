@@ -28,6 +28,32 @@ clean = cv2.inpaint(im, ticks.astype(np.uint8)*255, 6, cv2.INPAINT_TELEA) if '--
 # channel region (solid, filled): close holes per side
 chan_s = ndi.binary_closing(chan, iterations=4)
 chan_s = ndi.binary_fill_holes(chan_s)
+# el cobre detectado tiene huecos y se estrecha en las zonas en sombra: los bordes del canal son
+# rectas (dos por lado, arriba y abajo de la punta), ajustadas en las filas buenas y llevadas de punta
+# a punta; se encoge 1 px para no tocar el marco
+cop2 = ((r - b) > 12) & (r > 35) & (r > g)
+l2, n2 = ndi.label(cop2); z2 = ndi.sum(cop2, l2, range(1, n2 + 1))
+ch2 = np.isin(l2, np.argsort(z2)[::-1][:2] + 1)
+rows2 = np.nonzero(ch2.any(1))[0]; y_a, y_b = rows2[0], rows2[-1]
+span = np.zeros_like(chan_s)
+for lo, hi, right in ((0, W // 2, False), (W // 2, W, True)):
+    ys = np.array([y for y in range(y_a, y_b + 1) if ch2[y, lo:hi].any()])
+    e0 = np.array([np.nonzero(ch2[y, lo:hi])[0].min() + lo for y in ys], float)
+    e1 = np.array([np.nonzero(ch2[y, lo:hi])[0].max() + lo for y in ys], float)
+    mid = (e0 + e1) / 2
+    tip = ys[np.argmax(mid) if right else np.argmin(mid)]
+    def fit(e, sel):
+        k, c = np.polyfit(ys[sel], e[sel], 1)
+        for _ in range(2):  # fuera las filas que se apartan (sombras, reflejos)
+            res = np.abs(e[sel] - (k * ys[sel] + c)); keep = res <= max(1.5, np.percentile(res, 70))
+            k, c = np.polyfit(ys[sel][keep], e[sel][keep], 1)
+        return k, c
+    up = (ys > y_a + 15) & (ys < tip - 40); dn = (ys > tip + 40) & (ys < y_b - 70)
+    lines = [(fit(e, up), fit(e, dn)) for e in (e0, e1)]
+    for y in range(y_a, y_b + 1):
+        xs = [(ku * y + cu, kd * y + cd) for (ku, cu), (kd, cd) in lines]
+        x0, x1 = [(min(v) if right else max(v)) for v in xs]
+        span[y, int(np.ceil(x0)) + 1:int(np.floor(x1))] = True
 # empty version: dark brushed steel keeping the channel's light shape
 cb, cg, cr = [clean[..., i].astype(float) for i in range(3)]
 cl = 0.3*cr + 0.59*cg + 0.11*cb
@@ -35,7 +61,7 @@ k = cl/255.0
 dark = np.stack([14 + 70*k**1.3*1.08, 13 + 66*k**1.3*1.0, 12 + 58*k**1.3*0.95], -1)  # BGR cool steel
 area = ndi.binary_dilation(chan_s, iterations=9)
 warm = ((cr - cb) > 3) & area & ~ticks  # las rayas doradas junto al canal se quedan
-target = ndi.binary_dilation(chan_s, iterations=2) | warm
+target = ndi.binary_dilation(chan_s | span, iterations=2) | warm
 alpha = cv2.GaussianBlur(target.astype(np.float32), (0, 0), 1.4)[..., None]
 empty = clean.astype(float)*(1-alpha) + dark*alpha
 cv2.imwrite(out + '/full.png', clean)
@@ -78,3 +104,7 @@ for name, img in (('full', clean.astype(float)), ('empty', np.clip(empty, 0, 255
     rgb = img*col_w
     out_a = np.dstack([rgb, a*255]).astype(np.uint8)
     cv2.imwrite(out + f'/{name}_a.png', out_a)
+# --- 1.0.92: solo el canal de las barras (con su borde suavizado), para teñirlo según el valor sin
+# tocar nada del marco: transparente fuera del canal.
+ca = cv2.GaussianBlur(span.astype(np.float32), (0, 0), 0.8)
+cv2.imwrite(out + '/canal_a.png', np.dstack([clean.astype(float)*ca[..., None], ca*255]).astype(np.uint8))

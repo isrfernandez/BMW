@@ -2,14 +2,11 @@ package com.cockpitf30.ui.components
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.IntOffset
@@ -80,16 +77,6 @@ internal class FrameMap(val w: Float, val h: Float, y0: Float, y1: Float) {
             close()
         }
     }
-    /** Canal de cada barra (lo que cambia de color con el valor), un poco más ancho que lo medido. */
-    fun channel(right: Boolean): Path = if (right) chanR else chanL
-    private val chanL by lazy(LazyThreadSafetyMode.NONE) { chanPath(D.chanLeftOuter, D.chanLeftInner, -3f) }
-    private val chanR by lazy(LazyThreadSafetyMode.NONE) { chanPath(D.chanRightInner, D.chanRightOuter, -3f) }
-    private fun chanPath(a: FloatArray, b: FloatArray, grow: Float) = Path().apply {
-        val rows = a.indices.filter { a[it] >= 0f && b[it] >= 0f }
-        rows.forEachIndexed { k, i -> val p = Offset(x(a[i] + grow), y(i * D.STEP.toFloat())); if (k == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
-        rows.reversed().forEach { i -> lineTo(x(b[i] - grow), y(i * D.STEP.toFloat())) }
-        close()
-    }
     val panelBox: Rect by lazy(LazyThreadSafetyMode.NONE) { panel.getBounds() }
 
     /**
@@ -129,37 +116,32 @@ private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap, filter: and
 }
 
 /**
- * Relleno de una barra: la imagen con cobre, recortada por debajo del frente. El frente no es
- * horizontal: apunta al centro de la pantalla (punto de fuga), y lleva un filo de luz cálida.
+ * Relleno de una barra: solo el canal (imagen cuadro_canal, transparente fuera de él) recortado por
+ * debajo del frente y teñido del metal del valor. Nada se pinta fuera del canal, así que el marco
+ * queda siempre limpio. El frente apunta al centro de la pantalla (punto de fuga) y lleva un filo de
+ * luz: la misma tira del canal, en claro.
  */
 internal fun DrawScope.drawFrameImageFill(
-    m: FrameMap, full: ImageBitmap, fraction: Float, right: Boolean, y0: Float, y1: Float,
-    tint: androidx.compose.ui.graphics.ColorFilter? = null,
+    m: FrameMap, canal: ImageBitmap, fraction: Float, right: Boolean, y0: Float, y1: Float,
+    tint: androidx.compose.ui.graphics.ColorFilter?,
 ) {
     if (fraction <= 0f) return
     val level = y1 - (y1 - y0) * fraction.coerceIn(0f, 1f)
     val cx = m.w / 2f; val ym = (y0 + y1) / 2f
     val outer = m.at(if (right) D.chanRightOuter else D.chanLeftOuter, level) ?: return
-    val innerArr = if (right) D.chanRightInner else D.chanLeftInner
     fun yAt(x: Float) = if (kotlin.math.abs(cx - outer) < 1f) level else level + (ym - level) * (x - outer) / (cx - outer)
     val edgeX = if (right) m.w else 0f
-    val clip = Path().apply {
-        moveTo(edgeX, yAt(edgeX)); lineTo(cx, yAt(cx)); lineTo(cx, m.h + 1f); lineTo(edgeX, m.h + 1f); close()
+    fun below(dy: Float) = Path().apply {
+        moveTo(edgeX, yAt(edgeX) + dy); lineTo(cx, yAt(cx) + dy); lineTo(cx, m.h + 1f); lineTo(edgeX, m.h + 1f); close()
     }
-    // El metal del canal toma el color del valor (acero, cobre, rojo): la imagen de cobre pasada a
-    // luminancia y llevada a la gama de ese metal. Fuera del canal, la imagen tal cual.
-    clipPath(clip) { if (tint == null) drawFrameImage(m, full) else clipPath(m.channel(right)) { drawFrameStrips(m, full, tint) } }
-    // Filo de luz en el frente, del canto de fuera al de dentro.
-    val inner = m.at(innerArr, yAt(m.at(innerArr, level) ?: outer)) ?: return
-    val a = Offset(outer, level); val b = Offset(inner, yAt(inner))
-    val c = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
-    val r = kotlin.math.abs(b.x - a.x) * 1.6f + 1f
-    drawCircle(
-        Brush.radialGradient(0f to Color(0xFFFFE2BF).copy(alpha = 0.55f), 0.4f to Color(0xFFFF9E57).copy(alpha = 0.18f), 1f to Color.Transparent, center = c, radius = r),
-        radius = r, center = c, blendMode = BlendMode.Plus,
-    )
-    drawLine(Color(0xFFFFF1DE), a, b, 2.5f * density, StrokeCap.Round)
+    clipPath(below(0f)) { drawFrameStrips(m, canal, tint) }
+    // Filo de luz: franja de 2,5 dp justo bajo el frente, solo dentro del canal.
+    val band = Path().apply { op(below(0f), below(2.5f * density), androidx.compose.ui.graphics.PathOperation.Difference) }
+    clipPath(band) { drawFrameStrips(m, canal, FrontLight) }
 }
+
+/** Filo del frente del relleno: el canal casi blanco, con un punto cálido. */
+private val FrontLight = metalTint(Color(0xFFE8C9AE), Color(0xFFFFF8F0))
 
 /**
  * Filtro que lleva la imagen de cobre a la gama de un metal: oscuro en las sombras y [bright] en los

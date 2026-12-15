@@ -358,7 +358,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         }
         val scene = remember(homeRes, trianglesRes) { CarScene(homeRes, trianglesRes) }
         val frameEmpty = ImageBitmap.imageResource(com.cockpitf30.R.drawable.cuadro_vacio)
-        val frameFull = ImageBitmap.imageResource(com.cockpitf30.R.drawable.cuadro_lleno)
+        val frameCanal = ImageBitmap.imageResource(com.cockpitf30.R.drawable.cuadro_canal)
         // El cuadro se pinta en capas independientes: cada una solo se vuelve a dibujar cuando cambia
         // lo suyo. Antes un único lienzo repintaba todo (coche, mapa, marcos, cifras) en cada
         // fotograma por el destello de las barras; ahora ese destello es una capa mínima.
@@ -403,8 +403,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
             if (IMAGE_FRAME) {
-                drawFrameImageFill(geo.fm, frameFull, speedBar(geo, speed), right = false, geo.y0, geo.y1, speedTone.tint)
-                drawFrameImageFill(geo.fm, frameFull, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, rpmTone.tint)
+                drawFrameImageFill(geo.fm, frameCanal, speedBar(geo, speed), right = false, geo.y0, geo.y1, speedTone.tint)
+                drawFrameImageFill(geo.fm, frameCanal, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, rpmTone.tint)
                 return@Canvas
             }
             // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
@@ -1992,7 +1992,13 @@ private fun DrawScope.drawMark(
         // Cuadro anguloso: cifra fuera de la franja, más allá del filo cromado y de su raya; las ya
         // alcanzadas en cobre, las demás en plata.
         val cyO = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
-        val right = if (IMAGE_FRAME) (g.fm.frameEdge(cyO, mirrored)?.let { if (mirrored) g.w - it else it } ?: g.chevronX(cyO, -g.rimSide)) - g.dp(16f)
+        // Con la imagen fija, el borde más cercano en todo el alto de la cifra (el marco va inclinado:
+        // mirando solo el centro, una esquina de la cifra tocaba el marco).
+        val right = if (IMAGE_FRAME) {
+            val hh = label.size.height / 2f
+            listOf(cyO - hh, cyO, cyO + hh).mapNotNull { yy -> g.fm.frameEdge(yy, mirrored)?.let { if (mirrored) g.w - it else it } }
+                .minOrNull()?.minus(g.dp(16f)) ?: (g.chevronX(cyO, -g.rimSide) - g.dp(16f))
+        }
             else g.chevronX(cyO, -g.rimSide - g.dp(20f))
         val cxO = right - label.size.width / 2f
         val day = Cockpit.Light
