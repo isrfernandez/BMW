@@ -44,6 +44,16 @@ def smooth(v, k=5):
     return list(out)
 clo, cli, cri, cro, fo_l, fo_r = [smooth(a) for a in (clo, cli, cri, cro, fo_l, fo_r)]
 pl = smooth(pl, 9)
+# lado recto sin dientes: recta ajustada en la mitad de arriba; esquina y punta (curvas, más hacia
+# dentro que la recta) se quedan con lo medido, suavizado
+from scipy.ndimage import uniform_filter1d as _uf
+ok = [i for i, v in enumerate(pl) if v >= 0 and rows[i] <= (top + bot) / 2]
+tip = min(ok, key=lambda i: pl[i])
+mid = [i for i in ok if ok[0] + 5 <= i <= tip - 5]
+k, b0 = np.polyfit([rows[i] for i in mid], [pl[i] for i in mid], 1)
+soft = _uf(np.array([pl[i] for i in ok]), 5)
+for j, i in enumerate(ok):
+    pl[i] = max(k * rows[i] + b0, float(soft[j])) + 2.0
 # la mitad de abajo se toma de la de arriba (simétrica; abajo el relleno se cuela por algunos huecos)
 cmid = (top + bot) / 2
 valid = [i for i, v in enumerate(pl) if v >= 0]

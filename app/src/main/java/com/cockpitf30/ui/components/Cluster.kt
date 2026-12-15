@@ -383,6 +383,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         }
         // 1a) Vídeo del cristal de Athos, recortado al panel y deslizándose con la página.
         AthosVideo(g, maxWidth, geoCache) { page.value }
+        // Fichas de abajo: con la imagen fija, dentro de la pantalla interior y sin tocar su borde.
+        val chipBottom = imagePanel(g, maxWidth)?.let { (_, t, _, h) -> g.frameBottom - (t + h) + 12.dp } ?: 22.dp
         // 1b) Vista Athos: solo pinta (y anima) mientras se ve, entrando por la izquierda.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val pg = page.value
@@ -450,7 +452,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
 
         // Velocidad y marcha en pestañas oscuras sobre el panel, con halo del color de su barra.
         Row(
-            Modifier.fillMaxWidth().height(g.frameBottom).padding(top = g.frameTop + 40.dp, bottom = 110.dp)
+            Modifier.fillMaxWidth().height(g.frameBottom).padding(top = g.frameTop + if (IMAGE_FRAME) 30.dp else 40.dp, bottom = 110.dp + (chipBottom - 22.dp) * 1.6f)
                 .padding(start = g.contentInset, end = g.contentInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -497,6 +499,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                     alpha = (1f - p * 1.6f).coerceIn(0f, 1f)
                 },
             inset = g.contentInset + 34.dp,
+            bottom = chipBottom,
         )
         // Vista Athoox: GPS, altitud, fuerza G y CAN en fichas como las de abajo, encima de ellas.
         AthosChips(
@@ -505,6 +508,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 .graphicsLayer { alpha = (-page.value * 1.6f - 0.6f).coerceIn(0f, 1f) },
             inset = g.contentInset + 34.dp,
             canRate = { athosFeed.canRate },
+            bottom = chipBottom,
         )
         StatusLine(
             state, status,
@@ -631,6 +635,16 @@ private fun softness() = LUX_SOFT
  * relleno. El cuadro dibujado por código queda detrás de este interruptor por si hiciera falta volver.
  */
 private const val IMAGE_FRAME = true
+
+/** Pantalla interior del marco de imagen en dp (izquierda, arriba, ancho, alto); null sin imagen fija. */
+@Composable
+private fun imagePanel(g: Geometry, width: Dp): List<Dp>? {
+    if (!IMAGE_FRAME) return null
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return remember(width, density, g) {
+        with(density) { FrameMap(width.toPx(), 0f, g.frameTop.toPx(), g.frameBottom.toPx()).panelBox.let { r -> listOf(r.left.toDp(), r.top.toDp(), r.width.toDp(), r.height.toDp()) } }
+    }
+}
 
 /** Altura en la barra de la imagen para una altura de la escala (las cifras van en las rayas de la imagen). */
 private fun speedBar(g: GeoPx, f: Float) = if (IMAGE_FRAME) g.fm.barFraction(f, SPEED_FRACTIONS, FrameImageData.SPEED_TICKS) else f
@@ -897,10 +911,7 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     val lifeState by lifecycle.currentStateFlow.collectAsState()
     val resumed = lifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     // Con la imagen fija, el vídeo ocupa justo la pantalla interior del marco (se recorta a su forma).
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val imageBox = if (IMAGE_FRAME) remember(width, density, g) {
-        with(density) { FrameMap(width.toPx(), 0f, g.frameTop.toPx(), g.frameBottom.toPx()).panelBox.let { r -> listOf(r.left.toDp(), r.top.toDp(), r.width.toDp(), r.height.toDp()) } }
-    } else null
+    val imageBox = imagePanel(g, width)
     val left = imageBox?.get(0) ?: (g.scaleWidth + 6.dp + g.band + PANEL_GAP.dp)
     val top = imageBox?.get(1) ?: (g.frameTop + PANEL_TOP)
     val panelW = imageBox?.get(2) ?: (width - left * 2)
@@ -2243,7 +2254,7 @@ private fun FuelPump(modifier: Modifier = Modifier) {
  * útiles. El viaje se lee aquí para que sus cambios solo recompongan las fichas.
  */
 @Composable
-private fun CarInfoChips(avgConsumption: Float?, fuelLevel: Float?, modifier: Modifier, inset: Dp) {
+private fun CarInfoChips(avgConsumption: Float?, fuelLevel: Float?, modifier: Modifier, inset: Dp, bottom: Dp = 22.dp) {
     val trips by com.cockpitf30.vehicle.trip.TripComputer.state.collectAsStateWithLifecycle()
     val trip = trips.current ?: trips.last
     val consumption = avgConsumption ?: trip?.avgConsumption(trips.tankLiters)
@@ -2252,14 +2263,14 @@ private fun CarInfoChips(avgConsumption: Float?, fuelLevel: Float?, modifier: Mo
     val minutes = trip?.let { (it.durationMillis / 60_000L).toInt() }
     Box(modifier) {
         Row(
-            Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = 22.dp),
+            Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = bottom),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             InfoChip("CONSUMO", consumption?.let { String.format(java.util.Locale.US, "%.1f", it).replace('.', ',') } ?: "--", "l/100")
             InfoChip("DEPÓSITO", liters?.toString() ?: "--", "l", warn = fuelLevel != null && fuelLevel < 0.15f)
         }
         Row(
-            Modifier.align(Alignment.BottomEnd).padding(end = inset, bottom = 22.dp),
+            Modifier.align(Alignment.BottomEnd).padding(end = inset, bottom = bottom),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             InfoChip("VIAJE", km?.let { if (it < 100) String.format(java.util.Locale.US, "%.1f", it).replace('.', ',') else "${it.roundToInt()}" } ?: "--", "km")
@@ -2274,7 +2285,7 @@ private fun CarInfoChips(avgConsumption: Float?, fuelLevel: Float?, modifier: Mo
  * viaje/tiempo, para no tapar el vídeo. Se refrescan dos veces por segundo y solo mientras se ven.
  */
 @Composable
-private fun AthosChips(visible: () -> Boolean, modifier: Modifier, inset: Dp, canRate: () -> Float) {
+private fun AthosChips(visible: () -> Boolean, modifier: Modifier, inset: Dp, canRate: () -> Float, bottom: Dp = 22.dp) {
     val shown by remember { derivedStateOf(visible) }
     if (!shown) return
     var tick by remember { mutableIntStateOf(0) }
@@ -2285,7 +2296,7 @@ private fun AthosChips(visible: () -> Boolean, modifier: Modifier, inset: Dp, ca
     val tel = com.cockpitf30.vehicle.telemetry.Telemetry.state.value
     val g = kotlin.math.sqrt(tel.longG * tel.longG + tel.latG * tel.latG)
     // Alto de una ficha (rótulo + cifra) más el hueco entre filas.
-    val above = 22.dp + 72.dp + 12.dp
+    val above = bottom + 72.dp + 12.dp
     Box(modifier) {
         Row(Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = above), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val acc = route.fix?.accuracyM?.roundToInt()
