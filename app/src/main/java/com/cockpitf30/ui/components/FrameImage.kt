@@ -116,41 +116,78 @@ private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap, filter: and
 }
 
 /**
- * Relleno de una barra: solo el canal (imagen cuadro_canal, transparente fuera de él) recortado por
- * debajo del frente y teñido del metal del valor. Nada se pinta fuera del canal, así que el marco
- * queda siempre limpio. El frente apunta al centro de la pantalla (punto de fuga) y lleva un filo de
- * luz: la misma tira del canal, en claro.
+ * Barra vacía: el canal de la imagen en grafito (el mismo metal, con su relieve y sus brillos, pero
+ * apagado), para que la barra se lea como metal y no como un hueco.
+ */
+internal fun DrawScope.drawFrameImageEmpty(m: FrameMap, canal: ImageBitmap) = drawFrameStrips(m, canal, Graphite)
+
+/**
+ * Relleno de una barra: el canal de la imagen (cuadro_canal, transparente fuera de él) recortado por
+ * debajo del frente y con el color del valor ([barTint]). Nada se pinta fuera del canal, así que el
+ * marco queda siempre limpio. El frente apunta al centro de la pantalla (punto de fuga) y lleva un
+ * filo de luz: la misma tira del canal, en claro.
  */
 internal fun DrawScope.drawFrameImageFill(
     m: FrameMap, canal: ImageBitmap, fraction: Float, right: Boolean, y0: Float, y1: Float,
     tint: androidx.compose.ui.graphics.ColorFilter?,
 ) {
     if (fraction <= 0f) return
-    val level = y1 - (y1 - y0) * fraction.coerceIn(0f, 1f)
     val cx = m.w / 2f; val ym = (y0 + y1) / 2f
-    val outer = m.at(if (right) D.chanRightOuter else D.chanLeftOuter, level) ?: return
+    // El frente va inclinado: arriba del todo baja hacia dentro lo que cae en el ancho de la barra,
+    // así que el recorrido sube ese poco más para que al máximo la barra quede llena del todo.
+    val over = (ym - y0) * 60f * m.s / (cx - 60f * m.s).coerceAtLeast(1f) + 2f * density
+    val level = y1 - (y1 - y0 + over) * fraction.coerceIn(0f, 1f)
+    val outer = m.at(if (right) D.chanRightOuter else D.chanLeftOuter, level.coerceAtLeast(y0)) ?: return
     fun yAt(x: Float) = if (kotlin.math.abs(cx - outer) < 1f) level else level + (ym - level) * (x - outer) / (cx - outer)
     val edgeX = if (right) m.w else 0f
     fun below(dy: Float) = Path().apply {
         moveTo(edgeX, yAt(edgeX) + dy); lineTo(cx, yAt(cx) + dy); lineTo(cx, m.h + 1f); lineTo(edgeX, m.h + 1f); close()
     }
     clipPath(below(0f)) { drawFrameStrips(m, canal, tint) }
+    if (fraction >= 0.999f) return
     // Filo de luz: franja de 2,5 dp justo bajo el frente, solo dentro del canal.
     val band = Path().apply { op(below(0f), below(2.5f * density), androidx.compose.ui.graphics.PathOperation.Difference) }
     clipPath(band) { drawFrameStrips(m, canal, FrontLight) }
 }
 
+/** Matriz de color 4x5 (filas R, G, B, A). */
+private fun mat(vararg v: Float) = v
+private val IDENTITY = mat(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
+/** Acero pulido: luminancia del cobre con un punto frío, algo más clara (el cobre es más oscuro). */
+private val STEEL = run {
+    val k = 1.18f
+    fun row(c: Float) = floatArrayOf(0.30f * k * c, 0.59f * k * c, 0.11f * k * c, 0f, 0f)
+    row(0.92f) + row(1.0f) + row(1.10f) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
+}
+/** Rojo metalizado: el rojo del cobre se refuerza y el verde y el azul se apagan. */
+private val RED = mat(1.25f, 0.12f, 0f, 0f, 0f, 0f, 0.32f, 0f, 0f, 0f, 0f, 0f, 0.36f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
+private fun mix(a: FloatArray, b: FloatArray, t: Float) = FloatArray(20) { a[it] + (b[it] - a[it]) * t }
+private fun filter(v: FloatArray) = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(v))
+
+/** Grafito de la barra vacía: el acero muy apagado. */
+private val Graphite = filter(FloatArray(20) { if (it % 5 == 4 || it >= 15) STEEL[it] else STEEL[it] * 0.68f })
 /** Filo del frente del relleno: el canal casi blanco, con un punto cálido. */
-private val FrontLight = metalTint(Color(0xFFE8C9AE), Color(0xFFFFF8F0))
+private val FrontLight = filter(run {
+    fun row(d: Float, b: Float) = floatArrayOf(0.3f * 1.5f * (b - d), 0.59f * 1.5f * (b - d), 0.11f * 1.5f * (b - d), 0f, d * 255f)
+    row(0.91f, 1f) + row(0.79f, 0.97f) + row(0.68f, 0.94f) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
+})
+private const val TINT_STEPS = 48
+private val tints = arrayOfNulls<androidx.compose.ui.graphics.ColorFilter>(TINT_STEPS + 1)
 
 /**
- * Filtro que lleva la imagen de cobre a la gama de un metal: oscuro en las sombras y [bright] en los
- * brillos, según la luminancia de cada píxel (el relieve de la imagen se conserva).
+ * Color del relleno según el tono del valor (0..1, el de las rpm): acero hasta 0,38, del acero al
+ * cobre de la imagen hasta 0,62, del cobre al rojo hasta 0,78 y rojo después. En el cobre la imagen
+ * va tal cual (sin filtro), con todo su relieve.
  */
-internal fun metalTint(dark: Color, bright: Color): androidx.compose.ui.graphics.ColorFilter {
-    // Luminancia del cobre de la imagen (0..1) estirada: sus brillos rondan 0,65.
-    val g = 1.5f
-    fun row(d: Float, b: Float) = floatArrayOf(0.3f * g * (b - d), 0.59f * g * (b - d), 0.11f * g * (b - d), 0f, d * 255f)
-    val m = row(dark.red, bright.red) + row(dark.green, bright.green) + row(dark.blue, bright.blue) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
-    return androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(m))
+internal fun barTint(tone: Float): androidx.compose.ui.graphics.ColorFilter? {
+    val i = (tone.coerceIn(0f, 1f) * TINT_STEPS).toInt()
+    val f = i.toFloat() / TINT_STEPS
+    val v = when {
+        f <= 0.38f -> STEEL
+        f <= 0.62f -> mix(STEEL, IDENTITY, (f - 0.38f) / 0.24f)
+        f <= 0.78f -> mix(IDENTITY, RED, (f - 0.62f) / 0.16f)
+        else -> RED
+    }
+    if (v === IDENTITY) return null
+    return tints[i] ?: filter(v).also { tints[i] = it }
 }

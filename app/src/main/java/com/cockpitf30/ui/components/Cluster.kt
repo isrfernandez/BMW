@@ -395,7 +395,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // 2) Franjas vacías de acero: fijas.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            if (IMAGE_FRAME) { drawFrameImage(geo.fm, frameEmpty); return@Canvas }
+            if (IMAGE_FRAME) { drawFrameImage(geo.fm, frameEmpty); drawFrameImageEmpty(geo.fm, frameCanal); return@Canvas }
             drawFrameBase(geo, mirrored = false)
             drawFrameBase(geo, mirrored = true)
         }
@@ -403,8 +403,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
             if (IMAGE_FRAME) {
-                drawFrameImageFill(geo.fm, frameCanal, speedBar(geo, speed), right = false, geo.y0, geo.y1, speedTone.tint)
-                drawFrameImageFill(geo.fm, frameCanal, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, rpmTone.tint)
+                drawFrameImageFill(geo.fm, frameCanal, speedBar(geo, speed), right = false, geo.y0, geo.y1, barTint(speedTone(speed)))
+                drawFrameImageFill(geo.fm, frameCanal, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, barTint(rpm))
                 return@Canvas
             }
             // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
@@ -1410,8 +1410,6 @@ private class MetalLook(val dark: Color, val mid: Color, val bright: Color, val 
     val shades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { metalShade(this, (it + 0.5f) / METAL_STEPS) } }
     /** iDrive Lux: perfil pulido sin rayas (un solo brillo suave junto al borde de fuera). */
     val luxShades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { luxMetalShade(this, (it + 0.5f) / METAL_STEPS) } }
-    /** Cuadro de imagen fija: filtro que pasa el cobre de la imagen a este metal. */
-    val tint by lazy(LazyThreadSafetyMode.NONE) { metalTint(dark, bright) }
 }
 
 /** Relleno de velocidad y rpm en cobre rosado metalizado, como en el cuadro del iDrive 8.5. */
@@ -1447,15 +1445,17 @@ private val rpmLooks = HashMap<DriveMode, List<MetalLook>>()
  * Lo mismo para la velocidad, por km/h: acero hasta unos 80, cobre hacia 115 y rojo desde unos
  * 135 (por encima del límite de autovía).
  */
-private fun speedLook(fraction: Float): MetalLook {
+private fun speedLook(fraction: Float): MetalLook = rpmLook(speedTone(fraction))
+
+/** Tono (0..1, como las rpm) de una altura de la barra de velocidad: acero, cobre hacia 115, rojo desde 135. */
+private fun speedTone(fraction: Float): Float {
     val kmh = speedFromFraction(fraction.coerceIn(0f, 1f)).toFloat()
-    val f = when {
+    return when {
         kmh <= 80f -> kmh / 80f * 0.38f
         kmh <= 115f -> 0.38f + (kmh - 80f) / 35f * 0.24f
         kmh <= 135f -> 0.62f + (kmh - 115f) / 20f * 0.16f
         else -> 0.78f + ((kmh - 135f) / 115f).coerceAtMost(1f) * 0.22f
     }
-    return rpmLook(f)
 }
 
 private fun rpmLook(fraction: Float): MetalLook {
