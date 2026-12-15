@@ -80,6 +80,16 @@ internal class FrameMap(val w: Float, val h: Float, y0: Float, y1: Float) {
             close()
         }
     }
+    /** Canal de cada barra (lo que cambia de color con el valor), un poco más ancho que lo medido. */
+    fun channel(right: Boolean): Path = if (right) chanR else chanL
+    private val chanL by lazy(LazyThreadSafetyMode.NONE) { chanPath(D.chanLeftOuter, D.chanLeftInner, -3f) }
+    private val chanR by lazy(LazyThreadSafetyMode.NONE) { chanPath(D.chanRightInner, D.chanRightOuter, -3f) }
+    private fun chanPath(a: FloatArray, b: FloatArray, grow: Float) = Path().apply {
+        val rows = a.indices.filter { a[it] >= 0f && b[it] >= 0f }
+        rows.forEachIndexed { k, i -> val p = Offset(x(a[i] + grow), y(i * D.STEP.toFloat())); if (k == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+        rows.reversed().forEach { i -> lineTo(x(b[i] - grow), y(i * D.STEP.toFloat())) }
+        close()
+    }
     val panelBox: Rect by lazy(LazyThreadSafetyMode.NONE) { panel.getBounds() }
 
     /**
@@ -104,7 +114,7 @@ internal class FrameMap(val w: Float, val h: Float, y0: Float, y1: Float) {
  */
 internal fun DrawScope.drawFrameImage(m: FrameMap, img: ImageBitmap) = clipPath(m.panel, ClipOp.Difference) { drawFrameStrips(m, img) }
 
-private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap) {
+private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap, filter: androidx.compose.ui.graphics.ColorFilter? = null) {
     val sx = img.width / D.W; val sy = img.height / D.H
     fun part(x0: Float, x1: Float) {
         val dx0 = m.x(x0); val dx1 = m.x(x1)
@@ -112,7 +122,7 @@ private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap) {
             img,
             srcOffset = IntOffset((x0 * sx).toInt(), 0), srcSize = IntSize(((x1 - x0) * sx).toInt(), img.height),
             dstOffset = IntOffset(dx0.toInt(), m.top.toInt()), dstSize = IntSize((dx1 - dx0).toInt() + 1, (D.H * m.s).toInt()),
-            filterQuality = FilterQuality.High,
+            filterQuality = FilterQuality.High, colorFilter = filter,
         )
     }
     for (i in 0 until m.cuts) part(m.src(i), m.src(i + 1))
@@ -122,7 +132,10 @@ private fun DrawScope.drawFrameStrips(m: FrameMap, img: ImageBitmap) {
  * Relleno de una barra: la imagen con cobre, recortada por debajo del frente. El frente no es
  * horizontal: apunta al centro de la pantalla (punto de fuga), y lleva un filo de luz cálida.
  */
-internal fun DrawScope.drawFrameImageFill(m: FrameMap, full: ImageBitmap, fraction: Float, right: Boolean, y0: Float, y1: Float) {
+internal fun DrawScope.drawFrameImageFill(
+    m: FrameMap, full: ImageBitmap, fraction: Float, right: Boolean, y0: Float, y1: Float,
+    tint: androidx.compose.ui.graphics.ColorFilter? = null,
+) {
     if (fraction <= 0f) return
     val level = y1 - (y1 - y0) * fraction.coerceIn(0f, 1f)
     val cx = m.w / 2f; val ym = (y0 + y1) / 2f
@@ -133,7 +146,9 @@ internal fun DrawScope.drawFrameImageFill(m: FrameMap, full: ImageBitmap, fracti
     val clip = Path().apply {
         moveTo(edgeX, yAt(edgeX)); lineTo(cx, yAt(cx)); lineTo(cx, m.h + 1f); lineTo(edgeX, m.h + 1f); close()
     }
-    clipPath(clip) { drawFrameImage(m, full) }
+    // El metal del canal toma el color del valor (acero, cobre, rojo): la imagen de cobre pasada a
+    // luminancia y llevada a la gama de ese metal. Fuera del canal, la imagen tal cual.
+    clipPath(clip) { if (tint == null) drawFrameImage(m, full) else clipPath(m.channel(right)) { drawFrameStrips(m, full, tint) } }
     // Filo de luz en el frente, del canto de fuera al de dentro.
     val inner = m.at(innerArr, yAt(m.at(innerArr, level) ?: outer)) ?: return
     val a = Offset(outer, level); val b = Offset(inner, yAt(inner))
@@ -144,4 +159,16 @@ internal fun DrawScope.drawFrameImageFill(m: FrameMap, full: ImageBitmap, fracti
         radius = r, center = c, blendMode = BlendMode.Plus,
     )
     drawLine(Color(0xFFFFF1DE), a, b, 2.5f * density, StrokeCap.Round)
+}
+
+/**
+ * Filtro que lleva la imagen de cobre a la gama de un metal: oscuro en las sombras y [bright] en los
+ * brillos, según la luminancia de cada píxel (el relieve de la imagen se conserva).
+ */
+internal fun metalTint(dark: Color, bright: Color): androidx.compose.ui.graphics.ColorFilter {
+    // Luminancia del cobre de la imagen (0..1) estirada: sus brillos rondan 0,65.
+    val g = 1.5f
+    fun row(d: Float, b: Float) = floatArrayOf(0.3f * g * (b - d), 0.59f * g * (b - d), 0.11f * g * (b - d), 0f, d * 255f)
+    val m = row(dark.red, bright.red) + row(dark.green, bright.green) + row(dark.blue, bright.blue) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
+    return androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(m))
 }

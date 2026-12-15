@@ -403,8 +403,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
             if (IMAGE_FRAME) {
-                drawFrameImageFill(geo.fm, frameFull, speedBar(geo, speed), right = false, geo.y0, geo.y1)
-                drawFrameImageFill(geo.fm, frameFull, rpmBar(geo, rpm), right = true, geo.y0, geo.y1)
+                drawFrameImageFill(geo.fm, frameFull, speedBar(geo, speed), right = false, geo.y0, geo.y1, speedTone.tint)
+                drawFrameImageFill(geo.fm, frameFull, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, rpmTone.tint)
                 return@Canvas
             }
             // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
@@ -1410,6 +1410,8 @@ private class MetalLook(val dark: Color, val mid: Color, val bright: Color, val 
     val shades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { metalShade(this, (it + 0.5f) / METAL_STEPS) } }
     /** iDrive Lux: perfil pulido sin rayas (un solo brillo suave junto al borde de fuera). */
     val luxShades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { luxMetalShade(this, (it + 0.5f) / METAL_STEPS) } }
+    /** Cuadro de imagen fija: filtro que pasa el cobre de la imagen a este metal. */
+    val tint by lazy(LazyThreadSafetyMode.NONE) { metalTint(dark, bright) }
 }
 
 /** Relleno de velocidad y rpm en cobre rosado metalizado, como en el cuadro del iDrive 8.5. */
