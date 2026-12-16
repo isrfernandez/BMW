@@ -342,14 +342,26 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // Cada capa captura solo los datos que pinta: la velocidad cambia 10 veces por segundo y no
         // debe repintar el coche ni las cifras.
         val rangeKm = state.rangeKm
-        // Redondeada a medio grado: la capa del coche no se repinta por décimas.
-        val outsideTemp = state.outsideTempC?.let { t -> String.format(java.util.Locale.US, "%.1f", (t * 2).roundToInt() / 2f).replace('.', ',') }
         val fuelLevel = state.fuelLevel
         // Mantenimiento más urgente (aceite, neumáticos o ITV), para el marcador bajo el coche.
         // Se recalcula al cambiar la autonomía (más o menos cada pocos km), no en cada fotograma.
         val service = remember(rangeKm) {
             runCatching { com.cockpitf30.vehicle.Maintenance.mostUrgent(com.cockpitf30.ui.screens.serviceStatuses(com.cockpitf30.system.AppSettings(ctx))) }.getOrNull()
                 ?.takeIf { it.level != com.cockpitf30.vehicle.ServiceLevel.UNKNOWN }
+        }
+        // 1.0.96: el mantenimiento va en el panel, a la izquierda del coche y en simetría con la
+        // autonomía (antes era una ficha junto a la marcha que pisaba la autonomía). La temperatura
+        // exterior, que ocupaba ese sitio, ya está en la base.
+        val serviceMark = remember(service) {
+            service?.let { sv ->
+                val (value, unit) = serviceValue(sv)
+                val color = when (sv.level) {
+                    com.cockpitf30.vehicle.ServiceLevel.DUE -> Color(0xFFFF5A46)
+                    com.cockpitf30.vehicle.ServiceLevel.SOON -> Color(0xFFFFC94D)
+                    else -> Color(0xFF3DDC97)
+                }
+                ServiceMark(serviceCaption(sv.item), value, unit, color)
+            }
         }
         val scene = remember(homeRes, trianglesRes) { CarScene(homeRes, trianglesRes) }
         val frameEmpty = ImageBitmap.imageResource(com.cockpitf30.R.drawable.cuadro_vacio)
@@ -370,7 +382,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             // Posición, zoom y fase solo se leen si el mapa se ve: el mapa se mueve sin recomponer el cuadro.
             val map = if (pg > 0f) smooth.value.let { now -> MapFrame(route, now.position, now.bearing, zoom, phase) }
             else MapFrame(route, route.position, route.bearing, 17f, 0f)
-            drawPanel(geo, scene, rangeKm, outsideTemp, measurer, overlay, pg, map, mapText, focused)
+            drawPanel(geo, scene, rangeKm, serviceMark, measurer, overlay, pg, map, mapText, focused)
         }
         // 1a) Vídeo del cristal de Athos, recortado al panel y deslizándose con la página.
         AthosVideo(g, maxWidth, geoCache) { page.value }
@@ -428,22 +440,8 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             }
             TabValue(shownSpeed?.toString() ?: "--", "km/h", Modifier.weight(1f), alignEnd = false, glow = SpeedGlow, intensity = speedGlow, below = { RoadNote() })
             Spacer(Modifier.weight(1.5f))
-            // Junto a la marcha y las rpm, lo más urgente del mantenimiento (solo en la vista del coche
-            // y Athos; con el mapa se apaga como las fichas de abajo).
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                service?.let { sv ->
-                    val (value, unit) = serviceValue(sv)
-                    val color = when (sv.level) {
-                        com.cockpitf30.vehicle.ServiceLevel.DUE -> Color(0xFFFF5A46)
-                        com.cockpitf30.vehicle.ServiceLevel.SOON -> Color(0xFFFFC94D)
-                        else -> Color(0xFF3DDC97)
-                    }
-                    // Solo en la vista del coche: se apaga tanto hacia el mapa como hacia Athos.
-                    Box(Modifier.graphicsLayer { alpha = (1f - abs(page.value) * 1.6f).coerceIn(0f, 1f) }) {
-                        InfoChip(serviceCaption(sv.item), value, unit, accentColor = color, valueColor = if (sv.level == com.cockpitf30.vehicle.ServiceLevel.OK) null else color)
-                    }
-                }
                 // Ancho fijo: si no, la ficha de al lado bailaba cada vez que cambiaban las cifras de
                 // rpm o aparecía la flecha de cambio (era lo que movía la vista).
                 Box(Modifier.width(300.dp), contentAlignment = Alignment.CenterEnd) {
@@ -719,7 +717,7 @@ private class Overlay(val value: TextStyle, val unit: TextStyle, val caption: Te
 private class CarScene(val home: ImageBitmap, val triangles: ImageBitmap)
 
 private fun DrawScope.drawPanel(
-    g: GeoPx, scene: CarScene, rangeKm: Int?, outsideTemp: String?, tm: TextMeasurer, st: Overlay,
+    g: GeoPx, scene: CarScene, rangeKm: Int?, service: ServiceMark?, tm: TextMeasurer, st: Overlay,
     page: Float, map: MapFrame, mapText: MapText, focused: Boolean,
 ) {
     val inset = g.band + g.dp(PANEL_GAP)
@@ -736,11 +734,11 @@ private fun DrawScope.drawPanel(
         // Página del mapa, entrando por la derecha.
         if (page > 0f) translate(left = (1f - page) * pw) { clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawMap(bounds, map, tm, mapText) } }
         // El coche sale hacia la derecha cuando entra la vista Athos (que pinta su propia capa).
-        if (page < 1f && page > -1f) translate(left = -page * pw) { clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawCar(g, scene, rangeKm, outsideTemp, tm, st, bounds) } }
+        if (page < 1f && page > -1f) translate(left = -page * pw) { clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawCar(g, scene, rangeKm, service, tm, st, bounds) } }
     }
     // Sport y Night tiñen la escena (coche y mapa) del color del modo, manteniendo luces y sombras.
     DriveModes.palette.tint?.let { tint ->
-        drawPath(panel, tint, alpha = 0.9f, blendMode = BlendMode.Hue)
+        drawPath(panel, tint, alpha = 0.55f, blendMode = BlendMode.Hue)
         if (DriveModes.palette.dim > 0f) drawPath(panel, Color.Black.copy(alpha = DriveModes.palette.dim))
     }
     val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.Transparent
@@ -1238,7 +1236,7 @@ private fun DrawScope.drawPageDots(g: GeoPx, bottom: Float, page: Float) {
  * maletero abiertos (brillo rojo) y se rotula arriba qué está abierto.
  */
 private fun DrawScope.drawCar(
-    g: GeoPx, scene: CarScene, rangeKm: Int?, outsideTemp: String?, tm: TextMeasurer, st: Overlay, bounds: Rect,
+    g: GeoPx, scene: CarScene, rangeKm: Int?, service: ServiceMark?, tm: TextMeasurer, st: Overlay, bounds: Rect,
 ) {
     run {
         val top = bounds.top
@@ -1267,10 +1265,15 @@ private fun DrawScope.drawCar(
         // Autonomía arriba a la derecha, sin línea.
         val range = at(905f, 250f)
         marker(tm, st, "AUTONOMÍA", rangeKm?.toString() ?: "--", " km", null, range, alignRight = false)
-        // Y en simetría, a la izquierda del coche, la temperatura exterior.
-        marker(tm, st, "EXTERIOR", outsideTemp ?: "--", " °C", null, Offset(2 * bounds.center.x - range.x, range.y), alignRight = true)
+        // Y en simetría, a la izquierda del coche, lo más urgente del mantenimiento.
+        service?.let { sv ->
+            marker(tm, st, sv.caption, sv.value, sv.unit, null, Offset(2 * bounds.center.x - range.x, range.y), alignRight = true, status = sv.color)
+        }
     }
 }
+
+/** Mantenimiento más urgente, ya en texto, para el marcador del panel. */
+private class ServiceMark(val caption: String, val value: String, val unit: String, val color: Color)
 
 /** Rótulo corto para la ficha (cabe en 150 dp). */
 private fun serviceCaption(item: com.cockpitf30.vehicle.ServiceItem): String = when (item) {
@@ -1726,7 +1729,8 @@ private fun InfoChip(caption: String, value: String, unit: String, warn: Boolean
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).background(accent, androidx.compose.foundation.shape.CircleShape))
             Spacer(Modifier.width(7.dp))
-            Text(caption, style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.7f), maxLines = 1)
+            // Encoge el rótulo si no cabe (con la letra grande, «CONSUMO» se cortaba en «CONSUM»).
+            FitText(caption, style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, letterSpacing = 0.6.sp), color = Color.White.copy(alpha = 0.7f), minSp = 10.sp)
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, style = numeric(30, FontWeight.SemiBold), color = valueColor ?: if (warn) accent else Cockpit.OnDark, maxLines = 1)

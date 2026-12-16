@@ -100,7 +100,6 @@ internal class AthosFeed {
 
     /** Una línea nueva del registro, rotando entre fuentes, con valores reales. */
     fun addLog() {
-        val time = java.time.LocalTime.now().withNano(0).toString()
         val r = RouteTracker.state.value
         val t = Telemetry.state.value
         val st = VehicleRepository.status.value
@@ -113,7 +112,7 @@ internal class AthosFeed {
             4 -> "ALT   ${t.altitudeM?.roundToInt() ?: "?"} m · pendiente ${t.slopePct?.let { "%+.0f %%".format(Locale.US, it) } ?: "?"} · ${t.altSource}"
             else -> "RUMBO ${r.bearing.roundToInt()}° ${compass(r.bearing)} · luz ${t.lux?.roundToInt()?.let { "$it lx" } ?: "—"}"
         }
-        log.addFirst("$time  $line")
+        log.addFirst(line)
         while (log.size > 4) log.removeLast()
     }
 }
@@ -254,7 +253,7 @@ internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st:
     centered(tm, feed.text("heading") { "${route.bearing.roundToInt()}° ${compass(route.bearing)}" }!!, st.hud, AthosCopper, Offset(tip.x, tip.y - 26f))
 
     // 4) Cabecera (los laterales del panel ya llevan las cifras del cuadro): estado de los
-    //    sistemas a la izquierda; reloj y la última lectura del registro a la derecha.
+    //    sistemas a la izquierda; la última lectura del registro a la derecha.
     // Las esquinas de arriba del panel están recortadas en diagonal ([edgeInset]): con el cuadro a
     // pantalla completa el corte es mayor y la cabecera se metía debajo de las barras.
     val pad = maxOf(w * 0.075f, edgeInset + 22f * density)
@@ -286,7 +285,7 @@ internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st:
         drawCircle(Color(0xFFFF4A3A).copy(alpha = if (cams.ahead != null) blink else 0.8f), 4f, Offset(at.x + 2f, at.y + lay.size.height / 2f))
         drawText(lay, topLeft = Offset(at.x + 14f, at.y))
     }
-    textRight(tm, feed.text("clock") { java.time.LocalTime.now().withNano(0).toString() }!!, st.label, Dim, Offset(b.right - pad, top))
+    // 1.0.96: sin reloj ni hora en el registro (el usuario: se pisaban; la hora ya va en la base).
     feed.log.firstOrNull()?.let { textRight(tm, it, st.mono, AthosBlue, Offset(b.right - pad, top + 20f)) }
 
     // 5) GPS, fuerza G, altitud y CAN ya no van alrededor del anillo: son fichas como las de
