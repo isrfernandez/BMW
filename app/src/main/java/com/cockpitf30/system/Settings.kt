@@ -133,17 +133,17 @@ class AppSettings(context: Context) {
 
     /** Velocidad de la voz en % sobre la del estilo elegido (50..200). */
     var assistantSpeechRate: Int
-        get() = prefs.getInt(KEY_ASSISTANT_SPEECH_RATE, 100)
+        get() = prefs.getInt(KEY_ASSISTANT_SPEECH_RATE, DEFAULT_SPEECH_RATE)
         set(value) = prefs.edit().putInt(KEY_ASSISTANT_SPEECH_RATE, value.coerceIn(50, 200)).apply()
 
     /** Tono de la voz en % sobre el del estilo elegido (50..150): menos = más grave. */
     var assistantPitch: Int
-        get() = prefs.getInt(KEY_ASSISTANT_PITCH, 100)
+        get() = prefs.getInt(KEY_ASSISTANT_PITCH, DEFAULT_PITCH)
         set(value) = prefs.edit().putInt(KEY_ASSISTANT_PITCH, value.coerceIn(50, 150)).apply()
 
     /** Voz al estilo TARS: hombre adulto, grave y pausada (false = voz normal de la radio, sin cambios). */
     var assistantRobotVoice: Boolean
-        get() = prefs.getBoolean(KEY_ASSISTANT_ROBOT, true)
+        get() = prefs.getBoolean(KEY_ASSISTANT_ROBOT, false)
         set(value) = prefs.edit().putBoolean(KEY_ASSISTANT_ROBOT, value).apply()
 
     /** Estilo de la voz TARS: natural (por defecto), con timbre de máquina o robot. */
@@ -205,10 +205,14 @@ class AppSettings(context: Context) {
         get() = prefs.getString("assistant_recent_lines", null)
         set(value) = prefs.edit().putString("assistant_recent_lines", value).apply()
 
-    /** Nombre de la voz del motor de la radio elegida en Diagnóstico; null = elegir sola. */
+    /**
+     * Nombre de la voz del motor de la radio; null = elegir sola («Automática», guardada como "").
+     * 1.0.95: por defecto la voz de la radio que eligió el usuario, también sin llave reconocida
+     * (antes, sin perfil, sonaba el estilo TARS o la voz que tocase).
+     */
     var assistantVoiceName: String?
-        get() = prefs.getString(KEY_ASSISTANT_VOICE, null)
-        set(value) = prefs.edit().putString(KEY_ASSISTANT_VOICE, value).apply()
+        get() = prefs.getString(KEY_ASSISTANT_VOICE, DEFAULT_VOICE)?.ifEmpty { null }
+        set(value) = prefs.edit().putString(KEY_ASSISTANT_VOICE, value ?: "").apply()
 
     /** Decir en voz alta «Radar a 400 metros». */
     var radarVoice: Boolean
@@ -519,6 +523,10 @@ class AppSettings(context: Context) {
         const val KEY_ASSISTANT_STRENGTH = "assistant_voice_style"
         const val KEY_ASSISTANT_HUMOR = "assistant_humor"
         const val KEY_ASSISTANT_VOICE = "assistant_voice_name"
+        /** Voz por defecto (usuario, 1.0.95): voz de la radio es-ES «eef» local, 115 % velocidad, 90 % tono. */
+        const val DEFAULT_VOICE = "es-es-x-eef-local"
+        const val DEFAULT_SPEECH_RATE = 115
+        const val DEFAULT_PITCH = 90
         const val KEY_ASKED_MIC = "asked_microphone"
         const val KEY_TRIP_CURRENT = "trip_current"
         const val KEY_TRIP_LAST = "trip_last"

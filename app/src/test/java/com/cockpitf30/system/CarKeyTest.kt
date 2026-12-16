@@ -63,4 +63,19 @@ class CarKeyTest {
         // Una tercera llave (otro valor en el byte de la llave) no es de nadie.
         assertNull(CarKey.identify(keys, car("66")))
     }
+
+    /**
+     * Prueba en coche de la 1.0.94: una muestra por conductor tomada en arranques distintos, así que
+     * entre Capi y Lourdes difieren el byte de la llave y varios contadores. Al volver a subir con la
+     * llave del Capi los contadores ya son otros: antes, «llave desconocida».
+     */
+    @Test
+    fun sameKeyNextStartWithCountersChangedIsRecognised() {
+        fun start(key: String, c1: String, c2: String, c3: String) = CarKey.parse(mapOf(
+            0x12 to "12 01 00 01 01 00 31 40 23 01", 0x43 to "43 10 $c1 30 40 50 60 70", 0x44 to "44 11 21 $c2 41 51 61 71",
+            0x45 to "45 12 22 32 42 52 62 72", 0x46 to "46 01 $key 00 13 23 33", 0x47 to "47 14 24 34 $c3 54 64 74"))
+        val keys = listOf("capi" to listOf(start("64", "20", "31", "44")), "lourdes" to listOf(start("65", "27", "38", "4A")))
+        assertEquals("capi", CarKey.identify(keys, start("64", "22", "33", "46"))?.first)
+        assertEquals("lourdes", CarKey.identify(keys, start("65", "28", "39", "4B"))?.first)
+    }
 }

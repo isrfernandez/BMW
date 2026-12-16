@@ -113,14 +113,9 @@ private val Cyan: Color get() = when (DriveModes.current) {
     DriveMode.SPORT -> Color(0xFFFF4A3A)
     DriveMode.NIGHT -> Color(0xFFFFB238)
 }
-/** Cifras de la escala: blanco con un punto de azul hielo; rojo en la zona roja de las rpm. */
-private val SpeedLabel = Color(0xFFF4F8FC)
-private val RpmLabel = Color(0xFFF4F8FC)
 /** Halo de las cifras grandes, del color de su marcador. */
 private val SpeedGlow: Color get() = SpeedMetal.light
 private val RpmGlow: Color get() = SteelMetal.light
-/** Fondo del panel, del mismo azul marino que la escena del coche para que se funda. */
-private val SceneTop = Color(0xFF091A2D)
 
 /** Marcas de velocidad. Escala no lineal: 0–150 ocupa más recorrido que 150–250, como en el iDrive. */
 private val SPEED_MARKS = listOf(0, 30, 60, 90, 120, 150, 200, 250)
@@ -367,10 +362,6 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         // de cifras solo se repinta cuando la aguja cruza una marca, no en cada fotograma.
         val speedEngraved by remember { derivedStateOf { engravedMask(SPEED_FRACTIONS, speed) } }
         val rpmEngraved by remember { derivedStateOf { engravedMask(RPM_FRACTIONS, rpm) } }
-        // El tono del metal va por escalones (RPM_LOOK_STEPS): la capa de cifras lee el escalón, no la
-        // fracción, y así no se vuelve a dibujar (16 rótulos) en cada fotograma mientras sube la aguja.
-        val speedTone by remember { derivedStateOf(referentialEqualityPolicy()) { speedLook(speed) } }
-        val rpmTone by remember { derivedStateOf(referentialEqualityPolicy()) { rpmLook(rpm) } }
         // 1) Panel central: coche o mapa. Con el coche a la vista no se repinta nunca.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             tileVersion // se vuelve a dibujar cuando llega una tesela
@@ -392,67 +383,38 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             val geo = geoCache.get(g, this)
             drawAthosPanel(geo, pg, athosFeed, measurer, athosText, focused)
         }
-        // 2) Franjas vacías de acero: fijas.
+        // 2) Marco (imagen fija, barras vacías en grafito).
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            if (IMAGE_FRAME) { drawFrameImage(geo.fm, frameEmpty); return@Canvas }
-            drawFrameBase(geo, mirrored = false)
-            drawFrameBase(geo, mirrored = true)
+            drawFrameImage(geo.fm, frameEmpty)
         }
         // 3) Relleno de velocidad y rpm: solo cuando se mueve la aguja.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            if (IMAGE_FRAME) {
-                drawFrameImageFill(geo.fm, frameCanal, speedBar(geo, speed), right = false, geo.y0, geo.y1, barTint(speedTone(speed)))
-                drawFrameImageFill(geo.fm, frameCanal, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, barTint(rpm))
-                return@Canvas
-            }
-            // Velocidad igual que las rpm: el metal cambia de tono con los km/h.
-            drawFrameFill(geo, mirrored = false, fraction = speed, look = speedLook(speed))
-            // rpm: mismo formato que la velocidad; el tono del metal cambia con el régimen.
-            drawFrameFill(geo, mirrored = true, fraction = rpm, look = rpmLook(rpm))
+            drawFrameImageFill(geo.fm, frameCanal, speedBar(geo, speed), right = false, geo.y0, geo.y1, barTint(speedTone(speed)))
+            drawFrameImageFill(geo.fm, frameCanal, rpmBar(geo, rpm), right = true, geo.y0, geo.y1, barTint(rpm))
         }
-        // 4) Destello que recorre las barras: lo único que se pinta en cada fotograma.
+        // 4) Cifras de la escala y combustible: casi fijo.
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val geo = geoCache.get(g, this)
-            // Con las dos barras vacías (parado y motor apagado) no se lee la fase: no se repinta nada.
-            val s = speed; val r = rpm
-            if (IMAGE_FRAME) return@Canvas
-            if (s > 0f) drawFrameShimmer(geo, mirrored = false, fraction = s, phase = phase)
-            if (r > 0f) drawFrameShimmer(geo, mirrored = true, fraction = r, phase = (phase + 0.5f) % 1f)
-        }
-        // 5) Marcas, bisel cromado, cifras y barras pequeñas: casi fijo.
-        Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-            val geo = geoCache.get(g, this)
-            if (!IMAGE_FRAME) { // con la imagen fija, sus rayas son las de la escala
-
-                if (geo.soft > 0f) drawLuxPanelInset(geo)
-                drawFrameTop(geo, mirrored = false, look = SpeedMetal, marks = SPEED_FRACTIONS)
-                drawFrameTop(geo, mirrored = true, look = RpmMetal, marks = RPM_FRACTIONS)
-            }
-
-            // El 0 no se rotula (no cabe colgando bajo la última marca); su marca sí se dibuja.
+            // Ni el 0 ni lo de arriba del todo (250 / 8) se rotulan: no caben y nunca se llega ahí.
+            // Las cifras ya alcanzadas van en cobre; solo se repinta cuando cambia cuáles son.
             val sMask = speedEngraved
-            val sLook = speedTone
-            // Arriba del todo (250 / 8) no se rotula nada: quedaba muy justo y nunca se llega ahí.
             SPEED_MARKS.forEachIndexed { i, v ->
-                if (i > 0 && i < SPEED_MARKS.lastIndex) drawMark(geo, measurer, "$v", speedBar(geo, SPEED_FRACTIONS[i]), false, scaleStyle, SpeedLabel, sMask and (1 shl i) != 0, sLook)
+                if (i > 0 && i < SPEED_MARKS.lastIndex) drawMark(geo, measurer, "$v", speedBar(geo, SPEED_FRACTIONS[i]), false, scaleStyle, sMask and (1 shl i) != 0)
             }
-            // Como en la velocidad: la cifra que cubre el relleno pasa a oscuro, grabada en el metal.
             val rMask = rpmEngraved
-            val rLook = rpmTone
             (1..7).forEach { k ->
-                drawMark(geo, measurer, "$k", rpmBar(geo, RPM_FRACTIONS[k]), true, scaleStyle, RpmLabel, rMask and (1 shl k) != 0, rLook)
+                drawMark(geo, measurer, "$k", rpmBar(geo, RPM_FRACTIONS[k]), true, scaleStyle, rMask and (1 shl k) != 0)
             }
 
             // Solo combustible: la temperatura del aceite no llega por ninguna vía (ni CAN ni radio).
-            if (geo.soft > 0f) drawLuxFuelBar(geo, measurer, fuelLevel, smallStyle)
-            else drawMiniBar(geo, measurer, fuelLevel, listOf("1", "1/2", "0"), mirrored = false, smallStyle)
+            drawLuxFuelBar(geo, fuelLevel)
         }
 
         // Velocidad y marcha en pestañas oscuras sobre el panel, con halo del color de su barra.
         Row(
-            Modifier.fillMaxWidth().height(g.frameBottom).padding(top = g.frameTop + if (IMAGE_FRAME) 30.dp else 40.dp, bottom = 110.dp + (chipBottom - 22.dp) * 1.6f)
+            Modifier.fillMaxWidth().height(g.frameBottom).padding(top = g.frameTop + 30.dp, bottom = 110.dp + (chipBottom - 22.dp) * 1.6f)
                 .padding(start = g.contentInset, end = g.contentInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -602,8 +564,8 @@ private val PANEL_BOTTOM = 10.dp
 private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) {
     /** Margen de arriba: sin los rótulos «km/h» y «1/min x 1000» (1.0) basta un respiro hasta el borde. */
     // Con la imagen fija del cuadro, su marco sobresale del canal por arriba y por abajo: más margen.
-    val frameTop = if (IMAGE_FRAME) 24.dp else 12.dp
-    val statusHeight = if (IMAGE_FRAME) 62.dp else 50.dp
+    val frameTop = 24.dp
+    val statusHeight = 62.dp
     val frameBottom = height - statusHeight
     /** Margen exterior: las cifras van ya dentro de la franja, así que basta un respiro. */
     /** Cuadro anguloso: las cifras van fuera de la franja, así que hace falta sitio por fuera. */
@@ -630,16 +592,10 @@ private class Geometry(val width: Dp, val height: Dp, val lux: Boolean = false) 
  * vértice vivo de siempre. Es la fracción de media altura que ocupa la curva del vértice.
  */
 private fun softness() = LUX_SOFT
-/**
- * 1.0.87: el marco y las barras son la imagen del diseño de Israel ([FrameMap]); solo se anima el
- * relleno. El cuadro dibujado por código queda detrás de este interruptor por si hiciera falta volver.
- */
-private const val IMAGE_FRAME = true
 
 /** Pantalla interior del marco de imagen en dp (izquierda, arriba, ancho, alto); null sin imagen fija. */
 @Composable
 private fun imagePanel(g: Geometry, width: Dp): List<Dp>? {
-    if (!IMAGE_FRAME) return null
     val density = androidx.compose.ui.platform.LocalDensity.current
     return remember(width, density, g) {
         with(density) { FrameMap(width.toPx(), 0f, g.frameTop.toPx(), g.frameBottom.toPx()).panelBox.let { r -> listOf(r.left.toDp(), r.top.toDp(), r.width.toDp(), r.height.toDp()) } }
@@ -647,8 +603,8 @@ private fun imagePanel(g: Geometry, width: Dp): List<Dp>? {
 }
 
 /** Altura en la barra de la imagen para una altura de la escala (las cifras van en las rayas de la imagen). */
-private fun speedBar(g: GeoPx, f: Float) = if (IMAGE_FRAME) g.fm.barFraction(f, SPEED_FRACTIONS, FrameImageData.SPEED_TICKS) else f
-private fun rpmBar(g: GeoPx, f: Float) = if (IMAGE_FRAME) g.fm.barFraction(f, RPM_FRACTIONS, FrameImageData.RPM_TICKS) else f
+private fun speedBar(g: GeoPx, f: Float) = g.fm.barFraction(f, SPEED_FRACTIONS, FrameImageData.SPEED_TICKS)
+private fun rpmBar(g: GeoPx, f: Float) = g.fm.barFraction(f, RPM_FRACTIONS, FrameImageData.RPM_TICKS)
 private const val LUX_SOFT = 0.035f
 private const val LUX_CUT = 0.26f
 /** iDrive Lux: la franja se ensancha en el vértice y se afina hacia las puntas, como la imagen. */
@@ -684,7 +640,7 @@ private class GeoPx(
     fun edgeX(y: Float, t: Float, extra: Float = 0f) = chevronX(y, bandAt(y) * t + extra)
     val half = (y1 - y0) / 2
     fun dp(v: Float) = v * density
-    /** Colocación de la imagen fija del cuadro (1.0.87, [IMAGE_FRAME]). */
+    /** Colocación de la imagen fija del cuadro (1.0.87). */
     val fm: FrameMap by lazy(LazyThreadSafetyMode.NONE) { FrameMap(w, h, y0, y1) }
 
     /**
@@ -728,9 +684,6 @@ private class GeoPx(
     }
     fun mirror(x: Float, mirrored: Boolean) = if (mirrored) w - x else x
 
-    private val left by lazy(LazyThreadSafetyMode.NONE) { FramePaths(this, false) }
-    private val right by lazy(LazyThreadSafetyMode.NONE) { FramePaths(this, true) }
-    fun frame(mirrored: Boolean) = if (mirrored) right else left
 }
 
 /** Polígono con las esquinas redondeadas. */
@@ -790,7 +743,7 @@ private fun DrawScope.drawPanel(
         drawPath(panel, tint, alpha = 0.9f, blendMode = BlendMode.Hue)
         if (DriveModes.palette.dim > 0f) drawPath(panel, Color.Black.copy(alpha = DriveModes.palette.dim))
     }
-    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = if (IMAGE_FRAME) 0f else 0.10f)
+    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.Transparent
     if (focused) drawPath(panel, Cyan.copy(alpha = 0.25f), style = Stroke(g.dp(8f)), blendMode = BlendMode.Plus)
     drawPath(panel, edge, style = Stroke(g.dp(if (focused) 2f else 1.2f)))
     drawPageDots(g, bottom, page)
@@ -835,8 +788,7 @@ private fun panelOutline(g: GeoPx, top: Float, bottom: Float, inset: Float): Pai
         Offset(g.w - g.xv - inset, g.ym), Offset(g.w - xb, bottom),
         Offset(xb, bottom), Offset(g.xv + inset, g.ym),
     )
-    if (IMAGE_FRAME) return g.fm.panel to pts
-    if (g.soft <= 0f) return roundedPolygon(pts, g.dp(22f)) to pts
+    return g.fm.panel to pts
     val corner = g.dp(12f)
     val left = { y: Float -> g.edgeX(y, 1f, g.dp(PANEL_GAP)) }
     // Lados curvos en tramos cortos; las esquinas se redondean con una curva de [corner].
@@ -891,8 +843,8 @@ private fun panelShape(g: GeoPx): Triple<Path, Rect, Float> {
     val top = g.y0 + g.dp(PANEL_TOP.value)
     val bottom = g.y1 - g.dp(PANEL_BOTTOM.value)
     val panel = panelOutline(g, top, bottom, inset).first
-    if (IMAGE_FRAME) { val b = g.fm.panelBox; return Triple(panel, b, b.width) }
-    return Triple(panel, Rect(g.xv + inset, top, g.w - g.xv - inset, bottom), g.w - 2 * (g.xv + inset))
+    val b = g.fm.panelBox
+    return Triple(panel, b, b.width)
 }
 
 /**
@@ -941,7 +893,11 @@ private fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> F
     val lightVideo = light && !lux
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.
-    val surface = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
+    val lightSetting = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
+    // Con ajuste de color (Ajustes › Pantalla) la ventana va en una capa con la matriz y un
+    // SurfaceView no se ve a través de ella: entonces el vídeo va en TextureView, como sin «ligero».
+    val look by com.cockpitf30.system.PanelTuning.look.collectAsState()
+    val surface = lightSetting && look.neutral
     LaunchedEffect(visible, resumed, lightVideo, surface) {
         val tv = texture[0]
         val base: android.graphics.Paint? = null
@@ -1253,12 +1209,11 @@ private fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm:
     clipPath(panel) {
         translate(left = (-1f - page) * pw) {
             // Lo que entra la esquina de arriba (recortada en diagonal) respecto al borde del panel.
-            val edgeInset = (if (IMAGE_FRAME) g.fm.at(FrameImageData.panelLeft, bounds.top + g.dp(2f)) ?: bounds.left
-                else g.edgeX(bounds.top, 1f, g.dp(PANEL_GAP))) - bounds.left
+            val edgeInset = (g.fm.at(FrameImageData.panelLeft, bounds.top + g.dp(2f)) ?: bounds.left) - bounds.left
             clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
         }
     }
-    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.White.copy(alpha = if (IMAGE_FRAME) 0f else 0.10f)
+    val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.Transparent
     drawPath(panel, edge, style = Stroke(g.dp(if (focused) 2f else 1.2f)))
     drawPageDots(g, bounds.bottom, page)
 }
@@ -1405,12 +1360,7 @@ private fun DrawScope.marker(
  * Colores de un marcador en metal: [dark]/[mid]/[bright] forman el brillo cilíndrico del relleno,
  * [tip] la punta encendida y [light] la luz que se derrama hacia el centro del cuadro.
  */
-private class MetalLook(val dark: Color, val mid: Color, val bright: Color, val tip: Color, val light: Color) {
-    /** Perfil metálico ya calculado para los [METAL_STEPS] chevrons de la franja. */
-    val shades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { metalShade(this, (it + 0.5f) / METAL_STEPS) } }
-    /** iDrive Lux: perfil pulido sin rayas (un solo brillo suave junto al borde de fuera). */
-    val luxShades: List<Color> by lazy(LazyThreadSafetyMode.NONE) { List(METAL_STEPS) { luxMetalShade(this, (it + 0.5f) / METAL_STEPS) } }
-}
+private class MetalLook(val dark: Color, val mid: Color, val bright: Color, val tip: Color, val light: Color)
 
 /** Relleno de velocidad y rpm en cobre rosado metalizado, como en el cuadro del iDrive 8.5. */
 private val CopperRose = MetalLook(Color(0xFF4E2418), Color(0xFFC07A5C), Color(0xFFF5C8AE), Color(0xFFFFF0E4), Color(0xFFE59A78))
@@ -1428,24 +1378,9 @@ private val SpeedMetal: MetalLook get() = when (DriveModes.current) {
     DriveMode.SPORT -> RedMetal
     DriveMode.NIGHT -> AmberMetal
 }
-private val RpmMetal: MetalLook get() = SpeedMetal
 
-/** Acero azulado cepillado: el color de las rpm bajas. */
-private val BrushedSteel = MetalLook(Color(0xFF26313D), Color(0xFF6F8296), Color(0xFFCAD6E2), Color(0xFFF4F8FC), Color(0xFF9DB2C8))
 
-/**
- * Metal de la barra de rpm según el régimen: acero azulado cepillado en bajas, cobre rosado en
- * medias y rojo al acercarse al corte. Siempre con el mismo perfil metálico; solo cambia el tono.
- * Se precalcula en [RPM_LOOK_STEPS] pasos para no crear colores en cada fotograma.
- */
-private const val RPM_LOOK_STEPS = 32
-private val rpmLooks = HashMap<DriveMode, List<MetalLook>>()
 
-/**
- * Lo mismo para la velocidad, por km/h: acero hasta unos 80, cobre hacia 115 y rojo desde unos
- * 135 (por encima del límite de autovía).
- */
-private fun speedLook(fraction: Float): MetalLook = rpmLook(speedTone(fraction))
 
 /** Tono (0..1, como las rpm) de una altura de la barra de velocidad: acero, cobre hacia 115, rojo desde 135. */
 private fun speedTone(fraction: Float): Float {
@@ -1458,68 +1393,13 @@ private fun speedTone(fraction: Float): Float {
     }
 }
 
-private fun rpmLook(fraction: Float): MetalLook {
-    val mode = DriveModes.current
-    val list = rpmLooks.getOrPut(mode) {
-        val low = when (mode) { DriveMode.NORMAL -> BrushedSteel; DriveMode.SPORT -> Titanium; DriveMode.NIGHT -> Bronze }
-        val mid = when (mode) { DriveMode.NORMAL -> CopperRose; DriveMode.SPORT -> RedMetal; DriveMode.NIGHT -> AmberMetal }
-        List(RPM_LOOK_STEPS + 1) { i ->
-            val f = i.toFloat() / RPM_LOOK_STEPS
-            // Acero hasta ~3.000 rpm, cobre hacia 5.000 y rojo desde ~6.200.
-            val (a, b, t) = when {
-                f <= 0.38f -> Triple(low, low, 0f)
-                f <= 0.62f -> Triple(low, mid, (f - 0.38f) / 0.24f)
-                f <= 0.78f -> Triple(mid, RedMetal, (f - 0.62f) / 0.16f)
-                else -> Triple(RedMetal, RedMetal, 0f)
-            }
-            fun l(x: Color, y: Color) = androidx.compose.ui.graphics.lerp(x, y, t)
-            MetalLook(l(a.dark, b.dark), l(a.mid, b.mid), l(a.bright, b.bright), l(a.tip, b.tip), l(a.light, b.light))
-        }
-    }
-    return list[(fraction.coerceIn(0f, 1f) * RPM_LOOK_STEPS).roundToInt()]
-}
 private val SteelMetal: MetalLook get() = when (DriveModes.current) {
     DriveMode.NORMAL -> IceSteel
     DriveMode.SPORT -> Titanium
     DriveMode.NIGHT -> Bronze
 }
 
-/**
- * Perfil de brillo a lo ancho de la franja (0 = borde exterior, 1 = interior), como una pieza de
- * metal curvada: filo brillante, banda clara, zona oscura y reflejo suave cerca del interior.
- */
-private fun luxMetalShade(look: MetalLook, t: Float): Color {
-    // Volumen de tubo pulido: filo oscuro fuera, brillo alto, cuerpo y sombra hacia dentro.
-    val deep = androidx.compose.ui.graphics.lerp(look.mid, look.dark, 0.75f)
-    val stops = listOf(
-        0f to look.dark, 0.08f to look.mid, 0.2f to look.bright, 0.3f to look.tip, 0.42f to look.bright,
-        0.66f to look.mid, 0.9f to deep, 1f to look.dark,
-    )
-    for (i in 1 until stops.size) {
-        val (t1, c1) = stops[i]
-        if (t <= t1) {
-            val (t0, c0) = stops[i - 1]
-            val k = ((t - t0) / (t1 - t0)).coerceIn(0f, 1f)
-            return androidx.compose.ui.graphics.lerp(c0, c1, k * k * (3f - 2f * k))
-        }
-    }
-    return deep
-}
 
-private fun metalShade(look: MetalLook, t: Float): Color {
-    val stops = listOf(
-        0f to look.bright, 0.07f to look.mid, 0.30f to look.bright, 0.52f to look.dark,
-        0.78f to look.mid, 0.92f to look.dark, 1f to look.dark,
-    )
-    for (i in 1 until stops.size) {
-        val (t1, c1) = stops[i]
-        if (t <= t1) {
-            val (t0, c0) = stops[i - 1]
-            return androidx.compose.ui.graphics.lerp(c0, c1, ((t - t0) / (t1 - t0)).coerceIn(0f, 1f))
-        }
-    }
-    return look.dark
-}
 
 /** Geometría en píxeles y trazados fijos del cuadro: se calculan una vez por tamaño, no por fotograma. */
 private class GeoCache {
@@ -1531,116 +1411,10 @@ private class GeoCache {
     }
 }
 
-private const val METAL_STEPS = 56
 /** Cuánto más ancha es la franja arriba (y más estrecha abajo) que a media altura. */
 private const val BAND_TAPER = 0.16f
-private const val RIM_STEPS = 16
-private const val FRAME_STEPS = 22
-/**
- * Perfil del marco de fuera a dentro del grosor (0 = contra el canal, 1 = filo exterior): garganta
- * negra, subida a una cresta clara, caída a sombra y filo de luz en el canto, como un tubo mecanizado.
- */
-private val FRAME_PROFILE = listOf(
-    0f to Color(0xFF050608), 0.15f to Color(0xFF2A2F36), 0.35f to Color(0xFF6E7783), 0.55f to Color(0xFFD8DEE5),
-    0.78f to Color(0xFF5A626C), 0.9f to Color(0xFF2C3239), 1f to Color(0xFFB4BDC7),
-)
 /** Hueco entre el borde interior de la franja y el panel (1.0.87: 20 dp, antes 14): lo ocupa el marco. */
 private const val PANEL_GAP = 20f
-
-/** Trazados de un marco (izquierdo o reflejado) que no dependen del valor. */
-private class FramePaths(g: GeoPx, val mirrored: Boolean) {
-    val lux = g.soft > 0f
-    private fun o(g: GeoPx, x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
-    private fun chevron(g: GeoPx, inset: Float, top: Float, bottom: Float) = Path().apply {
-        g.trace(this, bottom, top, true, { y -> g.chevronX(y, inset) }) { x, y -> o(g, x, y) }
-    }
-
-    /** Como [chevron], pero a la fracción [t] del ancho de la franja (que cambia con la altura). */
-    private fun chevronF(g: GeoPx, t: Float, top: Float, bottom: Float, extra: Float = 0f) = Path().apply {
-        g.trace(this, bottom, top, true, { y -> g.edgeX(y, t, extra) }) { x, y -> o(g, x, y) }
-    }
-
-    /** Chevrons concéntricos con los que se pinta el perfil metálico de la franja. */
-    val metal: List<Path> = List(METAL_STEPS) { i -> chevronF(g, (i + 0.5f) / METAL_STEPS, g.y0 - g.band, g.y1 + g.band) }
-    val metalStroke = Stroke(g.bandMax / METAL_STEPS + 1f)
-    val full = Path().also { band(g, it, g.y0, g.y1) }
-    val outer = chevron(g, 0f, g.y0, g.y1)
-    /** Bisel exterior: solo por fuera de la franja; arriba y abajo lo cierran las líneas horizontales. */
-    val rim: Path = if (g.soft > 0f) Path().apply {
-        val r = g.rimSide
-        g.trace(this, g.y1, g.y0, true, { y -> g.chevronX(y, -r) }) { x, y -> o(g, x, y) }
-        g.trace(this, g.y0, g.y1, false, { y -> g.chevronX(y, 0f) }) { x, y -> o(g, x, y) }
-        close()
-    } else run {
-        val r = g.rimSide
-        roundedPolygon(
-            listOf(
-                o(g, g.chevronX(g.y1, -r), g.y1), o(g, g.xv - r, g.ym), o(g, g.chevronX(g.y0, -r), g.y0),
-                o(g, g.chevronX(g.y0, 0f), g.y0), o(g, g.xv, g.ym), o(g, g.chevronX(g.y1, 0f), g.y1),
-            ),
-            g.dp(2f),
-        )
-    }
-    /** Chevrons concéntricos del bisel (de fuera hacia dentro) para su perfil de luz. */
-    val rimSteps: List<Path> = List(RIM_STEPS) { i ->
-        val inset = -g.rimSide + g.rimSide * (i + 0.5f) / RIM_STEPS
-        chevron(g, inset, g.y0 - g.rimSide, g.y1 + g.rimSide)
-    }
-    val rimStroke = Stroke(g.rimSide / RIM_STEPS + 1f)
-    /** Filo de luz a lo largo del borde exterior del bisel. */
-    val rimEdge = chevron(g, -g.rimSide + g.dp(2.5f), g.y0, g.y1)
-    val inner = chevronF(g, 1f, g.y0 + g.bevel, g.y1 - g.bevel)
-    /**
-     * 1.0.87: marco que ENVUELVE la franja (por fuera, por las puntas y por dentro), con esquinas
-     * redondeadas, como la referencia: [d] px alrededor del canal. Las puntas son horizontales.
-     */
-    private fun ring(g: GeoPx, d: Float): Path = Path().apply {
-        val r = minOf(d + g.dp(6f), g.dp(16f))
-        val top = g.y0 - d; val bottom = g.y1 + d
-        val xoT = g.chevronX(g.y0, -d); val xiT = g.edgeX(g.y0, 1f, d)
-        val xoB = g.chevronX(g.y1, -d); val xiB = g.edgeX(g.y1, 1f, d)
-        fun q(cx: Float, cy: Float, ex: Float, ey: Float) { val c = o(g, cx, cy); val e = o(g, ex, ey); quadraticBezierTo(c.x, c.y, e.x, e.y) }
-        fun l(x: Float, y: Float) { val p = o(g, x, y); lineTo(p.x, p.y) }
-        g.trace(this, g.y1, g.y0, true, { y -> g.chevronX(y, -d) }) { x, y -> o(g, x, y) }
-        q(xoT, top, xoT + r, top)
-        l(xiT - r, top)
-        q(xiT, top, xiT, g.y0)
-        g.trace(this, g.y0, g.y1, false, { y -> g.edgeX(y, 1f, d) }) { x, y -> o(g, x, y) }
-        q(xiB, bottom, xiB - r, bottom)
-        l(xoB + r, bottom)
-        q(xoB, bottom, xoB, g.y1)
-        close()
-    }
-    /** Contorno exterior del marco. */
-    val frameOuter: Path = ring(g, g.rimSide)
-    /** Anillos concéntricos del marco (del canal hacia fuera) para su degradado de luz. */
-    val frameSteps: List<Path> = List(FRAME_STEPS) { i -> ring(g, g.rimSide * (i + 0.5f) / FRAME_STEPS) }
-    val frameStroke = Stroke(g.rimSide / FRAME_STEPS + 1f)
-    /** Trazado del relleno: se reutiliza en cada fotograma. */
-    val filled = Path()
-    val shimmer = Path()
-
-    /** Franja entre el borde exterior y el interior, de la altura [yTop] a [yBottom]. */
-    fun band(g: GeoPx, into: Path, yTop: Float, yBottom: Float, width: Float = g.band): Path {
-        into.rewind()
-        val t = width / g.band
-        g.trace(into, yBottom, yTop, true, { y -> g.chevronX(y, 0f) }) { x, y -> o(g, x, y) }
-        // Por dentro, la franja empieza y acaba [bevel] antes: puntas en bisel hacia el centro.
-        val bt = g.bevel * t
-        val iBottom = minOf(yBottom, g.y1 - bt)
-        // El frente del llenado (corte de arriba) también apunta al punto de fuga, no en horizontal.
-        val iTop = (if (yTop > g.y0) yTop + g.slantAt(yTop, t) else yTop).coerceAtLeast(g.y0 + bt).coerceAtMost(iBottom)
-        g.trace(into, iTop, iBottom, false, { y -> g.edgeX(y, t) }) { x, y -> o(g, x, y) }
-        into.close()
-        return into
-    }
-}
-
-/** Pinta la franja con el perfil metálico de [m] mediante chevrons concéntricos. */
-private fun DrawScope.metal(f: FramePaths, m: MetalLook, alpha: Float) {
-    val shades = if (f.lux) m.luxShades else m.shades
-    for (i in 0 until METAL_STEPS) drawPath(f.metal[i], shades[i], alpha = alpha, style = f.metalStroke)
-}
 
 /** Máscara de bits con las marcas de [fractions] que el relleno ([level], 0..1) ya ha cubierto. */
 private fun engravedMask(fractions: List<Float>, level: Float): Int {
@@ -1649,386 +1423,49 @@ private fun engravedMask(fractions: List<Float>, level: Float): Int {
     return mask
 }
 
-/**
- * Marco en chevron con aspecto metálico, por capas. Base: líneas de plata y franja vacía de acero
- * oscuro con reflejo claro arriba (la luz viene de arriba, como en el iDrive).
- */
-private fun DrawScope.drawFrameBase(g: GeoPx, mirrored: Boolean) {
-    val f = g.frame(mirrored)
-    fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
-    if (g.soft > 0f) {
-        // Sombra del marcador sobre el fondo: está en un plano por encima del panel.
-        // Muchos trazos tenues: degradado continuo (sin aros). De día, casi nada sobre el fondo claro.
-        val a = if (Cockpit.Light) 0.012f else 0.035f
-        translate(top = g.dp(4f)) {
-            for (i in 1..10) drawPath(f.full, Color.Black.copy(alpha = a), style = Stroke(g.dp(3f * i), join = StrokeJoin.Round))
-        }
-    }
-    drawRim(g, f)
-    drawPath(f.full, if (g.soft > 0f) Color(0xFF0A0E14) else Color(0xFF111A24))
-    clipPath(f.full) {
-        metal(f, SteelMetal, if (g.soft > 0f) 0.32f else 0.72f)
-        // Placa interior: un brillo suave y cálido en la parte baja, como luz sobre metal satinado.
-        val glowY = g.ym + g.half * 0.38f
-        val glowC = o(g.edgeX(glowY, 0.42f), glowY)
-        val glowR = g.band * 1.35f
-        drawCircle(
-            Brush.radialGradient(0f to Color(0xFFFFF1E4).copy(alpha = 0.30f), 0.45f to SteelMetal.light.copy(alpha = 0.10f), 1f to Color.Transparent, center = glowC, radius = glowR),
-            radius = glowR, center = glowC, blendMode = BlendMode.Screen,
-        )
-        drawRect(
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.16f), 0.35f to Color.Transparent, 0.75f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.35f),
-                startY = g.y0, endY = g.y1,
-            ),
-            Offset(0f, g.y0), Size(size.width, g.y1 - g.y0),
-        )
-    }
-}
 
-/**
- * Bisel metálico claro alrededor de la franja (por fuera y en las puntas): plata satinada con la
- * luz arriba, un reflejo a media altura, filo brillante por fuera y una ranura oscura contra la franja.
- */
-private fun DrawScope.drawRim(g: GeoPx, f: FramePaths) {
-    if (g.soft > 0f) { drawLuxFrame(g, f); return }
-    fun tint(c: Color, k: Float = 0.18f) = androidx.compose.ui.graphics.lerp(c, SteelMetal.light, k)
-    drawPath(f.rim, Color.Black.copy(alpha = 0.5f), style = Stroke(g.dp(3f), join = StrokeJoin.Round))
-    drawPath(
-        f.rim,
-        Brush.verticalGradient(
-            0f to tint(Color(0xFFF7F9FB)), 0.16f to tint(Color(0xFFC3CCD6)), 0.38f to tint(Color(0xFFE6EBF0)),
-            0.5f to Color(0xFFFFFFFF), 0.6f to tint(Color(0xFFB4BEC9)), 0.84f to tint(Color(0xFFD9DFE6)), 1f to tint(Color(0xFF9AA5B1)),
-            startY = g.y0, endY = g.y1,
-        ),
-    )
-    // Bisel: de un filo casi blanco por fuera a acero más oscuro contra la franja, suavizado.
-    clipPath(f.rim) {
-        for (i in 0 until RIM_STEPS) {
-            val t = (i + 0.5f) / RIM_STEPS
-            val c = when {
-                t < 0.25f -> androidx.compose.ui.graphics.lerp(Color.White, Color(0xFFE4E9EF), t / 0.25f)
-                t < 0.7f -> androidx.compose.ui.graphics.lerp(Color(0xFFE4E9EF), Color(0xFFB9C3CE), (t - 0.25f) / 0.45f)
-                else -> androidx.compose.ui.graphics.lerp(Color(0xFFB9C3CE), Color(0xFF7F8B98), (t - 0.7f) / 0.3f)
-            }
-            drawPath(f.rimSteps[i], tint(c, 0.12f), alpha = 0.55f, style = f.rimStroke)
-        }
-    }
-    // Volumen: más claro por fuera y algo de sombra hacia la franja.
-    drawPath(f.rimEdge, Color.White.copy(alpha = 0.75f), style = Stroke(g.dp(1.6f), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    drawPath(f.outer, Color.Black.copy(alpha = 0.18f), style = Stroke(g.dp(7f), join = StrokeJoin.Round))
-}
 
-/** Relleno del valor, de abajo arriba, en metal pulido ([look]) con la punta encendida. */
-private fun DrawScope.drawFrameFill(g: GeoPx, mirrored: Boolean, fraction: Float, look: MetalLook, width: Float = g.band, brushed: Boolean = false) {
-    if (fraction <= 0f) return
-    val f = g.frame(mirrored)
-    fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
-    val level = g.y1 - (g.y1 - g.y0) * fraction
-    val span = g.y1 - level
-    clipPath(f.band(g, f.filled, level, g.y1, width)) {
-        metal(f, look, 1f)
-        if (brushed) {
-            // Cepillado: rayas finas horizontales de luz y sombra sobre el metal.
-            val step = g.dp(2.2f)
-            var y = level
-            var k = 0
-            while (y < g.y1) {
-                drawLine(if (k % 3 == 0) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f), Offset(0f, y), Offset(size.width, y), g.dp(0.8f))
-                y += step; k++
-            }
-        }
-        // Calor hacia la punta y algo más de sombra abajo: da volumen a la barra.
-        drawRect(
-            Brush.verticalGradient(
-                0f to look.tip.copy(alpha = 0.55f), 0.18f to look.bright.copy(alpha = 0.18f), 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.30f),
-                startY = level, endY = level + maxOf(span, g.dp(60f)),
-            ),
-            // Desde arriba del todo: el frente inclinado puede quedar por encima de [level] por dentro.
-            Offset(0f, g.y0), Size(size.width, g.y1 - g.y0),
-        )
-    }
-    // Luz que sale de la barra hacia el centro del indicador, más intensa cuanto más alto el valor.
-    val innerY = level + g.slantAt(level)
-    val innerX = g.edgeX(innerY, 1f)
-    val clipLeft = if (mirrored) g.w / 2 else 0f
-    val clipRight = if (mirrored) g.w else g.w / 2
-    val pool = g.band * (3.2f + 2.8f * fraction)
-    clipRect(clipLeft, g.y0, clipRight, g.y1) {
-        drawCircle(
-            Brush.radialGradient(
-                0f to look.light.copy(alpha = 0.10f + 0.20f * fraction), 0.5f to look.mid.copy(alpha = 0.05f + 0.08f * fraction), 1f to Color.Transparent,
-                center = o(innerX, innerY), radius = pool,
-            ),
-            radius = pool, center = o(innerX, innerY), blendMode = BlendMode.Screen,
-        )
-    }
-    // Punta: filo blanco cálido y un foco suave.
-    val wt = width / g.band
-    val tipY = level + g.slantAt(level, wt) * 0.45f
-    val tip = o(g.edgeX(tipY, wt * 0.45f), tipY)
-    val bloom = g.band * 1.3f
-    drawCircle(
-        Brush.radialGradient(
-            0f to look.tip.copy(alpha = 0.55f), 0.25f to look.light.copy(alpha = 0.25f), 1f to Color.Transparent,
-            center = tip, radius = bloom,
-        ),
-        radius = bloom, center = tip, blendMode = BlendMode.Plus,
-    )
-    val endY = level + g.slantAt(level, wt)
-    drawLine(look.tip, o(g.chevronX(level, 0f), level), o(g.edgeX(endY, wt), endY), g.dp(3f), StrokeCap.Round)
-}
 
-/** Reflejo que recorre la barra hasta el nivel, una y otra vez. */
-private fun DrawScope.drawFrameShimmer(g: GeoPx, mirrored: Boolean, fraction: Float, phase: Float, width: Float = g.band) {
-    if (fraction <= 0f) return
-    val f = g.frame(mirrored)
-    val level = g.y1 - (g.y1 - g.y0) * fraction
-    val span = g.y1 - level
-    clipPath(f.band(g, f.shimmer, level, g.y1, width)) {
-        val sy = g.y1 - (span + g.band) * phase
-        drawRect(
-            Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent), startY = sy - g.band, endY = sy + g.band),
-            Offset(0f, sy - g.band), Size(size.width, g.band * 2), blendMode = BlendMode.Plus,
-        )
-    }
-}
 
-/** Marcas de escala grabadas en la franja y bisel cromado por fuera. */
-/**
- * iDrive Lux: profundidad de la franja, como un canal pulido hundido bajo el bisel. Sombra interior
- * desde el borde de fuera, luz rasante en el de dentro, sombra que la franja proyecta sobre el
- * panel y un filo cromado fino en el borde interior. Solo trazos (sin desenfoques: GPU débil).
- */
-/**
- * iDrive Lux: la pantalla central hundida un plano por debajo de las franjas. Sombra interior por
- * todo el borde (más fuerte arriba, donde el borde tapa la luz) y labio de cristal: arista oscura
- * arriba y filo de luz abajo. Solo trazos y degradados lineales.
- */
-private fun DrawScope.drawLuxPanelInset(g: GeoPx) {
-    val (panel, box, _) = panelShape(g)
-    val day = Cockpit.Light
-    val k = if (day) 0.6f else 1f
-    clipPath(panel) {
-        for (i in 1..10) drawPath(panel, Color.Black.copy(alpha = 0.05f * k), style = Stroke(g.dp(6f * i)))
-        drawRect(
-            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f * k), 0.22f to Color.Transparent, startY = box.top, endY = box.bottom),
-            box.topLeft, box.size,
-        )
-    }
-    drawPath(
-        panel,
-        Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.8f), 0.5f to Color.Black.copy(alpha = 0.35f), 0.92f to Color.White.copy(alpha = 0.10f), 1f to Color.White.copy(alpha = 0.35f),
-            startY = box.top, endY = box.bottom,
-        ),
-        style = Stroke(g.dp(2.5f)),
-    )
-}
 
-private fun DrawScope.drawLuxDepth(g: GeoPx, f: FramePaths) {
-    val day = Cockpit.Light
-    clipPath(f.full) {
-        // Sombra interior en muchos trazos finos y tenues: degradado continuo, sin escalones.
-        for (i in 1..8) drawPath(f.outer, Color.Black.copy(alpha = 0.045f), style = Stroke(g.dp(4f * i)))
-    }
-    clipPath(f.full) {
-        // 1.0.87: la franja queda hundida entre dos paredes: sombra también desde el borde interior,
-        // por encima del relleno (el cobre se ve en el fondo de un canal, como la imagen de referencia).
-        for (i in 1..6) drawPath(f.inner, Color.Black.copy(alpha = 0.06f), style = Stroke(g.dp(3.5f * i)))
-        // Garganta: costura oscura justo en los dos cantos del canal.
-        // (también en las puntas: el canal queda cerrado por el marco que lo envuelve).
-        drawPath(f.full, Color.Black.copy(alpha = 0.5f), style = Stroke(g.dp(5f), join = StrokeJoin.Round))
-    }
-}
 
-/**
- * 1.0.87: marco de acero pavonado que envuelve la franja, como la referencia. Sombra que proyecta
- * sobre el fondo, cuerpo con luz de arriba a la izquierda (claro por fuera, garganta oscura contra
- * el canal), filo de luz por fuera y un brillo en las curvas de las puntas. Capa estática.
- */
-private fun DrawScope.drawLuxFrame(g: GeoPx, f: FramePaths) {
-    val day = Cockpit.Light
-    val k = if (day) 0.5f else 1f
-    clipPath(f.frameOuter, ClipOp.Difference) {
-        // Sombra del bloque sobre el fondo y el panel (abajo a la derecha de la luz).
-        translate(left = g.dp(2f), top = g.dp(4f)) {
-            for (i in 1..9) drawPath(f.frameOuter, Color.Black.copy(alpha = 0.06f * k), style = Stroke(g.dp(4f * i), join = StrokeJoin.Round))
-        }
-    }
-    drawPath(f.frameOuter, if (day) Color(0xFF8C96A2) else Color(0xFF15191F))
-    fun d(c: Color) = if (day) androidx.compose.ui.graphics.lerp(c, Color(0xFFE6EAEE), 0.45f) else c
-    val x0 = f.frameOuter.getBounds().left; val x1 = f.frameOuter.getBounds().right
-    for (i in 0 until FRAME_STEPS) {
-        // 0 = contra el canal, 1 = filo de fuera.
-        val t = (i + 0.5f) / FRAME_STEPS
-        val stops = FRAME_PROFILE
-        var c = stops.last().second
-        for (n in 1 until stops.size) if (t <= stops[n].first) {
-            val (t0, c0) = stops[n - 1]; val (t1, c1) = stops[n]
-            val u = ((t - t0) / (t1 - t0)).coerceIn(0f, 1f)
-            c = androidx.compose.ui.graphics.lerp(c0, c1, u * u * (3f - 2f * u)); break
-        }
-        // Luz de arriba a la izquierda: la cara de arriba y el lado de fuera brillan; abajo, en sombra.
-        drawPath(
-            f.frameSteps[i],
-            Brush.linearGradient(
-                0f to d(androidx.compose.ui.graphics.lerp(c, Color.White, 0.40f)), 0.5f to d(c),
-                1f to d(androidx.compose.ui.graphics.lerp(c, Color.Black, 0.55f)),
-                start = Offset(x0, g.y0 - g.rimSide), end = Offset(x1, g.y1 + g.rimSide),
-            ),
-            style = f.frameStroke,
-        )
-    }
-    // Filo de luz por fuera y canto oscuro de la garganta.
-    drawPath(f.frameOuter, Color.White.copy(alpha = if (day) 0.8f else 0.55f), style = Stroke(g.dp(1.2f), join = StrokeJoin.Round))
-    drawPath(f.full, Color.Black.copy(alpha = 0.8f), style = Stroke(g.dp(2.5f), join = StrokeJoin.Round))
-}
 
-private fun DrawScope.drawFrameTop(g: GeoPx, mirrored: Boolean, look: MetalLook, marks: List<Float>) {
-    val f = g.frame(mirrored)
-    // Las puntas de arriba y abajo se oscurecen un poco (barra y bisel), como metal que se aleja de la luz.
-    // En Lux se funden en negro, como la imagen (los brazos de arriba y abajo cierran el marcador).
-    val endA = if (g.soft > 0f) 0.88f else 0.42f
-    val endF = if (g.soft > 0f) 0.09f else 0.09f
-    val ends = Brush.verticalGradient(
-        0f to Color.Black.copy(alpha = endA), endF * 0.4f to Color.Black.copy(alpha = endA * 0.5f), endF to Color.Transparent,
-        1f - endF to Color.Transparent, 1f - endF * 0.4f to Color.Black.copy(alpha = endA * 0.5f), 1f to Color.Black.copy(alpha = endA),
-        startY = g.y0, endY = g.y1,
-    )
-    // En el cuadro anguloso las puntas se funden a oscuro al final, por encima de todo el cromo.
-    if (g.soft <= 0f) { drawPath(f.full, ends); drawPath(f.rim, ends) }
-    if (g.soft > 0f) drawLuxDepth(g, f)
-    fun o(x: Float, y: Float) = Offset(g.mirror(x, mirrored), y)
-    // Marcas de escala grabadas en la franja: largas en cada cifra, cortas a mitad de camino.
-    val ticks = marks + marks.zipWithNext { a, b -> (a + b) / 2 }
-    ticks.forEach { fr ->
-        val y = g.y1 - (g.y1 - g.y0) * fr
-        val major = fr in marks
-        // En Lux la franja es más fina: rayas más cortas para que no toquen las cifras.
-        val len = g.bandAt(y) * if (major) 0.26f else 0.14f
-        if (g.soft > 0f) {
-            // Rayas por fuera del filo cromado, hacia las cifras.
-            val l = g.dp(if (major) 12f else 6f)
-            val a0 = o(g.chevronX(y, -g.rimSide - g.dp(3f)), y); val b0 = o(g.chevronX(y, -g.rimSide - g.dp(3f) - l), y)
-            drawLine(if (Cockpit.Light) Color(0xFF3A4352).copy(alpha = if (major) 0.8f else 0.5f) else Color.White.copy(alpha = if (major) 0.7f else 0.35f), a0, b0, g.dp(if (major) 2f else 1.4f))
-            return@forEach
-        }
-        val a = o(g.chevronX(y, g.dp(3f)), y); val b = o(g.chevronX(y, len), y)
-        drawLine(Color.Black.copy(alpha = 0.45f), a + Offset(0f, g.dp(1.5f)), b + Offset(0f, g.dp(1.5f)), g.dp(2f))
-        drawLine(Color.White.copy(alpha = if (major) 0.85f else 0.5f), a, b, g.dp(if (major) 2f else 1.4f))
-    }
 
-    // Líneas horizontales arriba y abajo, en plata, que se pierden hacia el centro.
-    // Las líneas arrancan del borde de fuera del bisel: son el principio y el fin de la barra.
-    val x0 = g.chevronX(g.y0, -g.rimSide)
-    val topEnd = x0 + g.w * 0.17f
-    val bottomEnd = g.w * 0.5f - g.dp(40f)
-    val silver = Color(0xFFC9D6E4)
-    // Brillante junto a la barra y apagándose hacia el centro, igual a los dos lados (el degradado
-    // empieza en la barra también en el lado reflejado).
-    val fade = listOf(silver, Color.Transparent)
-    if (g.soft > 0f) {
-        // 1.0.87: las puntas las cierra el marco que envuelve la franja.
-    } else if (false) {
-        val xb0 = g.chevronX(g.y1, -g.rimSide)
-        val arms = listOf(Triple(x0, g.y0, x0 + g.w * 0.30f), Triple(xb0, g.y1, g.w * 0.5f - g.dp(40f)))
-        arms.forEach { (xa, y, xe) ->
-            val a = o(xa, y); val e = o(xe, y)
-            val chrome = Brush.horizontalGradient(
-                0f to Color.White, 0.18f to silver, 0.55f to Color(0xFF6F7C8C).copy(alpha = 0.55f), 1f to Color.Transparent,
-                startX = a.x, endX = e.x,
-            )
-            val shade = Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent, startX = a.x, endX = e.x)
-            drawLine(shade, a + Offset(0f, g.dp(2.5f)), e + Offset(0f, g.dp(2.5f)), g.dp(5f))
-            drawLine(chrome, a, e, g.dp(3f))
-        }
-    } else {
-        drawLine(Brush.horizontalGradient(fade, o(x0, 0f).x, o(topEnd, 0f).x), o(x0, g.y0), o(topEnd, g.y0), g.dp(2f))
-        drawLine(Brush.horizontalGradient(fade, o(x0, 0f).x, o(bottomEnd, 0f).x), o(g.chevronX(g.y1, -g.rimSide), g.y1), o(bottomEnd, g.y1), g.dp(2.5f))
-    }
-
-    if (g.soft > 0f) return
-    // Bisel cromado: sombra exterior, cuerpo de plata con reflejos y filo de luz; borde interior de acero.
-    val outer = f.outer
-    drawPath(outer, Color.Black.copy(alpha = 0.35f), style = Stroke(g.dp(4f), join = StrokeJoin.Round))
-    // Cromo con un punto de azul hielo, como el bisel de la franja.
-    fun chrome(c: Color, k: Float = 0.25f) = androidx.compose.ui.graphics.lerp(c, SteelMetal.light, k)
-    drawPath(
-        outer,
-        Brush.verticalGradient(
-            0f to chrome(Color(0xFFF2F7FC), 0.25f), 0.2f to chrome(Color(0xFF7D91A8)), 0.42f to chrome(Color(0xFFE3ECF5), 0.25f), 0.5f to Color(0xFFFFFFFF),
-            0.62f to chrome(Color(0xFF5E6F84)), 0.85f to chrome(Color(0xFFC3D2E2), 0.3f), 1f to chrome(Color(0xFF6A7C92)),
-            startY = g.y0, endY = g.y1,
-        ),
-        style = Stroke(g.dp(2f), join = StrokeJoin.Round),
-    )
-    val inner = f.inner
-    drawPath(inner, Color.Black.copy(alpha = 0.5f), style = Stroke(g.dp(4f)))
-    drawPath(
-        inner,
-        Brush.verticalGradient(listOf(chrome(Color(0xFFB8C7D8)), chrome(Color(0xFF4A5A6E)), chrome(Color(0xFF9AAAC0))), startY = g.y0, endY = g.y1),
-        style = Stroke(g.dp(1.6f)),
-    )
-}
-
-private val EngraveLight = Shadow(Color.White.copy(alpha = 0.45f), Offset(0f, 1.5f), 1.5f)
 private val LabelShadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 8f)
 
 /**
- * Cifra de escala dentro de la franja, junto a su marca, como en el cuadro del iDrive 8. Sobre la
- * parte ya rellena (por debajo de [level]) la cifra queda grabada en el metal, en oscuro con un
- * filo de luz; por encima, en su color con sombra.
+ * Cifra de escala fuera de la barra, a la altura de su marca: a la izquierda del marco (velocidad) o
+ * a su derecha (rpm), sin tocarlo. Las ya alcanzadas ([engraved]) en cobre, las demás en plata.
  */
-private fun DrawScope.drawMark(
-    g: GeoPx, tm: TextMeasurer, text: String, fraction: Float, mirrored: Boolean, style: TextStyle, color: Color,
-    engraved: Boolean, look: MetalLook,
-) {
+private fun DrawScope.drawMark(g: GeoPx, tm: TextMeasurer, text: String, fraction: Float, mirrored: Boolean, style: TextStyle, engraved: Boolean) {
     val label = tm.measure(text, style)
     val y = g.y1 - (g.y1 - g.y0) * fraction
-    // La cifra va centrada en la altura de su marca (el 1 en la raya de 1000 rpm), a la derecha
-    // de la raya. Solo la de arriba del todo baja lo justo para no salirse de la franja.
-    if (g.soft > 0f) {
-        // Cuadro anguloso: cifra fuera de la franja, más allá del filo cromado y de su raya; las ya
-        // alcanzadas en cobre, las demás en plata.
-        val cyO = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
-        // Con la imagen fija, el borde más cercano en todo el alto de la cifra (el marco va inclinado:
-        // mirando solo el centro, una esquina de la cifra tocaba el marco).
-        val right = if (IMAGE_FRAME) {
-            val hh = label.size.height / 2f
-            listOf(cyO - hh, cyO, cyO + hh).mapNotNull { yy -> g.fm.frameEdge(yy, mirrored)?.let { if (mirrored) g.w - it else it } }
-                .minOrNull()?.minus(g.dp(16f)) ?: (g.chevronX(cyO, -g.rimSide) - g.dp(16f))
-        }
-            else g.chevronX(cyO, -g.rimSide - g.dp(20f))
-        val cxO = right - label.size.width / 2f
-        val day = Cockpit.Light
-        val c = when {
-            engraved -> if (day) Color(0xFFA8741F) else Color(0xFFE2A855)
-            day -> Color(0xFF3A4352)
-            else -> Color(0xFFC3CBD6)
-        }
-        val center = g.mirror(cxO, mirrored)
-        drawText(label, color = c, topLeft = Offset(center - label.size.width / 2f, cyO - label.size.height / 2f), shadow = if (day) null else LabelShadow)
-        return
+    val cy = y.coerceIn(g.y0 + label.size.height / 2f, g.y1 - label.size.height / 2f)
+    // El borde más cercano en todo el alto de la cifra (el marco va inclinado: mirando solo el
+    // centro, una esquina de la cifra tocaba el marco).
+    val hh = label.size.height / 2f
+    val right = listOf(cy - hh, cy, cy + hh).mapNotNull { yy -> g.fm.frameEdge(yy, mirrored)?.let { if (mirrored) g.w - it else it } }
+        .minOrNull() ?: return
+    val cx = right - g.dp(16f) - label.size.width / 2f
+    val day = Cockpit.Light
+    val c = when {
+        engraved -> if (day) Color(0xFFA8741F) else Color(0xFFE2A855)
+        day -> Color(0xFF3A4352)
+        else -> Color(0xFFC3CBD6)
     }
-    val cy = y.coerceAtLeast(g.y0 + g.dp(3f) + label.size.height / 2f)
-    val cx = g.edgeX(cy, 0.60f)
     val center = g.mirror(cx, mirrored)
-    val topLeft = Offset(center - label.size.width / 2f, cy - label.size.height / 2f)
-    if (engraved) drawText(label, color = look.dark.copy(alpha = 0.92f), topLeft = topLeft, shadow = EngraveLight)
-    else drawText(label, color = color, topLeft = topLeft, shadow = LabelShadow)
+    drawText(label, color = c, topLeft = Offset(center - label.size.width / 2f, cy - hh), shadow = if (day) null else LabelShadow)
 }
 
 /**
  * iDrive Lux: combustible dentro del panel, paralelo al borde interior de la franja (sigue su
  * ángulo) y acabando por encima del borde inferior del panel, sin salirse de ninguna línea.
  */
-private fun DrawScope.drawLuxFuelBar(g: GeoPx, tm: TextMeasurer, fraction: Float?, style: TextStyle) {
+private fun DrawScope.drawLuxFuelBar(g: GeoPx, fraction: Float?) {
     val yTop = g.ym + g.dp(34f)
     // Con la imagen fija va dentro de la pantalla interior, paralela a su borde y sin tocar el marco.
-    val yBottom = if (IMAGE_FRAME) g.fm.panelBox.bottom - g.dp(30f) else g.y1 - g.dp(PANEL_BOTTOM.value) - g.dp(30f)
-    val x = if (IMAGE_FRAME) { y: Float -> (g.fm.at(FrameImageData.panelLeft, y) ?: g.fm.panelBox.left) + g.dp(16f) }
-        else { y: Float -> g.edgeX(y, 1f, g.dp(14f + 34f)) }
+    val yBottom = g.fm.panelBox.bottom - g.dp(30f)
+    val x = { y: Float -> (g.fm.at(FrameImageData.panelLeft, y) ?: g.fm.panelBox.left) + g.dp(16f) }
     val w = g.dp(7f)
     fun seg(from: Float, to: Float) = Path().also { g.trace(it, from, to, true, x) { px, py -> Offset(px, py) } }
     drawPath(seg(yBottom, yTop), Color.White.copy(alpha = 0.14f), style = Stroke(w, cap = StrokeCap.Round))
@@ -2045,56 +1482,8 @@ private fun DrawScope.drawLuxFuelBar(g: GeoPx, tm: TextMeasurer, fraction: Float
             style = Stroke(w, cap = StrokeCap.Round),
         )
     }
-    // Con la imagen fija no hay sitio para las cifras sin pisar las fichas: el depósito ya va en su ficha.
-    if (IMAGE_FRAME) return
-    listOf("1", "1/2", "0").forEachIndexed { i, text ->
-        val y = yTop + (yBottom - yTop) * i / 2f
-        val label = tm.measure(text, style)
-        drawText(label, color = Color.White.copy(alpha = 0.9f), topLeft = Offset(x(y) + w + g.dp(10f), y - label.size.height / 2f))
-    }
 }
 
-/** Barra inclinada de segmentos blancos (combustible o aceite) junto al tramo inferior del chevron. */
-private fun DrawScope.drawMiniBar(g: GeoPx, tm: TextMeasurer, fraction: Float?, labels: List<String>, mirrored: Boolean, style: TextStyle) {
-    val pad = g.dp(34f)
-    val yTop = g.ym + g.dp(26f)
-    val yBottom = g.y1 - g.dp(22f)
-    val bw = g.dp(10f)
-    // Franja continua inclinada como el marco; se llena de forma progresiva hasta [fraction].
-    fun strip(from: Float, to: Float) = Path().apply {
-        val xa = g.edgeX(from, 1f, pad); val xb = g.edgeX(to, 1f, pad)
-        moveTo(g.mirror(xa, mirrored), from); lineTo(g.mirror(xa + bw, mirrored), from)
-        lineTo(g.mirror(xb + bw, mirrored), to); lineTo(g.mirror(xb, mirrored), to); close()
-    }
-    drawPath(strip(yBottom, yTop), Color.White.copy(alpha = 0.16f))
-    if (fraction != null && fraction > 0f) {
-        val yFill = yBottom - (yBottom - yTop) * fraction.coerceIn(0f, 1f)
-        val low = fraction < 0.15f
-        drawPath(
-            strip(yBottom, yFill),
-            Brush.verticalGradient(
-                if (low) listOf(Color(0xFFFFB347), Color(0xFFE5533D)) else listOf(Color.White, Color(0xFFBFD6EE)),
-                startY = yFill, endY = yBottom,
-            ),
-        )
-        // Filo de luz en el nivel.
-        val xl = g.edgeX(yFill, 1f, pad)
-        drawLine(Color.White, Offset(g.mirror(xl - g.dp(3f), mirrored), yFill), Offset(g.mirror(xl + bw + g.dp(3f), mirrored), yFill), g.dp(2f))
-    }
-    // Rayas de 1/4 y 3/4 entre las cifras.
-    listOf(0.25f, 0.75f).forEach { q ->
-        val y = yBottom - (yBottom - yTop) * q
-        val x = g.edgeX(y, 1f, pad)
-        drawLine(Color.Black.copy(alpha = 0.5f), Offset(g.mirror(x, mirrored), y), Offset(g.mirror(x + bw, mirrored), y), g.dp(1.5f))
-    }
-    labels.forEachIndexed { i, text ->
-        val y = yTop + (yBottom - yTop) * i / (labels.size - 1)
-        val label = tm.measure(text, style)
-        val x = g.edgeX(y, 1f, pad) + bw + g.dp(10f)
-        val left = if (mirrored) g.w - x - label.size.width else x
-        drawText(label, color = Color.White, topLeft = Offset(left, y - label.size.height / 2f))
-    }
-}
 
 @Composable
 private fun TabValue(

@@ -112,8 +112,15 @@ class MainActivity : ComponentActivity() {
 
         // Contraste y color de la app (Ajustes › Pantalla): matriz de color sobre toda la ventana, solo si no es neutra.
         com.cockpitf30.system.PanelTuning.loadLook(this)
+        // 1.0.95: la matriz va en una capa de toda la ventana, y un SurfaceView (presentación, vídeo
+        // ligero) no puede abrir su hueco a través de una capa: el vídeo no se veía (en el coche, de
+        // noche, que es cuando había ajuste de color). Durante la presentación no se aplica.
         lifecycleScope.launch {
-            com.cockpitf30.system.PanelTuning.look.collect { l ->
+            kotlinx.coroutines.flow.combine(
+                com.cockpitf30.system.PanelTuning.look,
+                com.cockpitf30.ui.components.Startup.splashDone,
+                com.cockpitf30.ui.components.Startup.replaying,
+            ) { l, done, replaying -> if (!done || replaying) com.cockpitf30.system.PanelTuning.Look(100, 100) else l }.collect { l ->
                 val v = window.decorView
                 if (l.neutral) v.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
                 else v.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply {
