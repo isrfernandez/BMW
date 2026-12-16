@@ -421,6 +421,18 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
         launch { repeat(3) { delay(3_000); com.cockpitf30.vehicle.trip.TripComputer.showPendingSummary() } }
         com.cockpitf30.assistant.StartupBriefing.maybeRun(ctx)
     }
+    // 1.0.97: «Ver la intro» repite el arranque entero: tras el vídeo, el barrido (en el cuadro) y
+    // el briefing, aunque ya se haya dicho hace poco.
+    LaunchedEffect(Unit) {
+        var handled = com.cockpitf30.ui.components.ClusterIntro.replay.value
+        com.cockpitf30.ui.components.ClusterIntro.replay.collect { n ->
+            if (n <= handled) return@collect
+            handled = n
+            if (com.cockpitf30.ui.components.DemoTour.running) return@collect // la demo lleva su guion
+            delay(1_000)
+            com.cockpitf30.assistant.StartupBriefing.speak(ctx)
+        }
+    }
     // Al elegir Sport se abre Rendimiento (relojes de potencia y G-meter).
     val selectedMode = com.cockpitf30.ui.theme.DriveModes.selected
     var lastMode by remember { mutableStateOf(selectedMode) }

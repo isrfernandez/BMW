@@ -168,6 +168,15 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         doSweep()
         ClusterIntro.swept = true
     }
+    // 1.0.97: «Ver la intro» lo repite todo como al arrancar, también el barrido (el usuario).
+    LaunchedEffect(Unit) {
+        ClusterIntro.replay.collect { n ->
+            if (n <= ClusterIntro.sweepReplayHandled) return@collect
+            ClusterIntro.sweepReplayHandled = n
+            delay(1_500)
+            doSweep()
+        }
+    }
     // Y cada vez que se arranca el motor (rpm de parado a encendido), como en el coche.
     LaunchedEffect(Unit) {
         var offSince: Long? = System.currentTimeMillis()
@@ -492,6 +501,8 @@ object ClusterIntro {
     /** «Ver la intro»: cada vez que sube, el cuadro vuelve a empezar por la vista Athoox. */
     val replay = kotlinx.coroutines.flow.MutableStateFlow(0)
     @Volatile var replayHandled = 0
+    /** Última «Ver la intro» cuyo barrido de agujas ya se hizo. */
+    @Volatile var sweepReplayHandled = 0
     /** Ya se hizo el barrido de bienvenida de las agujas. */
     @Volatile var swept = false
     /** Botón Home: cada vez que sube, el cuadro pasa (o abre) en la vista Athoox. */
