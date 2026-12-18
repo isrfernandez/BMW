@@ -68,8 +68,8 @@ enum class UiStyle(val label: String, val subtitle: String) {
 
 /**
  * Vídeos del estilo Athoox (1.0.101). Original: la presentación de siempre (cristal en bucle y el
- * «cinematic boom») y el cristal con órbitas en la vista Athoox. Avanzado: la intro «Órbitas
- * ondulantes» con su propia música y el emblema rubí en bucle en la vista Athoox.
+ * «cinematic boom») y el cristal con órbitas en la vista Athoox. Avanzado: la intro «Signature
+ * Orbit Rubí Plasma» con su propia música y el emblema rubí en bucle en la vista Athoox.
  */
 enum class AthooxScene(val label: String) {
     ORIGINAL("Original"),

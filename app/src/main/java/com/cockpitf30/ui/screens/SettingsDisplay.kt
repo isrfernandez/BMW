@@ -60,7 +60,7 @@ internal fun DisplaySettings() {
         ) { DriveModes.setUiStyle(ctx, UiStyle.entries[it]) }
         if (!DriveModes.idriveStyle) ChoiceRow(
             "Vídeos de Athoox",
-            "Original: la presentación y el cristal de siempre. Avanzado: la intro «Órbitas» con su propia música y el emblema rubí de fondo en la vista Athoox. La intro se ve al arrancar o con «Ver la intro».",
+            "Original: la presentación y el cristal de siempre. Avanzado: la intro «Signature» con su propia música y el emblema rubí de fondo en la vista Athoox. La intro se ve al arrancar o con «Ver la intro».",
             com.cockpitf30.ui.theme.AthooxScene.entries.map { it.label }, DriveModes.athooxScene.ordinal,
         ) { DriveModes.setAthooxScene(ctx, com.cockpitf30.ui.theme.AthooxScene.entries[it]) }
         ChoiceRow(
