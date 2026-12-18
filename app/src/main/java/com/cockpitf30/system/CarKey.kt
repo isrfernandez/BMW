@@ -59,7 +59,9 @@ object CarKey {
         val all = Profiles.list(ctx).map { it.id to samples(ctx, it.id) }
         others.forEach { p -> if (exact(stable(samples(ctx, p.id)), fp, noise(all))) forget(ctx, p.id) }
         val mine = samples(ctx, profileId)
-        val same = mine.isNotEmpty() && mismatches(stable(mine), fp, noise(all)) <= 2
+        // Parecida (pocos bytes distintos): la misma llave en otro arranque, se suma para aprender.
+        val sm = stable(mine)
+        val same = mine.isNotEmpty() && mismatches(sm, fp, noise(all)) <= maxOf(MAX_DRIFT, sm.keys.count { it in fp } / 4)
         save(ctx, profileId, if (same) (mine + listOf(fp)).takeLast(MAX_SAMPLES) else listOf(fp))
         return true
     }
@@ -142,8 +144,37 @@ object CarKey {
         val st = keys.map { (id, s) -> id to stable(s) }.filter { it.second.isNotEmpty() }
         if (st.isEmpty()) return null
         val n = noise(keys)
-        val hits = st.filter { (_, m) -> exact(m, fp, n) }
-        return if (hits.size == 1) hits[0].first to 1.0 else null
+        if (st.size == 1) {
+            // Una sola llave guardada: tiene que coincidir entera (otra llave puede diferir en un byte).
+            val (id, m) = st[0]
+            return if (exact(m, fp, n)) id to 1.0 else null
+        }
+        // 1.0.95: con dos o más llaves, la más parecida. Con una muestra por conductor, los bytes que
+        // «distinguen» las llaves incluyen también los que cambian de un arranque a otro (contadores,
+        // ajustes), así que exigirlos todos dejaba la llave de siempre como desconocida (prueba en el
+        // coche: asociada como Capi y al volver a subir, «llave desconocida»). Ahora gana la que
+        // menos difiere, con ventaja clara sobre la siguiente y coincidiendo en alguno de esos bytes. Los que faltan en este arranque (trama aún sin llegar) no cuentan.
+        val dist = distinguishingKeys(st, n).filter { it in fp }
+        val scored = st.map { (id, m) -> Triple(id, mismatches(m, fp, n), m.keys.count { it in fp && it !in n }) }
+            .filter { it.third >= 3 }.sortedBy { it.second }
+        val best = scored.firstOrNull() ?: return null
+        val second = scored.getOrNull(1)
+        if (second != null && second.second <= best.second) return null // empate: la caja no las distingue
+        val m = st.first { it.first == best.first }.second
+        // Al menos un byte que distingue las llaves tiene que ser el suyo (el de la propia llave).
+        if (dist.isNotEmpty() && dist.none { fp[it] == m[it] }) return null
+        if (best.second > maxOf(MAX_DRIFT, best.third / 4)) return null
+        return best.first to (1.0 - best.second.toDouble() / best.third)
+    }
+
+    /** Cambios tolerados fuera de los bytes de la llave (además de los que ya se saben ruido). */
+    private const val MAX_DRIFT = 3
+
+    /** Bytes (no ruido, presentes en todas) en los que difieren las huellas estables guardadas. */
+    private fun distinguishingKeys(st: List<Pair<String, Map<String, Int>>>, n: Set<String>): List<String> {
+        if (st.size < 2) return emptyList()
+        val common = st.map { it.second.keys }.reduce { a, b -> a intersect b }.filter { it !in n }
+        return common.filter { k -> st.map { it.second[k] }.toSet().size > 1 }
     }
 
     /** Para Diagnóstico: las tramas de la llave de este arranque. */

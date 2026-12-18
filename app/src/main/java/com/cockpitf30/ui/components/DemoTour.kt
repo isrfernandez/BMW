@@ -126,7 +126,7 @@ object DemoTour {
             delay(400)
             VoiceAssistant.demoAsk(ASK_CHAT)
         },
-        Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: acero, cobre y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
+        Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: cobre, cobre rosado y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
         Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
         Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 6,

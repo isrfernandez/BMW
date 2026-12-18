@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -243,7 +244,32 @@ private fun DesignScale(content: @Composable () -> Unit) {
             ((h - DESIGN_HEIGHT_DP * density) / 2f).toInt()
         // fontScale: el tamaño de letra de Ajustes agranda todos los textos sin mover el resto.
         CompositionLocalProvider(LocalDensity provides Density(density, fontScale = DriveModes.textSize.scale)) {
-            Box(Modifier.size(DESIGN_WIDTH_DP.dp, DESIGN_HEIGHT_DP.dp).clipToBounds()) { content() }
+            NoFullscreenKeyboard {
+                Box(Modifier.size(DESIGN_WIDTH_DP.dp, DESIGN_HEIGHT_DP.dp).clipToBounds()) { content() }
+            }
         }
     }
+}
+
+/**
+ * 1.0.95: en horizontal el teclado de la radio abría su pantalla de edición a pantalla completa
+ * (letra enorme, fuera del estilo de la app) al escribir un nombre en «Llave nueva». Se le pide que
+ * escriba en el propio campo, con el teclado debajo. Llega también a los diálogos.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun NoFullscreenKeyboard(content: @Composable () -> Unit) {
+    val interceptor = remember {
+        androidx.compose.ui.platform.PlatformTextInputInterceptor { request, next ->
+            next.startInputMethod(
+                androidx.compose.ui.platform.PlatformTextInputMethodRequest { attrs ->
+                    request.createInputConnection(attrs).also {
+                        attrs.imeOptions = attrs.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                            android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    }
+                },
+            )
+        }
+    }
+    androidx.compose.ui.platform.InterceptPlatformTextInput(interceptor, content)
 }

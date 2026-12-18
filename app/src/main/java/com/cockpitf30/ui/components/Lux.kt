@@ -595,7 +595,14 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
                     for (k in 1..3) drawArc(ink.copy(alpha = 1f - (k - 1) * 0.2f), 225f, 90f, false, p(0.5f - 0.15f * k, 0.78f - 0.15f * k), Size(s * 0.30f * k, s * 0.30f * k), style = st)
                     drawCircle(ink, s * 0.06f, p(0.5f, 0.78f + 0.0f))
                 }
-                CardTheme.SERVICE -> luxIcon(SideArt.PERF, ink)
+                CardTheme.SERVICE -> {
+                    // 1.0.86: llave inglesa dentro del anillo (antes se había colado el velocímetro de
+                    // Rendimiento, dibujado al tamaño de todo el lienzo, encima del texto).
+                    val head = p(0.30f, 0.30f)
+                    drawArc(ink, 20f, 290f, false, Offset(head.x - s * 0.20f, head.y - s * 0.20f), Size(s * 0.40f, s * 0.40f), style = st)
+                    drawLine(ink, p(0.44f, 0.44f), p(0.84f, 0.84f), s * 0.13f, StrokeCap.Round)
+                    drawCircle(ink.copy(alpha = 0.45f), s * 0.035f, p(0.78f, 0.78f))
+                }
                 CardTheme.DIAG -> {
                     val path = Path().apply {
                         moveTo(0f, s * 0.55f); lineTo(s * 0.28f, s * 0.55f); lineTo(s * 0.38f, s * 0.22f); lineTo(s * 0.52f, s * 0.85f); lineTo(s * 0.62f, s * 0.45f); lineTo(s, s * 0.45f)
@@ -618,10 +625,11 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
 // ------------------------------------------------------------------ logo de Athoox animado
 
 /**
- * Logo de Athoox animado para el botón Home del estilo Lux (en lugar del poliedro): el metal del
- * logo, su resplandor del color del modo respirando despacio, un barrido de luz diagonal que
- * recorre el metal cada pocos segundos (recortado a la silueta) y una chispa que da la vuelta a la
- * órbita del logo. Solo se anima si [animate] (Home activo) y con la app delante; si no, queda fijo.
+ * Logo de Athoox animado para el botón Home del estilo Lux (1.0.84: el nuevo logo de Israel, el
+ * poliedro de cristal con las cintas de luz azul y cobre). El cristal es un recorte del propio vídeo
+ * (athoox_crystal); encima se anima con poco coste: halo que respira, cintas de luz que fluyen
+ * atravesándolo (detrás y, más tenues, delante), un barrido de luz recortado a su silueta y una
+ * chispa que lo rodea. Solo se anima si [animate] (Home activo) y con la app delante.
  */
 @Composable
 fun LuxAthooxLogo(modifier: Modifier = Modifier, animate: Boolean = true) {
@@ -637,38 +645,62 @@ fun LuxAthooxLogo(modifier: Modifier = Modifier, animate: Boolean = true) {
         }
     }
     val light = Cockpit.Light
-    val glowTint = if (light) Cockpit.Blue else Cockpit.BlueLight
-    val glowPainter = cachedPainter(com.cockpitf30.R.drawable.athoox_logo_glow)
-    val bodyPainter = cachedPainter(com.cockpitf30.R.drawable.athoox_logo_body)
+    val blue = if (light) Color(0xFF2F7FD0) else Color(0xFF7CC4FF)
+    val copper = if (light) Color(0xFFD07A35) else Color(0xFFFFB070)
+    val crystal = cachedPainter(com.cockpitf30.R.drawable.athoox_crystal)
+    val tau = 2f * Math.PI.toFloat()
+    fun DrawScope.ribbons(front: Boolean) {
+        val t = clock.floatValue
+        val w = size.width; val h = size.height
+        val cy = h * 0.52f
+        // (color, amplitud, longitud de onda, velocidad, desfase, grosor)
+        val list = listOf(
+            listOf(0f, 0.13f, 0.95f, 0.55f, 0f, 0.030f),
+            listOf(1f, 0.10f, 1.25f, -0.40f, 1.7f, 0.026f),
+            listOf(0f, 0.07f, 0.70f, 0.75f, 3.1f, 0.018f),
+        )
+        for ((i, r) in list.withIndex()) {
+            if (front && i == 2) continue
+            val col = if (r[0] == 0f) blue else copper
+            val path = Path()
+            val n = 28
+            for (k in 0..n) {
+                val u = k / n.toFloat()
+                val x = -w * 0.08f + u * w * 1.16f
+                val y = cy + h * r[1] * sin(tau * (u / r[2]) + t * tau * r[3] + r[4]) * (0.6f + 0.4f * sin(u * Math.PI.toFloat()))
+                if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            val a = if (front) 0.45f else 0.85f
+            val brush = Brush.horizontalGradient(
+                0f to Color.Transparent, 0.2f to col.copy(alpha = a), 0.8f to col.copy(alpha = a), 1f to Color.Transparent,
+            )
+            val mode = if (light) BlendMode.SrcOver else BlendMode.Plus
+            drawPath(path, brush, style = Stroke(w * r[5] * 2.6f, cap = StrokeCap.Round), alpha = 0.18f, blendMode = mode)
+            drawPath(path, brush, style = Stroke(w * r[5], cap = StrokeCap.Round), blendMode = mode)
+        }
+    }
     Box(modifier) {
-        // Halo detrás, que respira (3,6 s).
+        // Halo detrás, que respira (3,6 s), entre azul y cobre.
         Canvas(Modifier.matchParentSize()) {
             val t = clock.floatValue
-            val breathe = 0.5f + 0.5f * sin(t * (2f * Math.PI.toFloat() / 3.6f))
-            val c = Offset(size.width / 2, size.height * 0.55f)
-            val r = size.minDimension * (0.55f + 0.05f * breathe)
-            drawCircle(Brush.radialGradient(listOf(glowTint.copy(alpha = 0.18f + 0.18f * breathe), Color.Transparent), c, r), r, c)
+            val breathe = 0.5f + 0.5f * sin(t * (tau / 3.6f))
+            val c = Offset(size.width / 2, size.height * 0.52f)
+            val r = size.minDimension * (0.52f + 0.05f * breathe)
+            drawCircle(Brush.radialGradient(listOf(blue.copy(alpha = 0.20f + 0.16f * breathe), copper.copy(alpha = 0.06f), Color.Transparent), c, r), r, c)
+            ribbons(front = false)
         }
-        // Resplandor del logo teñido del color del modo, latiendo con el halo.
-        androidx.compose.foundation.Image(
-            glowPainter, null, Modifier.matchParentSize().graphicsLayer {
-                alpha = 0.55f + 0.45f * (0.5f + 0.5f * sin(clock.floatValue * (2f * Math.PI.toFloat() / 3.6f)))
-            },
-            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(glowTint, BlendMode.SrcIn),
-        )
-        // Metal del logo con el barrido de luz recortado a su silueta (capa propia, pequeña).
-        Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-            androidx.compose.foundation.Image(bodyPainter, null, Modifier.matchParentSize())
+        // Cristal con el barrido de luz recortado a su silueta (capa propia, pequeña).
+        Box(Modifier.matchParentSize().padding(7.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            androidx.compose.foundation.Image(crystal, null, Modifier.matchParentSize())
             Canvas(Modifier.matchParentSize()) {
                 val t = clock.floatValue
-                val cycle = 4.2f
-                val k = (t % cycle) / 1.3f // barrido de 1,3 s y pausa hasta completar el ciclo
+                val k = (t % 4.2f) / 1.3f // barrido de 1,3 s y pausa hasta completar el ciclo
                 if (k < 1f) {
                     val w = size.width; val h = size.height
                     val x = -w * 0.4f + k * w * 1.8f
                     drawRect(
                         Brush.linearGradient(
-                            listOf(Color.Transparent, Color.White.copy(alpha = 0.85f), Color.Transparent),
+                            listOf(Color.Transparent, Color.White.copy(alpha = 0.75f), Color.Transparent),
                             Offset(x - w * 0.18f, 0f), Offset(x + w * 0.18f, h * 0.35f),
                         ),
                         blendMode = BlendMode.SrcAtop,
@@ -676,22 +708,21 @@ fun LuxAthooxLogo(modifier: Modifier = Modifier, animate: Boolean = true) {
                 }
             }
         }
-        // Chispa en la órbita (elipse inclinada como el anillo del logo), 2,8 s por vuelta.
+        // Cintas por delante (más tenues) y chispa que rodea el cristal (2,8 s por vuelta).
         Canvas(Modifier.matchParentSize()) {
+            ribbons(front = true)
             val t = clock.floatValue
-            val a = t * (2f * Math.PI.toFloat() / 2.8f)
-            val cx = size.width * 0.52f; val cy = size.height * 0.52f
-            val rx = size.width * 0.42f; val ry = size.height * 0.15f
-            val tilt = Math.toRadians(-20.0)
+            val a = t * (tau / 2.8f)
+            val cx = size.width * 0.5f; val cy = size.height * 0.52f
+            val rx = size.width * 0.46f; val ry = size.height * 0.13f
+            val tilt = Math.toRadians(-12.0)
             val ex = rx * cos(a); val ey = ry * sin(a)
             val x = cx + ex * cos(tilt).toFloat() - ey * sin(tilt).toFloat()
             val y = cy + ex * sin(tilt).toFloat() + ey * cos(tilt).toFloat()
-            val front = sin(a) > 0f
-            val alpha = if (front) 1f else 0.25f
+            val alpha = if (sin(a) > 0f) 1f else 0.25f
             val p = Offset(x, y)
-            val gold = Color(0xFFFFC27A)
-            drawCircle(Brush.radialGradient(listOf(gold.copy(alpha = 0.8f * alpha), Color.Transparent), p, size.minDimension * 0.12f), size.minDimension * 0.12f, p, blendMode = BlendMode.Plus)
-            drawCircle(Color.White.copy(alpha = alpha), size.minDimension * 0.022f, p)
+            drawCircle(Brush.radialGradient(listOf(copper.copy(alpha = 0.8f * alpha), Color.Transparent), p, size.minDimension * 0.11f), size.minDimension * 0.11f, p, blendMode = if (light) BlendMode.SrcOver else BlendMode.Plus)
+            drawCircle(Color.White.copy(alpha = alpha), size.minDimension * 0.02f, p)
         }
     }
 }

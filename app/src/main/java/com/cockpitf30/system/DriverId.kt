@@ -97,19 +97,26 @@ object DriverId {
             // Las tramas de ajustes llegan al encender; se espera hasta 25 s y un poco más para tenerlas todas.
             var w = 0L
             while (!CarKey.available() && w < 25_000) { delay(500); w += 500 }
-            delay(2_000)
+            // 1.0.95: y que lleguen todas las tramas de la llave (como mucho 8 s más): con alguna sin
+            // llegar, la huella salía incompleta y la llave pasaba por desconocida.
+            var all = 0L
+            while (CarKey.TYPES.any { CanBoxData.last(it) == null } && all < 8_000) { delay(250); all += 250 }
+            delay(1_000)
             keyNote = CarKey.describe()
             val hit = CarKey.identify(ctx)
             keyMatch = hit?.let { (p, s) -> "${p.name.ifBlank { "sin nombre" }} (${"%.0f".format(s * 100)} %)" } ?: "ningún conductor"
             if (hit != null && !answered) {
                 val (p, score) = hit
-                if (score >= 0.999) CarKey.reinforce(ctx, p.id, CarKey.current())
+                // Cada arranque reconocido se guarda: así se aprende qué bytes cambian entre arranques.
+                CarKey.reinforce(ctx, p.id, CarKey.current())
                 if (p.id != Profiles.current(ctx).id) identified(p, How.KEY)
                 else greeting.value = Greeting(p.id, p.name, p.capi, How.KEY)
-            } else if (hit == null && !answered && CarKey.available() && CarKey.anyAssociated(ctx)) {
-                // Llave que no es de nadie: NUNCA se sigue con el perfil anterior (podía ser el de Zeus).
-                // Se entra como invitado; el conductor elige su perfil en Ajustes › Usuarios.
+            } else if (hit == null && !answered && CarKey.available()) {
+                // 1.0.84: llave que no es de nadie. Ya no hay invitado (la llave es por comodidad, para
+                // cargar los ajustes de cada uno, no por seguridad): se sigue con el perfil anterior y
+                // se pregunta en pantalla de quién es, para crear su usuario o unirla a uno que ya existe.
                 unknownKey = true
+                newKey.value = true
                 unknown()
             }
             delay(14_000)
@@ -117,11 +124,11 @@ object DriverId {
         }
     }
 
-    /** Se ha arrancado con una llave que no es de ningún conductor (se entró como invitado). */
+    /** Se ha arrancado con una llave que no es de ningún conductor. */
     @Volatile var unknownKey = false
 
-    /** Nombre del perfil de invitado: ajustes de fábrica, sin rol Zeus. */
-    const val GUEST_NAME = "Invitado"
+    /** Hay que preguntar de quién es la llave de este arranque ([com.cockpitf30.ui.components.NewKeyDialog]). */
+    val newKey = MutableStateFlow(false)
 
     /** Diagnóstico: tramas de la llave de este arranque y a quién se parecen. */
     @Volatile var keyNote: String? = null

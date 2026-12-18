@@ -201,6 +201,13 @@ fun DiagnosticsScreen() {
                 }
             }
             item {
+                val videoErrors by com.cockpitf30.ui.components.SharedLoop.errors.collectAsStateWithLifecycle()
+                DiagCard("Vídeo de Athoox") {
+                    if (videoErrors.isEmpty()) Info("Sin fallos del vídeo desde que arrancó la app", Cockpit.TextDim)
+                    videoErrors.forEach { Mono(it) }
+                }
+            }
+            item {
                 val tripLog by com.cockpitf30.vehicle.trip.TripComputer.summaryLog.collectAsStateWithLifecycle()
                 DiagCard("Resumen al apagar el motor") {
                     Info("Se enseña al apagar el motor (rpm a cero o contacto quitado) si el trayecto pasa de ${com.cockpitf30.vehicle.trip.TripComputer.SUMMARY_MIN_KM} km; si la radio se apaga antes, al volver a arrancar.", Cockpit.TextDim)

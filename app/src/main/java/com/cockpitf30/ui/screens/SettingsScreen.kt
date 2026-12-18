@@ -565,7 +565,7 @@ private fun KeyOf(ctx: android.content.Context, me: com.cockpitf30.system.Profil
             if (com.cockpitf30.system.CarKey.associate(ctx, me.id)) {
                 has = true
                 val twin = com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)
-                note = if (twin != null) "Ojo: esta llave da la misma huella que la de ${twin.name}. La caja del coche no las distingue, así que al arrancar con cualquiera de las dos entrará el modo invitado."
+                note = if (twin != null) "Ojo: esta llave da la misma huella que la de ${twin.name}. La caja del coche no las distingue, así que al arrancar con cualquiera de las dos Athoox preguntará de quién es."
                 else "Asociada a la llave de este arranque. Si la pulsas en otros arranques con la misma llave, Athoox aprende mejor qué datos la identifican."
             }
             else note = "Aún no llegan los datos de la caja del coche. Espera unos segundos con el contacto puesto y vuelve a pulsar."

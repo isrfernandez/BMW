@@ -112,8 +112,15 @@ class MainActivity : ComponentActivity() {
 
         // Contraste y color de la app (Ajustes › Pantalla): matriz de color sobre toda la ventana, solo si no es neutra.
         com.cockpitf30.system.PanelTuning.loadLook(this)
+        // 1.0.95: la matriz va en una capa de toda la ventana, y un SurfaceView (presentación, vídeo
+        // ligero) no puede abrir su hueco a través de una capa: el vídeo no se veía (en el coche, de
+        // noche, que es cuando había ajuste de color). Durante la presentación no se aplica.
         lifecycleScope.launch {
-            com.cockpitf30.system.PanelTuning.look.collect { l ->
+            kotlinx.coroutines.flow.combine(
+                com.cockpitf30.system.PanelTuning.look,
+                com.cockpitf30.ui.components.Startup.splashDone,
+                com.cockpitf30.ui.components.Startup.replaying,
+            ) { l, done, replaying -> if (!done || replaying) com.cockpitf30.system.PanelTuning.Look(100, 100) else l }.collect { l ->
                 val v = window.decorView
                 if (l.neutral) v.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
                 else v.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply {
@@ -414,6 +421,18 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
         launch { repeat(3) { delay(3_000); com.cockpitf30.vehicle.trip.TripComputer.showPendingSummary() } }
         com.cockpitf30.assistant.StartupBriefing.maybeRun(ctx)
     }
+    // 1.0.97: «Ver la intro» repite el arranque entero: tras el vídeo, el barrido (en el cuadro) y
+    // el briefing, aunque ya se haya dicho hace poco.
+    LaunchedEffect(Unit) {
+        var handled = com.cockpitf30.ui.components.ClusterIntro.replay.value
+        com.cockpitf30.ui.components.ClusterIntro.replay.collect { n ->
+            if (n <= handled) return@collect
+            handled = n
+            if (com.cockpitf30.ui.components.DemoTour.running) return@collect // la demo lleva su guion
+            delay(1_000)
+            com.cockpitf30.assistant.StartupBriefing.speak(ctx)
+        }
+    }
     // Al elegir Sport se abre Rendimiento (relojes de potencia y G-meter).
     val selectedMode = com.cockpitf30.ui.theme.DriveModes.selected
     var lastMode by remember { mutableStateOf(selectedMode) }
@@ -531,6 +550,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             TripSummaryOverlay()
             ParkingOverlay()
             com.cockpitf30.ui.components.ZeusPinDialog()
+            com.cockpitf30.ui.components.NewKeyDialog()
             AssistantOverlay()
             // Arriba a la izquierda: abajo van los subtítulos del asistente y arriba a la derecha los avisos en ruta.
             com.cockpitf30.ui.components.DemoTourBanner(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 150.dp, top = 10.dp))
