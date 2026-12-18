@@ -332,13 +332,20 @@ internal fun VoiceAssistant.askWeb(query: String?): String {
     com.cockpitf30.nav.TrafficInfo.roadQuestion(q)?.let { return askTraffic(it) }
     val seq = hushSeq
     val started = System.currentTimeMillis()
+    // A quién se pregunta primero (se dice en voz alta y sirve para avisar si al final contesta otro).
+    val st = settings()
+    val who = when {
+        (st.assistantAnswerKey ?: st.assistantCloudKey) != null -> "Gemini"
+        st.assistantSerpKey != null -> "Google"
+        else -> "la Wikipedia"
+    }
     val job = scope.launch {
         val a = withContext(Dispatchers.IO) { runCatching { webAnswer(q) }.getOrNull() }
         val secs = (System.currentTimeMillis() - started) / 1000
         logState("respuesta web en $secs s (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
         // Si ha tardado, se avisa de que es la respuesta a lo de antes (puede que ya estuvieras a otra cosa).
-        val lead = if (secs >= 6) READY.random() + " " else ""
-        sayLater(a?.text?.let { lead + it } ?: "No he encontrado una respuesta clara a eso. Prueba a preguntarlo de otra forma.", seq)
+        val lead = (if (secs >= 6) READY.random() + " " else "") + fallbackLead(who, a?.source)
+        sayLater(a?.text?.let { lead + it } ?: noAnswer(who), seq)
     }
     // Si tarda mucho, una sola vez: que sepas que sigue en ello.
     scope.launch {
@@ -346,14 +353,27 @@ internal fun VoiceAssistant.askWeb(query: String?): String {
         if (job.isActive && seq == hushSeq) sayLater(STILL.random(), seq)
     }
     // Dice a quién lo pregunta y repite lo que ha oído: si el reconocedor lo ha oído mal, lo sabes antes.
-    val st = settings()
-    val who = when {
-        (st.assistantAnswerKey ?: st.assistantCloudKey) != null -> "Gemini"
-        st.assistantSerpKey != null -> "Google"
-        else -> "la Wikipedia"
-    }
     return ASKING.random().format(who, q.trimEnd('?', '.')) + " " + WILL_TELL.random()
 }
+
+/**
+ * Si se preguntó a [asked] pero ha contestado otra fuente ([source] de [WebAnswer.Answer]), se dice al
+ * principio: así se sabe que Gemini falló y que se ha probado lo siguiente. Vacío si contestó el mismo.
+ */
+internal fun fallbackLead(asked: String, source: String?): String {
+    val said = when (source) {
+        "Gemini" -> "Gemini"
+        "Google" -> "Google"
+        "Wikipedia" -> "la Wikipedia"
+        else -> return ""
+    }
+    return if (said == asked) "" else "$asked no ha contestado; según ${said}: "
+}
+
+/** Nada en ninguna fuente: dice que lo ha intentado todo (con una sola fuente, solo esa). */
+internal fun noAnswer(asked: String): String =
+    if (asked == "la Wikipedia") "No he encontrado una respuesta clara en la Wikipedia. Prueba a preguntarlo de otra forma."
+    else "No he encontrado una respuesta clara: ni $asked ni las otras fuentes han contestado. Puede que no haya conexión; prueba en un momento."
 
 /** Pregunta con las claves de Ajustes (SerpApi con su tope mensual, Gemini, Wikipedia). Bloquea. */
 internal fun VoiceAssistant.webAnswer(q: String): WebAnswer.Answer? {

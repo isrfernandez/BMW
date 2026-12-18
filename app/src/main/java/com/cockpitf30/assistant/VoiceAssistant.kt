@@ -1014,12 +1014,20 @@ object VoiceAssistant {
      */
     internal fun sayLater(text: String, seq: Int = hushSeq, listenAfter: Long = 0L) = scope.launch {
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
+        // 1.0.99: también espera si estás dando otra orden (antes, si la respuesta llegaba justo entonces,
+        // se perdía sin decir nada ni dejar rastro).
+        fun free(p: AssistantPhase) = p == AssistantPhase.WAITING || p == AssistantPhase.NO_MODEL ||
+            (p == AssistantPhase.LISTENING && followUp && _state.value.heard == null)
         var waited = 0L
-        while (waited < ANNOUNCE_WAIT_MS && _state.value.phase == AssistantPhase.ANSWERING) { delay(300); waited += 300 }
+        while (waited < ANNOUNCE_WAIT_MS && seq == hushSeq &&
+            (_state.value.phase == AssistantPhase.ANSWERING || (_state.value.phase == AssistantPhase.LISTENING && !free(_state.value.phase)))) {
+            delay(300); waited += 300
+        }
         waitForMaps()
         val p = _state.value.phase
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
-        if (p == AssistantPhase.WAITING || p == AssistantPhase.NO_MODEL || (p == AssistantPhase.LISTENING && followUp && _state.value.heard == null)) {
+        if (!free(p)) { logState("descartado (${if (p == AssistantPhase.PAUSED) "app fuera de pantalla" else "ocupado: $p"}): «${text.take(30)}»"); return@launch }
+        run {
             // Explicación larga: por entregas, «¿Sigo?» y escucha un momento el «sí» (sin «Hola Athoox»).
             val (part, more) = instalment(text, System.currentTimeMillis())
             conversation.record(null, Command.TourInfo, part, System.currentTimeMillis())
