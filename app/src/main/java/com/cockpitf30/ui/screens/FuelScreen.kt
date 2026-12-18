@@ -201,7 +201,7 @@ private fun DestinationPanel(near: NearStation, nearest: Boolean, modifier: Modi
     ) {
         Text(if (nearest) "DESTINO · LA MÁS CERCANA" else "DESTINO", style = MaterialTheme.typography.labelMedium, color = FuelMarker)
         Spacer(Modifier.height(6.dp))
-        Text(s.brand, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        com.cockpitf30.ui.components.FitText(s.brand, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleLarge, maxLines = 2)
         Text(place(s), style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
@@ -261,7 +261,7 @@ private fun StationList(near: List<NearStation>, selectedId: String?, modifier: 
                         contentAlignment = Alignment.Center,
                     ) { Text("${i + 1}", style = numeric(16, FontWeight.Bold)) }
                     Column(Modifier.weight(1f)) {
-                        Text(n.station.brand, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        com.cockpitf30.ui.components.FitText(n.station.brand, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
                         Text(place(n.station), style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Column(horizontalAlignment = Alignment.End) {

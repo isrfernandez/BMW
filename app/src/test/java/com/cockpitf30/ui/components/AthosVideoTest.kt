@@ -64,7 +64,7 @@ class AthosVideoTest {
         rule.setContent {
             root = LocalView.current
             Box(Modifier.size(1510.dp, 434.dp)) {
-                LoopVideo(R.raw.athoox_core, CORE_ASPECT, playing = false, Modifier.fillMaxSize(), focus = CORE_FOCUS, anchor = Offset(0.5f, RING_Y))
+                LoopVideo(R.raw.athoox_core_night, CORE_ASPECT, playing = false, Modifier.fillMaxSize(), focus = CORE_FOCUS, anchor = Offset(0.5f, RING_Y))
             }
         }
         rule.waitForIdle()

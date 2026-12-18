@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,6 +109,26 @@ class MainActivity : ComponentActivity() {
             while (com.cockpitf30.system.AppCatalog.apps.value == null && System.currentTimeMillis() < until) Thread.sleep(50)
             com.cockpitf30.ui.components.Startup.ready.value = true
         }, "precarga").apply { priority = Thread.MIN_PRIORITY + 2 }.start()
+
+        // Contraste y color de la app (Ajustes › Pantalla): matriz de color sobre toda la ventana, solo si no es neutra.
+        com.cockpitf30.system.PanelTuning.loadLook(this)
+        // 1.0.95: la matriz va en una capa de toda la ventana, y un SurfaceView (presentación, vídeo
+        // ligero) no puede abrir su hueco a través de una capa: el vídeo no se veía (en el coche, de
+        // noche, que es cuando había ajuste de color). Durante la presentación no se aplica.
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(
+                com.cockpitf30.system.PanelTuning.look,
+                com.cockpitf30.ui.components.Startup.splashDone,
+                com.cockpitf30.ui.components.Startup.replaying,
+            ) { l, done, replaying -> if (!done || replaying) com.cockpitf30.system.PanelTuning.Look(100, 100) else l }.collect { l ->
+                val v = window.decorView
+                if (l.neutral) v.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
+                else v.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply {
+                    colorFilter = android.graphics.ColorMatrixColorFilter(com.cockpitf30.system.PanelTuning.matrix(l))
+                })
+            }
+        }
+        Thread({ runCatching { com.cockpitf30.system.PanelTuning.undoOldFactoryTuning(applicationContext) } }, "panel").start()
 
         // El motor de voz arranca ya, mientras se ve la imagen: el briefing sonará sin esperar.
         VoiceAssistant.warmUp(this)
@@ -284,6 +305,8 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             }
             // Abajo en el último elemento de la barra lateral (o en una fila sin nada debajo)
             // sigue al siguiente elemento en orden, como el giro de la ruleta.
+            // Girar la ruleta: en orden de lectura (barra lateral, luego filas), no en el del código.
+            if (direction == null && com.cockpitf30.ui.components.FocusOrder.step(dir)) return@collect
             val moved = direction?.let { d -> focusManager.moveFocus(d) } ?: false
             if (!moved && !focusManager.moveFocus(if (dir > 0) FocusDirection.Next else FocusDirection.Previous)) {
                 // Nada se movió: probablemente el foco se perdió al cambiar de pantalla. Lo recolocamos.
@@ -398,6 +421,18 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
         launch { repeat(3) { delay(3_000); com.cockpitf30.vehicle.trip.TripComputer.showPendingSummary() } }
         com.cockpitf30.assistant.StartupBriefing.maybeRun(ctx)
     }
+    // 1.0.97: «Ver la intro» repite el arranque entero: tras el vídeo, el barrido (en el cuadro) y
+    // el briefing, aunque ya se haya dicho hace poco.
+    LaunchedEffect(Unit) {
+        var handled = com.cockpitf30.ui.components.ClusterIntro.replay.value
+        com.cockpitf30.ui.components.ClusterIntro.replay.collect { n ->
+            if (n <= handled) return@collect
+            handled = n
+            if (com.cockpitf30.ui.components.DemoTour.running) return@collect // la demo lleva su guion
+            delay(1_000)
+            com.cockpitf30.assistant.StartupBriefing.speak(ctx)
+        }
+    }
     // Al elegir Sport se abre Rendimiento (relojes de potencia y G-meter).
     val selectedMode = com.cockpitf30.ui.theme.DriveModes.selected
     var lastMode by remember { mutableStateOf(selectedMode) }
@@ -445,13 +480,18 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
 
     // Al cambiar de modo se rehace la interfaz entera con la paleta nueva.
     androidx.compose.runtime.key(com.cockpitf30.ui.theme.DriveModes.palette, com.cockpitf30.ui.theme.DriveModes.textSize) {
+    Box(Modifier.fillMaxSize()) {
+    if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) com.cockpitf30.ui.components.LuxBackdropLayer(Modifier.matchParentSize())
     Row(
         Modifier
             .fillMaxSize()
             // El degradado ya termina en el color de fondo opaco: no hace falta pintar el fondo dos veces.
-            .background(
-                if (Cockpit.Light) com.cockpitf30.ui.components.dayBackdrop()
-                else Brush.radialGradient(listOf(Cockpit.Blue.copy(alpha = 0.10f), Cockpit.Background), radius = 1600f),
+            .then(
+                if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) Modifier
+                else Modifier.background(
+                    if (Cockpit.Light) com.cockpitf30.ui.components.dayBackdrop()
+                    else Brush.radialGradient(listOf(Cockpit.Blue.copy(alpha = 0.10f), Cockpit.Background), radius = 1600f),
+                ),
             ),
     ) {
         Sidebar(sideItems)
@@ -462,6 +502,12 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             // Deslizamiento con profundidad: la pantalla nueva entra desde un lado y se acerca;
             // la anterior se aleja y se apaga. Al volver a Home, al revés.
             transitionSpec = {
+                // iDrive Lux: las pantallas son transparentes (el fondo va detrás de todo), así que la
+                // anterior se iría viendo a través de la nueva: sale rápido y la nueva entra después.
+                if (com.cockpitf30.ui.theme.DriveModes.idriveStyle) return@AnimatedContent (
+                    fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 90)) +
+                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(330, delayMillis = 60), initialScale = 0.97f)
+                    ) togetherWith fadeOut(androidx.compose.animation.core.tween(90))
                 val back = targetState == Screen.HOME
                 val dir = if (back) -1 else 1
                 val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(380, easing = androidx.compose.animation.core.FastOutSlowInEasing)
@@ -504,10 +550,12 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             TripSummaryOverlay()
             ParkingOverlay()
             com.cockpitf30.ui.components.ZeusPinDialog()
+            com.cockpitf30.ui.components.NewKeyDialog()
             AssistantOverlay()
             // Arriba a la izquierda: abajo van los subtítulos del asistente y arriba a la derecha los avisos en ruta.
             com.cockpitf30.ui.components.DemoTourBanner(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 150.dp, top = 10.dp))
         }
+    }
     }
     }
 }

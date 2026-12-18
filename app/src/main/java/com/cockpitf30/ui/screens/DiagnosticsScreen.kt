@@ -152,6 +152,7 @@ fun DiagnosticsScreen() {
                 DiagCard("Quién conduce (llave)") {
                     Info("Tramas de la llave de este arranque: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()}")
                     Info("Se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "aún sin mirar"}")
+                    Info("Bytes que distinguen las llaves guardadas: ${com.cockpitf30.system.CarKey.distinguishing(context)}")
                     Info("Huella de arranque (arranca con cada llave y mira si cambia algún byte):")
                     com.cockpitf30.system.DriverId.starts(context).ifEmpty { listOf("Aún ninguna: se guarda 20 s después de arrancar, si llegan tramas de la caja.") }
                         .forEach { Info(it) }
@@ -197,6 +198,13 @@ fun DiagnosticsScreen() {
                         c.lineSequence().take(12).forEach { Mono(it) }
                         ChipRow(listOf("Borrar"), -1) { com.cockpitf30.system.CrashLog.clear(context); crash = null }
                     }
+                }
+            }
+            item {
+                val videoErrors by com.cockpitf30.ui.components.SharedLoop.errors.collectAsStateWithLifecycle()
+                DiagCard("Vídeo de Athoox") {
+                    if (videoErrors.isEmpty()) Info("Sin fallos del vídeo desde que arrancó la app", Cockpit.TextDim)
+                    videoErrors.forEach { Mono(it) }
                 }
             }
             item {
@@ -416,7 +424,7 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     com.cockpitf30.system.FrameStats.summary().forEach { appendLine(it) }
     appendLine()
     appendLine("== Llave")
-    appendLine("Tramas: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()} · se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "?"}")
+    appendLine("Tramas: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()} · se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "?"} · distinguen: ${com.cockpitf30.system.CarKey.distinguishing(context)}")
     com.cockpitf30.system.DriverId.starts(context).forEach { appendLine(it) }
     appendLine()
     appendLine("== Datos del coche (radio)")

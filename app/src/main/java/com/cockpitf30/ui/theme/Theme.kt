@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -57,12 +58,12 @@ object Cockpit {
 
     /** Efecto cristal de las tarjetas: blanco casi transparente y borde muy fino. */
     val Glass: Color get() = when {
-        DriveModes.idriveStyle -> if (Light) Color.White else Surface.copy(alpha = 0.85f)
+        DriveModes.idriveStyle -> if (Light) Color.White.copy(alpha = 0.82f) else Color(0xFF101622).copy(alpha = 0.62f)
         Light -> Color.White.copy(alpha = 0.85f)
         else -> Color.White.copy(alpha = 0.05f)
     }
     val GlassBorder: Color get() = when {
-        DriveModes.idriveStyle && Light -> Color(0xFFE2E4E8)
+        DriveModes.idriveStyle -> if (Light) Ink.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.10f)
         Light -> Ink.copy(alpha = 0.18f)
         else -> Color.White.copy(alpha = 0.08f)
     }
@@ -94,6 +95,23 @@ val Saira = FontFamily(
     Font(R.font.saira_bold, FontWeight.Bold),
 )
 
+/** Plus Jakarta Sans (OFL): textos del estilo iDrive Lux. */
+val Jakarta = FontFamily(
+    Font(R.font.jakarta_400, FontWeight.Normal),
+    Font(R.font.jakarta_500, FontWeight.Medium),
+    Font(R.font.jakarta_600, FontWeight.SemiBold),
+    Font(R.font.jakarta_700, FontWeight.Bold),
+    Font(R.font.jakarta_800, FontWeight.ExtraBold),
+)
+
+/**
+ * Cifra grande del cuadro: en iDrive Lux, Plus Jakarta Sans seminegrita con cifras tabulares (limpia,
+ * como el «120» del modelo del usuario); en el estilo Athoox, Saira.
+ */
+fun display(size: Int, weight: FontWeight = FontWeight.Bold): TextStyle =
+    if (DriveModes.idriveStyle) TextStyle(fontFamily = Jakarta, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02f * size).sp, fontFeatureSettings = "tnum")
+    else numeric(size, weight)
+
 /** Estilo numérico en Saira, con dígitos tabulares para que las cifras no bailen al cambiar. */
 fun numeric(size: Int, weight: FontWeight = FontWeight.Normal) =
     TextStyle(fontFamily = Saira, fontSize = size.sp, fontWeight = weight, fontFeatureSettings = "tnum")
@@ -105,25 +123,26 @@ private fun style(size: Int, weight: FontWeight, spacing: Float = 0f, family: Fo
     )
 
 /**
- * Estilo iDrive limpio (skill bmw-ui): títulos en Inter ligera/regular con 0,02 em de aire entre
- * letras, cifras Saira en seminegrita tabular. Los rótulos y el cuerpo siguen igual (≥ 15 sp).
+ * Estilo iDrive Lux: Plus Jakarta Sans para todo el texto (títulos en negrita, rótulos en
+ * versalitas espaciadas como la propuesta), cifras grandes en Saira seminegrita (velocidad y marcha van en Jakarta, ver display();
+ * en las fichas, Saira). Nada baja de 15 sp.
  */
 private val idriveTypography = Typography(
     displayLarge = style(96, FontWeight.SemiBold, -1f, Saira),
     displayMedium = style(64, FontWeight.SemiBold, 0f, Saira),
     displaySmall = style(44, FontWeight.SemiBold, 0f, Saira),
-    headlineSmall = style(26, FontWeight.Normal, 0.5f),
-    titleLarge = style(24, FontWeight.Normal, 0.5f),
-    titleMedium = style(20, FontWeight.Normal, 0.4f),
-    bodyLarge = style(18, FontWeight.Normal),
-    bodyMedium = style(17, FontWeight.Normal),
-    labelLarge = style(16, FontWeight.Medium, 1.2f),
-    labelMedium = style(15, FontWeight.Medium, 0.4f),
-    headlineLarge = style(32, FontWeight.Light, 0.6f),
-    headlineMedium = style(28, FontWeight.Light, 0.6f),
-    titleSmall = style(17, FontWeight.Medium, 0.3f),
-    bodySmall = style(15, FontWeight.Normal),
-    labelSmall = style(15, FontWeight.Medium, 0.3f),
+    headlineSmall = style(26, FontWeight.Bold, -0.2f, Jakarta),
+    titleLarge = style(24, FontWeight.Bold, -0.2f, Jakarta),
+    titleMedium = style(20, FontWeight.SemiBold, 0f, Jakarta),
+    bodyLarge = style(18, FontWeight.Normal, 0f, Jakarta),
+    bodyMedium = style(17, FontWeight.Normal, 0f, Jakarta),
+    labelLarge = style(16, FontWeight.Bold, 1.3f, Jakarta),
+    labelMedium = style(15, FontWeight.SemiBold, 0.4f, Jakarta),
+    headlineLarge = style(32, FontWeight.Bold, -0.3f, Jakarta),
+    headlineMedium = style(28, FontWeight.Bold, -0.3f, Jakarta),
+    titleSmall = style(17, FontWeight.SemiBold, 0f, Jakarta),
+    bodySmall = style(15, FontWeight.Normal, 0f, Jakarta),
+    labelSmall = style(15, FontWeight.SemiBold, 0.5f, Jakarta),
 )
 
 private val typography = Typography(
@@ -225,7 +244,32 @@ private fun DesignScale(content: @Composable () -> Unit) {
             ((h - DESIGN_HEIGHT_DP * density) / 2f).toInt()
         // fontScale: el tamaño de letra de Ajustes agranda todos los textos sin mover el resto.
         CompositionLocalProvider(LocalDensity provides Density(density, fontScale = DriveModes.textSize.scale)) {
-            Box(Modifier.size(DESIGN_WIDTH_DP.dp, DESIGN_HEIGHT_DP.dp).clipToBounds()) { content() }
+            NoFullscreenKeyboard {
+                Box(Modifier.size(DESIGN_WIDTH_DP.dp, DESIGN_HEIGHT_DP.dp).clipToBounds()) { content() }
+            }
         }
     }
+}
+
+/**
+ * 1.0.95: en horizontal el teclado de la radio abría su pantalla de edición a pantalla completa
+ * (letra enorme, fuera del estilo de la app) al escribir un nombre en «Llave nueva». Se le pide que
+ * escriba en el propio campo, con el teclado debajo. Llega también a los diálogos.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun NoFullscreenKeyboard(content: @Composable () -> Unit) {
+    val interceptor = remember {
+        androidx.compose.ui.platform.PlatformTextInputInterceptor { request, next ->
+            next.startInputMethod(
+                androidx.compose.ui.platform.PlatformTextInputMethodRequest { attrs ->
+                    request.createInputConnection(attrs).also {
+                        attrs.imeOptions = attrs.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                            android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    }
+                },
+            )
+        }
+    }
+    androidx.compose.ui.platform.InterceptPlatformTextInput(interceptor, content)
 }

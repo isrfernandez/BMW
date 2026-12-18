@@ -185,8 +185,8 @@ fun RouteScreen() {
                             items(results) { place ->
                                 FocusTile(onClick = { choose(place) }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
                                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.Center) {
-                                        Text(place.name, style = MaterialTheme.typography.titleMedium)
-                                        Text(place.subtitle, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
+                                        com.cockpitf30.ui.components.FitText(place.name, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
+                                        Text(place.subtitle, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
