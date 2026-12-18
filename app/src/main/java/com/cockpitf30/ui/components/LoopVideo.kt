@@ -62,14 +62,23 @@ internal object SharedLoop {
     private val entries = HashMap<Int, Entry>()
     private val main = Handler(Looper.getMainLooper())
 
-    private fun entry(ctx: Context, @RawRes id: Int, pauseMs: Long): Entry = entries.getOrPut(id) {
+    private fun entry(ctx: Context, @RawRes id: Int, pauseMs: Long, once: Boolean, volume: Float): Entry = entries.getOrPut(id) {
         Entry(
             ExoPlayer.Builder(ctx.applicationContext)
                 // Vídeo local de 1–2 MB: basta con poco búfer (menos memoria y arranca antes).
                 .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_500, 5_000, 250, 250).build())
                 .build().apply {
-                    repeatMode = if (pauseMs > 0) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
-                    volume = 0f
+                    repeatMode = if (pauseMs > 0 || once) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                    // Con sonido (la intro «Avanzado» trae su música): como multimedia y sin pedir el
+                    // foco de audio, igual que el sonido del logo; suena encima de la radio sin pararla.
+                    if (volume > 0f) setAudioAttributes(
+                        androidx.media3.common.AudioAttributes.Builder()
+                            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build(),
+                        false,
+                    )
+                    this.volume = volume
                     playWhenReady = false
                     setMediaItem(MediaItem.fromUri(RawResourceDataSource.buildRawResourceUri(id)))
                     prepare()
@@ -110,11 +119,13 @@ internal object SharedLoop {
         errors.value = (listOf("$time $msg") + errors.value).take(5)
     }
 
-    fun join(ctx: Context, @RawRes id: Int, owner: Any, pauseMs: Long = 0): ExoPlayer {
+    fun join(ctx: Context, @RawRes id: Int, owner: Any, pauseMs: Long = 0, once: Boolean = false, volume: Float = 0f): ExoPlayer {
         // Los que ya no ve nadie se liberan al pedir otro (p. ej. el vídeo de día al pasar a noche):
         // la radio tiene pocos decodificadores y el nuevo podría quedarse sin ninguno.
         entries.filter { (k, v) -> k != id && v.owners.isEmpty() }.values.toList().forEach { main.removeCallbacks(it.releaseIdle); it.release() }
-        val e = entry(ctx, id, pauseMs)
+        // Un vídeo de una sola pasada que aún no se había liberado («Ver la intro» seguido) empieza de cero.
+        if (once) entries[id]?.let { it.player.seekTo(0); it.player.volume = volume }
+        val e = entry(ctx, id, pauseMs, once, volume)
         e.owners += owner
         main.removeCallbacks(e.releaseIdle)
         return e.player
@@ -191,13 +202,15 @@ fun LoopVideo(
     onView: (TextureView) -> Unit = {},
     surface: Boolean = false,
     pauseMs: Long = 0,
+    once: Boolean = false,
+    volume: Float = 0f,
 ) {
     val ctx = LocalContext.current
     val owner = remember { Any() }
     val firstFrame = rememberUpdatedState(onFirstFrame)
     val isAttached = rememberUpdatedState(attached)
     val holder = remember { arrayOfNulls<android.view.View>(1) }
-    val player = remember(res) { SharedLoop.join(ctx, res, owner, pauseMs) }
+    val player = remember(res) { SharedLoop.join(ctx, res, owner, pauseMs, once, volume) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() { if (isAttached.value) firstFrame.value() }

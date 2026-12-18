@@ -286,7 +286,35 @@ object VoiceAssistant {
     }
     internal var audioJob: Job? = null
     private var installJob: Job? = null
-    internal var model: Model? = null
+    @Volatile internal var model: Model? = null
+    private val modelLock = Any()
+
+    /** El modelo de Vosk, cargándolo si aún no está (una sola vez aunque lo pidan dos a la vez). */
+    internal fun loadModel(): Model = model ?: synchronized(modelLock) {
+        model ?: run {
+            org.vosk.LibVosk.setLogLevel(org.vosk.LogLevel.WARNINGS)
+            val t0 = System.currentTimeMillis()
+            Model(VoiceModel.dir(app).absolutePath).also { model = it; logState("modelo de voz cargado en ${System.currentTimeMillis() - t0} ms") }
+        }
+    }
+
+    /**
+     * 1.0.101: carga el modelo de voz en segundo plano mientras se ve la intro larga (Avanzado), para
+     * que el asistente escuche en cuanto acaba. Sin asistente, sin micro o sin modelo instalado, nada.
+     */
+    fun preloadModel(delayMs: Long = 0) {
+        if (!::app.isInitialized) return
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            delay(delayMs)
+            if (model != null || !settings().assistantEnabled || !hasMic() || !VoiceModel.isReady(app)) return@launch
+            val th = Thread.currentThread()
+            val old = th.priority
+            runCatching {
+                th.priority = Thread.MIN_PRIORITY + 1
+                try { loadModel() } finally { th.priority = old }
+            }.onFailure { logState("precarga del modelo de voz: ${it.message ?: it.javaClass.simpleName}") }
+        }
+    }
     internal var resumed = false
 
     @Volatile internal var muted = false

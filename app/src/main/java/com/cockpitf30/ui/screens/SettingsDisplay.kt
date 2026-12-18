@@ -58,6 +58,11 @@ internal fun DisplaySettings() {
             "Athoox: tarjetas de metal y cristal. iDrive Lux: obsidiana, cristal y oro, con el logo de cristal y tarjetas con borde de color.",
             UiStyle.entries.map { it.label }, DriveModes.uiStyle.ordinal,
         ) { DriveModes.setUiStyle(ctx, UiStyle.entries[it]) }
+        if (!DriveModes.idriveStyle) ChoiceRow(
+            "Vídeos de Athoox",
+            "Original: la presentación y el cristal de siempre. Avanzado: la intro «Órbitas» con su propia música y el emblema rubí de fondo en la vista Athoox. La intro se ve al arrancar o con «Ver la intro».",
+            com.cockpitf30.ui.theme.AthooxScene.entries.map { it.label }, DriveModes.athooxScene.ordinal,
+        ) { DriveModes.setAthooxScene(ctx, com.cockpitf30.ui.theme.AthooxScene.entries[it]) }
         ChoiceRow(
             "Modo diurno",
             "Fondos claros y letra oscura para leer a pleno sol. Automático: de día sí, al oscurecer pasa a Night. También por voz («modo diurno»).",

@@ -90,7 +90,9 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     val videoBg = if (light) VIDEO_DAY_BG else VIDEO_NIGHT_BG
     // 1.0.84: en el estilo iDrive Lux, el vídeo del poliedro de Israel (oscuro, de día y de noche).
     val lux = com.cockpitf30.ui.theme.DriveModes.idriveStyle
-    val lightVideo = light && !lux
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: el emblema rubí de Israel (oscuro, de día y de noche).
+    val advanced = com.cockpitf30.ui.theme.DriveModes.advancedScene
+    val lightVideo = light && !lux && !advanced
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.
     val lightSetting = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
@@ -190,11 +192,11 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
         Box(
             Modifier.offset(left, top).size(panelW, panelH)
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
-                .background(if (lux) VIDEO_LUX_BG else videoBg),
+                .background(when { lux -> VIDEO_LUX_BG; advanced -> VIDEO_ADV_BG; else -> videoBg }),
         ) {
-            androidx.compose.runtime.key(surface, lightVideo, lux) { LoopVideo(
-                when { lux -> R.raw.athoox_core_lux; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
-                modifier = Modifier.fillMaxSize(), focus = if (lux) LUX_CORE_FOCUS else CORE_FOCUS,
+            androidx.compose.runtime.key(surface, lightVideo, lux, advanced) { LoopVideo(
+                when { lux -> R.raw.athoox_core_lux; advanced -> R.raw.athoox_core_adv; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
+                modifier = Modifier.fillMaxSize(), focus = when { lux -> LUX_CORE_FOCUS; advanced -> ADV_CORE_FOCUS; else -> CORE_FOCUS },
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
                 onView = { texture[0] = it; it.isOpaque = true },
                 surface = surface,
@@ -240,6 +242,13 @@ private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
  */
 private val VIDEO_LUX_BG = Color(0xFF0A111A)
 private val LUX_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.514f)
+/**
+ * athoox_core_adv.mp4 (1.0.101, Athoox «Avanzado»): «ATHOOX_Rubi_5s» de Israel (1920×720, 60 fps, ya
+ * enlaza sin salto) a 30 fps, reducido a 1280×480 y centrado en una franja de 1920×480 en negro (su
+ * fondo). H.264 Main 3.1, sin B, ~2 Mb/s. El foco es el centro del emblema (sin el reflejo).
+ */
+private val VIDEO_ADV_BG = Color(0xFF000000)
+private val ADV_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.38f)
 
 /** Sube el negro del vídeo a [bg] sin tocar el blanco: c' = c·(1 − bg) + bg. */
 internal fun liftMatrix(bg: Color): android.graphics.ColorMatrix {

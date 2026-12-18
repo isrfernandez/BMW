@@ -37,10 +37,7 @@ internal fun VoiceAssistant.startAudio(quiet: Boolean = false) {
     if (!quiet && _state.value.phase != AssistantPhase.ANSWERING) set(AssistantPhase.LOADING)
     audioJob = scope.launch(Dispatchers.IO) {
         try {
-            val m = model ?: run {
-                LibVosk.setLogLevel(LogLevel.WARNINGS)
-                Model(VoiceModel.dir(app).absolutePath).also { model = it }
-            }
+            val m = loadModel()
             // Si el micrófono deja de dar audio (pasa en el emulador al hablar la voz), se vuelve a abrir.
             var failures = 0
             while (coroutineScopeActive()) {

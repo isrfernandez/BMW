@@ -67,6 +67,16 @@ enum class UiStyle(val label: String, val subtitle: String) {
 }
 
 /**
+ * Vídeos del estilo Athoox (1.0.101). Original: la presentación de siempre (cristal en bucle y el
+ * «cinematic boom») y el cristal con órbitas en la vista Athoox. Avanzado: la intro «Órbitas
+ * ondulantes» con su propia música y el emblema rubí en bucle en la vista Athoox.
+ */
+enum class AthooxScene(val label: String) {
+    ORIGINAL("Original"),
+    ADVANCED("Avanzado"),
+}
+
+/**
  * Diseño del Inicio. Clásico: cuadro arriba y fila de tarjetas abajo. Pantalla completa: sin la
  * botonera inferior, el cuadro ocupa toda la altura y las tarjetas pasan a su propia pantalla, más
  * grandes, que abre el botón Home (y Home, desde cualquier otra pantalla, vuelve al cuadro).
@@ -167,6 +177,18 @@ object DriveModes {
         private set
 
     val idriveStyle: Boolean get() = uiStyle == UiStyle.IDRIVE
+
+    /** Vídeos del estilo Athoox (Ajustes › Pantalla). En iDrive Lux no cuenta. */
+    var athooxScene by mutableStateOf(AthooxScene.ORIGINAL)
+        private set
+
+    /** Estilo Athoox con los vídeos «Avanzado». */
+    val advancedScene: Boolean get() = !idriveStyle && athooxScene == AthooxScene.ADVANCED
+
+    fun setAthooxScene(context: Context, scene: AthooxScene) {
+        athooxScene = scene
+        prefs(context).edit().putString(KEY_ATHOOX_SCENE, scene.name).apply()
+    }
 
     fun setUiStyle(context: Context, style: UiStyle) {
         uiStyle = style
@@ -290,6 +312,7 @@ object DriveModes {
         textSize = runCatching { TextSize.valueOf(prefs.getString(KEY_TEXT_SIZE, null) ?: "") }.getOrDefault(TextSize.LARGE)
         homeLayout = runCatching { HomeLayout.valueOf(prefs.getString(KEY_HOME_LAYOUT, null) ?: "") }.getOrDefault(HomeLayout.CLASSIC)
         uiStyle = runCatching { UiStyle.valueOf(prefs.getString(KEY_UI_STYLE, null) ?: "") }.getOrDefault(UiStyle.ATHOOX)
+        athooxScene = runCatching { AthooxScene.valueOf(prefs.getString(KEY_ATHOOX_SCENE, null) ?: "") }.getOrDefault(AthooxScene.ORIGINAL)
         appContext = context.applicationContext
         // Arrancar ya en el tema que toca: antes empezaba siempre claro (aún no se sabía si era de
         // noche) y a los pocos segundos pasaba a oscuro. Se calcula con la última posición guardada
@@ -331,6 +354,7 @@ object DriveModes {
     private const val KEY_DAY_THEME = "day_theme"
     private const val KEY_TEXT_SIZE = "text_size"
     private const val KEY_UI_STYLE = "ui_style"
+    private const val KEY_ATHOOX_SCENE = "athoox_scene"
     private const val KEY_HOME_LAYOUT = "home_layout"
     private const val KEY_LAT = "night_lat"
     private const val KEY_LON = "night_lon"
