@@ -73,7 +73,17 @@ android {
     packaging {
         jniLibs { useLegacyPackaging = true }
     }
-    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") } }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            test.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+            // Robolectric descarga su android-all desde la JVM de los tests, que no hereda los ajustes SSL de
+            // Gradle: con un antivirus que inspecciona HTTPS (Avast en el PC) fallaban todos los tests de
+            // Compose/Robolectric. Si Gradle tiene un almacén de certificados propio, se le pasa también.
+            listOf("javax.net.ssl.trustStore", "javax.net.ssl.trustStoreType", "javax.net.ssl.trustStorePassword")
+                .forEach { k -> System.getProperty(k)?.let { test.systemProperty(k, it) } }
+        }
+    }
     buildFeatures {
         compose = true
     }

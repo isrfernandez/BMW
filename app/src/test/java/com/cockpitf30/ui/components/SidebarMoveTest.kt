@@ -8,6 +8,7 @@ import com.cockpitf30.ui.components.SideArt
 import com.cockpitf30.ui.components.SideItem
 import com.cockpitf30.ui.components.Sidebar
 import com.cockpitf30.ui.theme.CockpitTheme
+import com.cockpitf30.testing.withComponentActivity
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +19,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], qualifiers = "w1920dp-h720dp-land-mdpi")
 /** Coger un botón de la barra lateral (pulsación larga) y arrastrarlo no debe romper la composición (fallo de 0.9.110–0.9.111). */
 class SidebarMoveTest {
-    @get:Rule val rule = createComposeRule()
+    val rule = createComposeRule()
+    @get:Rule val chain = withComponentActivity(rule)
 
     private var navClicks = 0
 
