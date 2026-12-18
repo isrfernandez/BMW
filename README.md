@@ -1,75 +1,159 @@
-# Cockpit F30
+# Athoox
 
-Lanzador y panel de datos con estética BMW para la radio Wondefoo **ZQ9109** (12,3", plataforma TopWay/MediaTek) en un BMW F30 con decodificador CAN Raise.
+Lanzador, cuadro de instrumentos y asistente de voz para la radio Android **Wondefoo ZQ9109** (12,3", 1920×720) montada en un **BMW F30** con decodificador CAN **Raise**.
 
-> Proyecto inicial (v0.1). La lógica del protocolo Raise está escrita para **ajustarse con datos reales del coche**: el formato de trama y los códigos de tipo vienen de pistas sin confirmar.
+La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logotipos ni tipografías de BMW: todo es propio o con licencia libre.
+
+- Paquete: `com.cockpitf30` · Versión publicada: **v1.0.97** (`main`, tag `v1.0.97`)
+- Kotlin + Jetpack Compose, una sola app, sin base de datos ni inyección de dependencias.
+
+---
 
 ## Qué hace
 
-- **Interfaz estilo iDrive 8** a pantalla completa (pensada para 1920×720):
-  - Barra lateral fija a la izquierda (Home, Navegación, Música, Apps, Ajustes) con objetivos de 88 dp.
-  - Inicio con cuadro estilo iDrive 8 (unos 410 dp de alto): escalas en chevron azul (velocidad, no lineal 0–250) y rojo (rpm 1–8, zona roja desde 6) con las cifras por fuera, barra luminosa que sube por el borde, velocidad y marcha en grande, combustible y aceite, lista de estado sobre franjas M, y línea inferior con hora, autonomía, coche y temperatura exterior. Todo dibujado en Compose, sin gráficos de BMW. Marcha, combustible, aceite y autonomía son campos nuevos de `VehicleState` (solo Demo los rellena por ahora; con datos reales salen "--").
-  - Debajo, parrilla panorámica de tarjetas que se desplaza con la ruleta: Música, Navegación, Datos de viaje, Neumáticos (sin datos aún: "--"), Vehículo, Teléfono y Diagnóstico.
-  - Cada tarjeta lleva una ilustración tipo cristal dibujada en Compose con el color de su función (`CardArt.kt`): ecualizador y nota (Música), mapa con ruta y pin (Navegación), gráfico (Datos de viaje), vista cenital (Neumáticos), foto trasera (Vehículo), auricular con ondas (Teléfono) y pulso con llave (Diagnóstico).
-  - Panel central del cuadro con la escena del coche visto desde atrás (`res/drawable-nodpi/car_rear_scene.webp`, recortada de una imagen generada por el usuario) fundida con viñeta; encima, presión de las 4 ruedas y avisos de puertas, maletero y capó abiertos. Velocidad y marcha en pestañas oscuras.
-  - Pantalla Vehículo con la vista cenital del F30 (`res/drawable-nodpi/car_top.png`, recortada de una imagen generada por el usuario) con halo azul, presión de cada rueda, autonomía y puertas abiertas en rojo sobre la imagen. Y un cajón de apps.
-  - Paleta grafito `#0B0C10`, azul BMW `#1C69D8`, rojo M `#E10600`; tarjetas de cristal con radio de 12 dp. Fuentes **Saira** para cifras e **Inter** para textos (ambas SIL Open Font License, en `res/font`).
-- Se puede elegir como **lanzador** (pantalla de inicio) de la radio.
-- **Ruleta iDrive**: todo se maneja por foco. La ruleta mueve el foco adelante/atrás, el joystick (DPAD) lo mueve en la cuadrícula y pulsar abre.
-- **Servicio en primer plano** (`VehicleService`) que sigue leyendo el coche con Maps o Spotify abiertos encima. Notificación silenciosa con prioridad mínima. Arranca solo al encender.
-- **Exclusión de la optimización de batería**: la pide una vez al primer arranque y desde Diagnóstico.
-- **Tres fuentes de datos**, elegibles en Diagnóstico:
-  - *Serie*: lee el UART `/dev/ttyMT*` y decodifica tramas Raise.
-  - *CarProperty*: `CarPropertyManager` si la radio es Android Automotive (poco probable).
-  - *Demo*: datos simulados para probar la interfaz sin coche.
-  - *Auto*: CarProperty si existe, si no Serie.
-- **Pantalla de Diagnóstico** para investigar la placa: puertos serie encontrados y sus permisos, baudios, tramas en crudo (hex), errores de checksum y **cada evento de tecla/ruleta** que llega.
+**Cuadro (inicio)**
+- Velocidad y rpm en barras laterales: el marco es una imagen fija y solo se anima el relleno, que cambia de color con la velocidad (cobre → cobre rosado → rojo por encima de 140 km/h).
+- Marcha estimada, combustible, autonomía estable y consejo de cambio de marcha.
+- Panel central deslizable: vídeo de Athoox ↔ coche en 3/4 con marcadores (autonomía, mantenimiento) ↔ mapa.
+- Barrido de agujas e intro en vídeo con sonido al arrancar, seguidos de un resumen hablado.
+- Dos diseños: «Cuadro y tarjetas» o «Pantalla completa». **Mini cockpit** flotante encima de Maps u otras apps.
 
-## Compilar e instalar
+**Asistente de voz «Athoox»**
+- Se despierta diciendo «Athoox» u «Hola Athoox» (Vosk, sin conexión) o con el botón de voz del volante.
+- Entiende órdenes con el reconocedor de Google: abrir pantallas, navegar, llamar, tiempo, gasolineras, tráfico, «¿dónde he aparcado?», cambiar de usuario…
+- Charla local con personalidad propia (frases, chistes, curiosidades): no gasta datos.
+- Solo usa Internet si se le pide («pregúntale a Google/Gemini»): Gemini y SerpApi con las claves del usuario, o Wikipedia sin clave.
+- Voz local del sistema por defecto; opcionalmente Google Cloud TTS con tope mensual.
+- «Cállate» lo silencia 30 minutos; los avisos de seguridad siguen sonando.
 
-1. Abre la carpeta en **Android Studio** (Ladybug o posterior). Descargará el SDK 34 y las dependencias.
-2. Conecta la radio por USB o ADB por Wi‑Fi (Ajustes → Opciones de desarrollador; en TopWay suele estar tras una contraseña de fábrica).
-3. `Run ▶` o `./gradlew installDebug`.
-   Para el coche, mejor la versión no depurable (`./gradlew assembleRelease`, queda en `app/build/outputs/apk/release/`): va más fluida y lleva la misma firma, así que se instala encima de la de depuración.
-4. Pulsa Inicio y elige **Cockpit F30** como lanzador si quieres que sea la pantalla principal.
+**Conducción y navegación**
+- Datos de viaje, resumen al aparcar (con QR para compartir la ubicación), rendimiento (fuerzas G, potencia estimada), ritmo y lectura de la carretera (pendiente, viento).
+- Radares y avisos de ruta, curvas y pendientes por delante (OpenStreetMap), km que quedan según Maps, tráfico de la DGT, modo túnel con posición estimada, llegada a casa.
 
-## Primeros pasos en el coche
+**Más pantallas**
+- Tiempo (actual, por horas, por tramos, viento náutico, tiempo en destino) · Gasolineras con precios oficiales · Turismo cercano · Radio por Internet (baja el volumen cuando habla Maps o el asistente) · Teléfono · Apps en grupos reordenables.
+- Mantenimiento e ITV: aceite, filtro de combustible, ITV, revisión y neumáticos.
+- Conexiones: Wi-Fi, Bluetooth de la radio, SIM 4G y GPS.
 
-1. Abre **Diagnóstico** y elige *Demo* para comprobar la interfaz y que la ruleta mueve el foco.
-2. Gira y pulsa el iDrive y mira la lista de *Eventos de entrada*. Si la ruleta no mueve el foco, ahí verás qué manda (código de tecla, fuente, eje) para ajustar `input/IDriveInput.kt`.
-   Si algún botón del iDrive manda una tecla rara, en *Ruleta iDrive: enseñar botones* toca la función (Abajo, OK, Atrás…) y pulsa ese botón: queda guardado y no hace falta recompilar.
-3. En *Puerto serie*, «Probar todos los puertos» intenta abrir cada `/dev/tty*` y escucha 2 s: dice si hay permiso y cuántos bytes llegan. En *Bytes en crudo* sale todo lo que se lee, aunque no sean tramas Raise.
-4. En *Apps del CAN / MCU*, «Buscar apps del coche» lista las apps del fabricante (canbus, MCU…) y las acciones de broadcast que declaran; «Escuchar sus broadcasts» apunta los que lleguen al abrir una puerta o arrancar.
-5. «Compartir informe» o «Guardar informe en Descargas» junta todo en un .txt.
-3. Elige *Serie* y prueba cada puerto `ttyMT*`. Si sale `rw` en el puerto y aparecen tramas `2E …` al arrancar, acelerar o abrir puertas, el formato coincide. Anota qué bytes cambian y corrige `vehicle/raise/RaiseBmwDecoder.kt`.
+**Usuarios**
+- Un perfil por cada llave del coche (se reconoce por las tramas CAN). Una llave desconocida abre el diálogo «Llave nueva».
+- El rol de propietario (con PIN) da acceso a Diagnóstico y al modo demo. Cada usuario tiene sus preferencias.
 
-## Correcciones a las pistas de partida
+**Ajustes, Diagnóstico y demo**
+- Estilo visual **Athoox** (metal y cristal) o **iDrive Lux**; modos de color Normal / Sport / Night; día y noche automáticos según el sol; brillo, nivel nocturno y contraste de la app; voz; «Aligerar la radio».
+- Diagnóstico: datos del coche y tramas CAN, llave, botón de voz, fluidez (FPS), vídeo, último cierre inesperado, latencias del asistente e informe para compartir.
+- Demo: recorrido guiado por Madrid, con grabación de pantalla opcional.
 
-- **El permiso `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` no excluye la app por sí solo**: solo permite mostrar el diálogo, y el usuario tiene que aceptarlo. La app lo hace.
-- **La ruleta como `SOURCE_ROTARY_ENCODER` usa `AXIS_SCROLL`, no `AXIS_VSCROLL`**. `AXIS_VSCROLL` es la rueda de ratón. La app atiende ambos, más TAB y DPAD.
-- **El parser de ejemplo leía posiciones fijas sin comprobar longitud ni checksum.** Aquí se usa el formato que Raise usa en otros modelos (`2E | tipo | longitud | datos | checksum`, checksum = suma de tipo+longitud+datos XOR 0xFF) y se descartan las tramas inválidas. Las posiciones del ejemplo (RPM en datos[1..2], velocidad en datos[3], puertas en datos[1]) se han mantenido, pero **no están verificadas**.
+---
 
-## Limitaciones y dudas abiertas
+## Hardware
 
-- **Acceso a `/dev/ttyMT*`**: una app normal casi nunca puede abrirlo (permisos y SELinux). Probablemente haga falta root o instalarla como app de sistema.
-- **Conflicto con `McuService`**: si el servicio de TopWay ya tiene abierto el puerto, leer a la vez reparte los bytes entre los dos y ambos verán tramas rotas. La lectura serie sirve para investigar; para uso diario la vía buena es la API de TopWay.
-- **API de TopWay (`McuService`)**: no es pública y no está implementada todavía. Siguiente paso: con ADB, `adb shell service list | grep -i mcu`, `adb shell dumpsys activity services | grep -i mcu` y extraer los APK del sistema que la usan para ver sus métodos o broadcasts. Con eso se añade una cuarta fuente sin tocar la interfaz.
-- **Baudios**: 38400 es el valor habitual de Raise, sin confirmar. Se fijan con `stty`, que necesita root.
-- **Logos y tipografía**: no se incluyen el logotipo ni la fuente oficial de BMW (marcas registradas); la estética es una inspiración con colores y franjas M.
+| | |
+|---|---|
+| Radio | Wondefoo ZQ9109 · MediaTek Helio P22 (MT6762) · GPU PowerVR GE8320 · 8 GB RAM |
+| Android | Se anuncia como «Android 13», pero es **API 29 (Android 10)**: todo el código debe funcionar en API 29 |
+| Pantalla | 1920×720, densidad 2,0 → **960×360 dp** |
+| Coche | BMW F30 diésel, depósito de 57 l, manual de 6 marchas |
+| CAN | Decodificador Raise, leído a través del servicio del fabricante (`android.car.server`) |
 
-## Estructura
+**Datos del coche disponibles** (trama → dato): `0x12` contacto, cierre centralizado, freno de mano, litros de combustible, cinturón, gong · `0x16` velocidad y rpm (la app los pide cada 500 ms) · `0x20–0x22` botones del volante · `0x43–0x47` identificación de la llave.
+
+**No disponibles** con este decodificador: puertas, presión de neumáticos, temperatura de aceite, modo de conducción y consumo instantáneo. El puerto serie necesita root.
+
+---
+
+## Compilar
+
+Requisitos: **Android Studio** con **JDK 21** (el JBR 25 que trae Studio no funciona con Gradle 8.10.2), SDK 34.
+
+| | |
+|---|---|
+| Lenguaje | Kotlin 2.0.21, Java 17 |
+| Build | AGP 8.7, Gradle 8.10.2 |
+| SDK | min 26 · target 34 · compile 34 |
+| Librerías | Compose (BOM 2024.09.03), Media3/ExoPlayer 1.4.1, Vosk 0.3.47 + JNA, ZXing core, profileinstaller |
+
+```bash
+./gradlew assembleDebug        # depuración (incluye x86_64 para el emulador)
+./gradlew assembleRelease      # para la radio: R8, sin depurar, firmada
+./gradlew testDebugUnitTest    # tests unitarios (JVM + Robolectric)
+```
+
+La APK de release queda en `app/build/outputs/apk/release/`.
+
+### Firma
+
+Las APK que se instalan en la radio se firman con una clave propia:
 
 ```
-app/src/main/java/com/cockpitf30/
-├── CockpitApp.kt                 canal de notificación
-├── service/VehicleService.kt     servicio en primer plano, elige la fuente
-├── service/BootReceiver.kt       arranque automático
-├── vehicle/VehicleRepository.kt  estado compartido servicio ↔ interfaz
-├── vehicle/raise/                tramas Raise y su traducción  ← ajustar con datos reales
-├── vehicle/source/               Serie, CarProperty, Demo
-├── input/IDriveInput.kt          mapeo de ruleta/teclas        ← ajustar con Diagnóstico
-├── system/                       ajustes y optimización de batería
-└── ui/                           Compose: tema, relojes, pantallas
+keystore/release.keystore
+keystore/release.properties   # storePassword, keyAlias, keyPassword
 ```
 
-Tests: `./gradlew test` (decodificador Raise).
+Estos ficheros **no están en el repositorio** (`.gitignore`) y hay que copiarlos a mano. Si faltan, la release se firma con la clave de depuración y Play Protect bloquea la instalación. La clave de depuración (`keystore/debug.keystore`) sí está en el repo, para que todas las APK de depuración se instalen unas encima de otras.
+
+### Notas del entorno
+
+- **Antivirus que inspecciona HTTPS** (p. ej. Avast): configura el almacén de certificados en el `gradle.properties` de tu usuario (`~/.gradle/`), nunca en el del repo.
+- **Emulador**: un AVD de 1920×720 en horizontal y densidad mdpi reproduce la pantalla de la radio.
+- **Maven Central con error 429** (p. ej. en la nube): usar un mirror con un *init script* de Gradle que redirija `repo.maven.apache.org`, aplicado en `beforeSettings` para que afecte también a los plugins.
+
+---
+
+## Instalar en la radio
+
+1. Activa las opciones de desarrollador de la radio y conecta por USB o ADB por Wi-Fi, o copia la APK con un pendrive.
+2. Instala la APK de release.
+3. Pulsa Inicio y elige **Athoox** como lanzador.
+4. Acepta los permisos: micrófono, ubicación, contactos y teléfono, superposición (para el mini cockpit), modificar ajustes (brillo) y excluir la app de la optimización de batería.
+5. En Diagnóstico › Botón de voz, pulsa el botón de voz del volante para que la app lo aprenda.
+
+---
+
+## Estructura del código
+
+Unas 36 000 líneas de Kotlin en `app/src/main/java/com/cockpitf30/`:
+
+```
+CockpitApp.kt     arranque de la app
+service/          VehicleService (servicio en primer plano que sigue leyendo el coche con Maps delante),
+                  arranque automático, grabación de la demo
+vehicle/          estado del coche, fuentes (CAN de la radio, demo), tramas Raise, marcha estimada,
+                  consejo de cambio, autonomía, viajes, telemetría, mantenimiento
+assistant/        asistente de voz: activación (Vosk), órdenes, conversación local, personalidad,
+                  copiloto, resumen al arrancar, voz (TTS local / Cloud TTS), respuestas web
+nav/              ruta y GPS, radares, avisos, carretera por delante, progreso hacia el destino,
+                  aparcamiento, tráfico DGT, puntos de interés, teselas del mapa
+drive/            análisis de la conducción, sensación de carretera, ritmo, túneles
+radio/            radio por Internet (Media3) y bajada de volumen para la voz
+weather/ fuel/    tiempo (Open-Meteo) y gasolineras (precios del Ministerio)
+system/           ajustes, perfiles y llaves, conectividad, panel, aligerar la radio, registro de fallos
+overlay/          mini cockpit flotante
+input/            ruleta iDrive y teclas aprendibles
+ui/               MainActivity, tema, pantallas y componentes Compose (cuadro, barra lateral…)
+```
+
+- **Datos**: SharedPreferences `cockpit` (JSON) y ficheros internos (radares, puntos de interés, gasolineras, modelo de voz).
+- **Red**: `HttpURLConnection` + `org.json`. APIs gratuitas (Open-Meteo, OSM/Overpass, OSRM, Wikipedia, DGT, Ministerio, Esri) más las claves opcionales del usuario.
+- **Claves de API**: se guardan en Ajustes, en el dispositivo. Nunca en el repositorio.
+- **`tools/cuadro/`**: scripts de Python que generan las imágenes del marco del cuadro y sus medidas (`FrameImageData.kt`).
+
+Diseño: tokens y reglas en [`DESIGN.md`](DESIGN.md); visión del producto en [`PRODUCT.md`](PRODUCT.md).
+
+---
+
+## Diseño
+
+- Fuentes: **Saira** (cifras), **Inter** (textos), **Plus Jakarta Sans** (estilo Lux). Todas con licencia SIL OFL (`licenses/`, `docs/fonts/`).
+- Fondos carbón `#121316` / `#181A1F`, azul `#1C69D8`, cobre `#C0764A`, ámbar nocturno `#FF6B00`.
+- La GPU de la radio es débil: nada de desenfoques ni degradados de varias pasadas a pantalla completa, ni redibujar cada fotograma sin necesidad. Los vídeos van pre-renderizados con su fondo.
+- Texto de 15 sp como mínimo; si no cabe, encoge en vez de cortarse.
+
+---
+
+## Flujo de trabajo (Git Flow)
+
+- `main`: solo versiones publicadas, con tag `vX.Y.Z`.
+- `develop`: integración.
+- `feature/<nombre-corto>`: cada trabajo sale de `develop` y vuelve por PR a `develop`.
+- Versiones: `versionName` 1.0.N y `versionCode` +1 en cada APK entregada. Commits con título «v1.0.N: …».
