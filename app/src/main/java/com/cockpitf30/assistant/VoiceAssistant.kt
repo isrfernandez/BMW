@@ -1407,6 +1407,8 @@ object VoiceAssistant {
         _state.update { it.copy(heard = text, followUp = false, paused = false) }
         if (command == Command.Cancel || command == Command.Quiet || command == Command.No || command is Command.Shutdown) hush("«$text»")
         lastActivityAt = now
+        // 1.0.105: charla con Gemini (sigue el hilo), en vez de una frase hecha.
+        if (ChatBrain.wants(command, words, inFollowUp) && chatWithGemini(text, command, now, listen)) return
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
         val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
         var reply = perform(command, now)
@@ -1441,6 +1443,38 @@ object VoiceAssistant {
             asked -> maxOf(followMs(), ASKED_MS)
             else -> followMs()
         })
+    }
+
+    /**
+     * Contesta [text] con Gemini, con la personalidad de Athoox y las últimas frases de la conversación.
+     * false (y se contesta como siempre) si no hay clave o conexión. Si Gemini no llega a tiempo, la
+     * frase hecha de siempre. Si mientras tanto has dado otra orden o la has mandado callar, no dice nada.
+     */
+    private fun chatWithGemini(text: String, command: Command, now: Long, listen: Boolean): Boolean {
+        val st = settings()
+        val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return false
+        if (!online()) return false
+        val seq = hushSeq
+        val prompt = ChatBrain.prompt(text, conversation.recent(now), humor(), Personality.userName)
+        scope.launch {
+            val started = System.currentTimeMillis()
+            val answer = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel) }.getOrNull() }
+                ?.let(ChatBrain::tidy)?.takeIf { it.isNotBlank() }
+            logState("charla con Gemini: " + if (answer != null) "en ${System.currentTimeMillis() - started} ms" else "sin respuesta (${WebAnswer.chatError ?: "?"}), frase hecha")
+            if (seq != hushSeq) return@launch
+            val phase = _state.value.phase
+            if (phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) { logState("charla descartada (ocupado: $phase)"); return@launch }
+            val reply = answer ?: perform(command, System.currentTimeMillis())
+            conversation.record(text, command, reply, System.currentTimeMillis())
+            saveRecent()
+            val asked = conversation.pending != null || reply.trimEnd().endsWith("?")
+            say(reply, listenAfter = when {
+                !listen || !settings().assistantFollowUp -> 0L
+                asked -> maxOf(followMs(), ASKED_MS)
+                else -> followMs()
+            })
+        }
+        return true
     }
 
     /** Órdenes que hacen algo (abrir, poner un modo, la radio…): llevan «Entendido, Capi» delante. */
@@ -1549,13 +1583,14 @@ object VoiceAssistant {
      * En la escucha seguida las frases que no son preguntas siguen siendo charla (o se ignoran si son ruido).
      */
     internal fun webRoute(c: Command, text: String, inFollowUp: Boolean): Command {
-        if (c is Command.InfoAbout) return Command.AskGoogle(c.topic)
+        // Con la frase entera («dame información sobre el monte Athos»): Gemini la entiende mejor que solo el tema.
+        if (c is Command.InfoAbout) return Command.AskGoogle(text.trim())
         if (c !is Command.Unknown) return c
         if (com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text) != null) return c
         val words = VoiceCommands.normalize(text).split(' ').count { it.isNotBlank() }
         if (words >= 3 && VoiceCommands.isRealQuestion(text)) return Command.AskGoogle(text.trim())
-        val st = settings()
-        if (!inFollowUp && words >= 4 && useGoogle() && (st.assistantAnswerKey ?: st.assistantCloudKey) != null && online()) return Command.AskGoogle(text.trim())
+        // 1.0.105: lo demás que no se entiende ya no va a la búsqueda («Se lo pregunto a Gemini: …»):
+        // si es largo lo contesta la charla con Gemini (ver [chatWithGemini]).
         return c
     }
 

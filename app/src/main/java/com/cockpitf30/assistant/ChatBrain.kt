@@ -1,0 +1,63 @@
+package com.cockpitf30.assistant
+
+import java.time.LocalTime
+
+/**
+ * 1.0.105: la charla con Gemini. Lo que no es una orden ni una pregunta para buscar («estoy cansado
+ * de conducir», «¿qué te parece el tiempo que hace?», lo que contestas dentro de una conversación)
+ * antes recibía una frase hecha que no seguía el hilo. Ahora se le pasa a Gemini con la personalidad
+ * de Athoox y las últimas frases de la conversación, para que conteste como un copiloto de verdad.
+ *
+ * Aquí solo se decide qué va a la charla y se escribe la petición (puro, con tests); la llamada es
+ * [WebAnswer.chat]. Sin clave, sin conexión o si tarda, se usa la frase hecha de siempre.
+ */
+object ChatBrain {
+    /**
+     * Charla con respuesta propia que se quedan como están: tienen su lógica (adivinanzas, chistes,
+     * ofrecimientos con «¿te busco una gasolinera?») o son la personalidad fija de Athoox (las leyes).
+     */
+    private val KEEP_CANNED = setOf(
+        "fact", "saying", "riddle", "question", "joke", "tired", "bored", "talkative", "chatty",
+        "sad", "angry", "stressed", "traffic", "lonely", "happy", "aboutme", "story",
+    )
+
+    /** ¿Lo contesta Gemini? [words]: palabras de lo oído; [inFollowUp]: dentro de una conversación. */
+    fun wants(c: Command, words: Int, inFollowUp: Boolean): Boolean = when (c) {
+        is Command.Chat -> !c.key.startsWith("law.") && c.key !in KEEP_CANNED
+        // Fuera de una conversación, lo corto y sin sentido sigue siendo «no te he entendido».
+        is Command.Unknown -> if (inFollowUp) words >= 3 else words >= 4
+        else -> false
+    }
+
+    /** Una frase de la conversación: lo que dijo el conductor (null si habló Athoox solo) y la respuesta. */
+    data class Turn(val heard: String?, val reply: String)
+
+    fun prompt(heard: String, history: List<Turn>, humor: Int, name: String?, now: LocalTime = LocalTime.now()): String {
+        val sb = StringBuilder()
+        sb.append("Eres Athoox, el copiloto de voz del coche del conductor (un BMW Serie 3). ")
+        sb.append("Hablas en español de España, de tú, cercano y natural, como un buen copiloto con personalidad propia, al estilo de TARS en Interstellar. ")
+        sb.append("Tu nivel de humor está al ${humor.coerceIn(0, 100)} por ciento: con 0 eres serio y escueto; con 100, bromista e irónico, sin pasarte nunca. ")
+        sb.append("Lo que contestes se va a leer en voz alta mientras conduce: una o dos frases cortas, como mucho 35 palabras, sin listas, sin emojis, sin asteriscos y sin enlaces. ")
+        sb.append("Sigue el hilo de la conversación y no repitas lo que ya has dicho. A veces, si encaja, termina con una pregunta corta para seguir charlando, pero no siempre. ")
+        sb.append("No inventes datos del coche, del tráfico, de la ruta ni del tiempo; si te piden hacer algo que no puedes, dilo con naturalidad y sigue la charla. ")
+        if (!name.isNullOrBlank()) sb.append("El conductor se llama $name; usa su nombre solo de vez en cuando. ")
+        sb.append("Son las %02d:%02d.\n\n".format(now.hour, now.minute))
+        val recent = history.takeLast(MAX_TURNS)
+        if (recent.isNotEmpty()) {
+            sb.append("Conversación reciente:\n")
+            for (t in recent) {
+                t.heard?.takeIf { it.isNotBlank() }?.let { sb.append("Conductor: ").append(it.trim()).append('\n') }
+                sb.append("Athoox: ").append(t.reply.trim().take(300)).append('\n')
+            }
+        }
+        sb.append("Conductor: ").append(heard.trim()).append("\nAthoox:")
+        return sb.toString()
+    }
+
+    /** Lo que devuelve Gemini a veces lleva el «Athoox:» delante o comillas: fuera. */
+    fun tidy(text: String): String = text.trim()
+        .removePrefix("Athoox:").trim()
+        .trim('"', '«', '»', ' ')
+
+    private const val MAX_TURNS = 6
+}

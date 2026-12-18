@@ -99,6 +99,7 @@ object WebAnswer {
     private fun groundings(m: String) = if ((noGroundingUntil[m] ?: 0L) > System.currentTimeMillis()) listOf(false) else listOf(true, false)
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
     private const val GEMINI_DEADLINE_MS = 15_000L
+    private const val CHAT_DEADLINE_MS = 6_000L
     private const val MAX_CALLS = 3
     /** Espera de una llamada: así, si una se cuelga, aún queda tiempo para otra más ligera (sin búsqueda). */
     private const val CALL_READ_MS = 8_000
@@ -289,13 +290,43 @@ object WebAnswer {
 
     private class Result(val code: Int, val text: String?, val error: String?)
 
-    private fun call(model: String, key: String, q: String, grounded: Boolean, think: Think, raw: Boolean = false, readMs: Int = CALL_READ_MS): Result {
+    /** Último fallo de la charla con Gemini (Diagnóstico). */
+    @Volatile var chatError: String? = null
+
+    /**
+     * 1.0.105: charla (no búsqueda): [prompt] ya lleva la personalidad y la conversación. Sin búsqueda
+     * de Google y pensando lo mínimo, para que conteste en 1–3 s; null si no llega antes de [deadlineMs].
+     */
+    fun chat(prompt: String, key: String, model: String = DEFAULT_MODEL, deadlineMs: Long = CHAT_DEADLINE_MS): String? {
+        val until = System.currentTimeMillis() + deadlineMs
+        var spent = 0
+        for (m in models(model, key)) {
+            if (m in gone) continue
+            for (think in thinkModes(m)) {
+                val left = until - System.currentTimeMillis()
+                if (left < 1_200 || spent >= 2) return null
+                val r = runCatching { call(m, key, prompt, grounded = false, think = think, raw = true, readMs = left.toInt(), temperature = 0.8) }.getOrElse {
+                    Result(if (it is java.net.SocketTimeoutException) TIMEOUT else 0, null, it.message)
+                }
+                if (r.code != 400 && r.code != 404) spent++
+                if (r.text != null) { chatError = null; return clean(r.text) }
+                chatError = (if (r.code == TIMEOUT) "sin respuesta a tiempo" else "HTTP ${r.code}") + " ($m)${r.error?.let { ": ${it.take(160)}" } ?: ""}"
+                if (r.code == 400 && think != Think.DEFAULT) { refuse(m, think); continue }
+                if (r.code == 404) gone += m
+                break
+            }
+        }
+        return null
+    }
+
+    private fun call(model: String, key: String, q: String, grounded: Boolean, think: Think, raw: Boolean = false, readMs: Int = CALL_READ_MS, temperature: Double = 0.3): Result {
         val body = JSONObject().apply {
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", if (raw) q else prompt(q))))))
             if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.3)
-                put("maxOutputTokens", 400)
+                put("temperature", temperature)
+                // 1.0.105: 400 se quedaba corto con algunos modelos (el «pensar» también gasta) y la respuesta llegaba vacía.
+                put("maxOutputTokens", 1024)
                 when (think) {
                     Think.MINIMAL -> put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
                     Think.LOW -> put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
