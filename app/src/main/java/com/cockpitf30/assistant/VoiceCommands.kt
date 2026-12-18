@@ -416,11 +416,9 @@ object VoiceCommands {
             val q = after.ifEmpty { before.takeIf { it.split(' ').size >= 2 }.orEmpty() }
             return Command.AskGoogle(q.ifEmpty { null })
         }
-        // «Información del Everest», «háblame de Cervantes», «qué sabes de la Alhambra»: buscarlo (no «háblame de eso»).
-        Regex("^(?:dame |busca |buscame )?(?:informacion|info|datos) (?:de|del|sobre|acerca de) (.+)$|^(?:hablame|cuentame|que sabes|sabes algo) (?:de|del|sobre|acerca de) (.+)$")
-            .find(t)?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).trim() }
-            ?.takeIf { it.isNotBlank() && it.split(' ').first() !in setOf("eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "viaje", "la ruta", "el coche") && it !in setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui") }
-            ?.let { return Command.InfoAbout(it) }
+        // «Información del Everest», «háblame acerca del Everest», «qué sabes de la Alhambra»: buscarlo (no «háblame de eso»).
+        // Si el tema es por sí mismo una orden («dime algo del tiempo de mañana», «háblame de música»), manda la orden.
+        infoTopic(t)?.takeIf { parse(it) is Command.Unknown }?.let { return Command.InfoAbout(it) }
         // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».
         if (com.cockpitf30.nav.TrafficInfo.roadQuestion(t) != null) return Command.AskGoogle(t)
         // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
@@ -731,6 +729,30 @@ object VoiceCommands {
         "me", "mi", "mis", "nos", "nuestro", "nuestra", "tengo", "llevo", "voy", "vamos", "estoy", "estamos", "queda", "quedan",
         "tu", "tus", "te", "eres", "estas", "tienes", "puedes", "contigo", "conmigo", "athoox", "atox", "aqui",
     )
+
+    /**
+     * 1.0.100: «háblame acerca del Everest» no se entendía (solo valía «acerca de», no «acerca del») y
+     * acababa en «no te he oído bien». Ahora valen «de / del / sobre / acerca de / acerca del», con
+     * «un poco», «algo», «más» en medio y la cortesía delante («oye», «puedes»…).
+     */
+    private val INFO_ABOUT = Regex(
+        "^(?:(?:oye|por favor|athoox|atox|puedes|podrias|me puedes|me podrias) )*" +
+            "(?:(?:dame|busca|buscame|quiero|necesito) )?(?:mas )?(?:informacion|info|datos) (?:acerca del|acerca de|sobre|del|de) (.+)$" +
+            "|^(?:(?:oye|por favor|athoox|atox) )*(?:hablame|hablanos|cuentame|cuentanos|dime|explicame|que sabes|sabes algo|que me puedes contar|que me cuentas|puedes hablarme|me puedes hablar|me hablas|me cuentas)" +
+            "(?: (?:un poco|algo|cosas|mas|lo que sepas))? (?:de la historia del|de la historia de|acerca del|acerca de|sobre|del|de) (.+)$"
+    )
+    private val INFO_NOT_FIRST = setOf("que", "donde", "como", "cuanto", "cuando", "quien", "eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "mis", "tu", "tus", "vosotros", "nosotros", "viaje")
+    private val INFO_NOT_TOPIC = setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui", "la zona", "esta zona", "este sitio", "este lugar",
+        "el sitio", "alrededor", "los alrededores", "por aqui", "lo que hay", "la carretera")
+
+    /** El tema de «háblame de X», «información sobre X»… o null si no es eso (o es sobre él, el coche o la zona). */
+    fun infoTopic(text: String): String? {
+        val t = normalize(text)
+        val m = INFO_ABOUT.find(t) ?: return null
+        val topic = m.groupValues[1].ifBlank { m.groupValues[2] }.trim()
+        if (topic.isBlank() || topic.split(' ').first() in INFO_NOT_FIRST || topic in INFO_NOT_TOPIC) return null
+        return topic
+    }
 
     fun isRealQuestion(text: String): Boolean =
         REAL_QUESTION.containsMatchIn(normalize(text))

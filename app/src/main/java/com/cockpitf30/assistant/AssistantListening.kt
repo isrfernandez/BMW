@@ -276,6 +276,9 @@ internal suspend fun VoiceAssistant.listen(m: Model, onAudio: () -> Unit) {
                         utteranceAt = now
                         if (listenUntil > 0) listenUntil = maxOf(listenUntil, now + END_SILENCE_UNSURE_MS + 1_000)
                     } else if (wakeAccepted(json, clean, settings().wakeSensitivity)) {
+                        // ¿Ha seguido hablando tras «Hola Athoox» sin esperar al pitido? (palabras [unk] detrás del nombre)
+                        val trailing = text.substringAfterLast(clean.substringAfterLast(' '), "")
+                        spokeAfterWake = trailing.split(' ').count { it == "[unk]" } >= 2
                         withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
                     }
                 }

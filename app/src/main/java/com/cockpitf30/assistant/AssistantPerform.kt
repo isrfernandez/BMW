@@ -115,7 +115,7 @@ internal fun VoiceAssistant.perform(c: Command, now: Long = System.currentTimeMi
         if (com.cockpitf30.nav.MapsGuidanceState.current.value != null) "Cierro la navegación" else "Cierro el mapa"
     }
     is Command.AskGoogle -> askWeb(c.query)
-    is Command.InfoAbout -> offerSearch(c.topic, now)
+    is Command.InfoAbout -> askWeb(c.topic)
     is Command.RadioPlay -> {
         com.cockpitf30.radio.Radio.init(app)
         open(Screen.RADIO)
@@ -226,7 +226,7 @@ internal fun VoiceAssistant.perform(c: Command, now: Long = System.currentTimeMi
         "Te abro los ajustes de ${c.section.title.lowercase()}."
     }
     is Command.Unknown -> com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text)?.let { askTraffic(it) }
-        ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) offerSearch(c.text, now)
+        ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) askWeb(c.text)
         // En plena charla, una frase de verdad que no es una orden ni una pregunta no se recibe con
         // un «no te he entendido»: se comenta como si fuera parte de la conversación y se sigue hablando.
         else if (replyingInFollowUp && c.text.trim().split(Regex("\\s+")).size >= 3) Personality.chat("chat.answer", humor())

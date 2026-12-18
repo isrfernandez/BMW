@@ -394,15 +394,6 @@ internal fun VoiceAssistant.askTraffic(road: String): String {
     return "Miro la DGT en la $road."
 }
 
-/**
- * Algo que no sabe de memoria: no gasta búsquedas por su cuenta, pregunta antes «¿se lo pregunto a
- * Google?» y con un «sí» lo busca.
- */
-internal fun VoiceAssistant.offerSearch(query: String, now: Long): String {
-    conversation.ask(Pending.Confirm(Command.AskGoogle(query)), now)
-    return Personality.line("unknown.question")
-}
-
 private fun VoiceAssistant.canOpenGoogleAssistant(query: String?): Boolean = googleIntent(query) != null
 
 /** Abre la app de Google con la pregunta, o el asistente de Google si no hay pregunta. */

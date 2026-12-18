@@ -78,15 +78,32 @@ object WebAnswer {
             .thenBy { "preview" in it.first }.thenBy { it.first.length })
             .map { it.first }.distinct()
     }
-    /** Modelos que no admiten thinkingBudget (400): se les llama directamente sin él. */
-    private val noBudget = java.util.Collections.synchronizedSet(HashSet<String>())
-    private fun budgets(m: String) = if (m in noBudget) listOf(false) else listOf(true, false)
+    /**
+     * Cómo pedirle que piense poco (contestar rápido). 1.0.100: los Gemini 3.x no admiten `thinkingBudget: 0`
+     * (dan 400) y antes se repetía SIN límite: pensando a fondo y con búsqueda pasaba de los 12 s y acababa en
+     * «HTTP 0: timeout». Ahora a los 3.x (y los «latest», que pueden serlo) se les pide `thinkingLevel`
+     * mínimo o bajo; a los 2.x, presupuesto 0. Lo que un modelo rechaza se apunta y no se vuelve a probar.
+     */
+    internal enum class Think { MINIMAL, LOW, BUDGET0, DEFAULT }
+    private val refused = java.util.concurrent.ConcurrentHashMap<String, MutableSet<Think>>()
+    internal fun thinkModes(m: String): List<Think> {
+        val major = Regex("^gemini-(\\d+)").find(m)?.groupValues?.get(1)?.toIntOrNull()
+        val base = if (major == null || major >= 3) listOf(Think.MINIMAL, Think.LOW, Think.BUDGET0, Think.DEFAULT)
+            else listOf(Think.BUDGET0, Think.DEFAULT)
+        val no = refused[m].orEmpty()
+        return base.filter { it !in no }.ifEmpty { listOf(Think.DEFAULT) }
+    }
+    private fun refuse(m: String, t: Think) { if (t != Think.DEFAULT) refused.getOrPut(m) { java.util.Collections.synchronizedSet(HashSet()) }.add(t) }
     /** Modelos cuyo cupo de búsqueda de Google se agotó: una hora sin búsqueda, directos. */
     private val noGroundingUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun groundings(m: String) = if ((noGroundingUntil[m] ?: 0L) > System.currentTimeMillis()) listOf(false) else listOf(true, false)
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
-    private const val GEMINI_DEADLINE_MS = 14_000L
+    private const val GEMINI_DEADLINE_MS = 15_000L
     private const val MAX_CALLS = 3
+    /** Espera de una llamada: así, si una se cuelga, aún queda tiempo para otra más ligera (sin búsqueda). */
+    private const val CALL_READ_MS = 8_000
+    /** Código interno de «no ha contestado a tiempo» (HttpURLConnection no tiene código). */
+    private const val TIMEOUT = -1
 
 
     /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
@@ -198,9 +215,9 @@ object WebAnswer {
         val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
         for (m in models(model, key)) {
             if (m in gone) continue
-            for (thinkingOff in budgets(m)) {
-                val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
-                if (r.code == 400 && thinkingOff) noBudget += m
+            for (think in thinkModes(m)) {
+                val r = runCatching { call(m, key, text, grounded = false, think = think, raw = true) }.getOrNull() ?: continue
+                if (r.code == 400) refuse(m, think)
                 if (r.text != null) return clean(r.text)
                 if (r.code != 400) break
             }
@@ -236,15 +253,20 @@ object WebAnswer {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
-            for (grounded in groundings(m)) {
-                for (thinkingOff in budgets(m)) {
-                    if (System.currentTimeMillis() > until) return null
-                    // Cada llamada gasta cupo: como mucho 3 por pregunta (los 404 no cuentan, no gastan).
+            grounding@ for (grounded in groundings(m)) {
+                for (think in thinkModes(m)) {
+                    val left = until - System.currentTimeMillis()
+                    if (left < 2_500) return null
+                    // Cada llamada gasta cupo: como mucho 3 por pregunta (los 404 y 400 no cuentan, no gastan).
                     if (spent >= MAX_CALLS) return null
-                    val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
-                    if (r.code != 404) spent++
+                    val r = runCatching { call(m, key, q, grounded, think, readMs = minOf(CALL_READ_MS.toLong(), left).toInt()) }.getOrElse {
+                        Result(if (it is java.net.SocketTimeoutException) TIMEOUT else 0, null, if (it is java.net.SocketTimeoutException) "timeout" else it.message)
+                    }
+                    if (r.code != 404 && r.code != 400) spent++
                     if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
-                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
+                    lastError = (if (r.code == TIMEOUT) "sin respuesta a tiempo" else "HTTP ${r.code}") + " ($m${if (grounded) ", con búsqueda" else ""})${r.error?.let { ": ${it.take(220)}" } ?: ""}"
+                    // Se ha colgado: con búsqueda, el mismo modelo sin ella (mucho más rápido); sin ella, el siguiente modelo.
+                    if (r.code == TIMEOUT) { if (grounded) continue@grounding else continue@models }
                     // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
                     if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
                     // 429 con búsqueda: suele ser el cupo de «búsqueda de Google», aparte; se prueba el mismo modelo sin ella.
@@ -253,7 +275,7 @@ object WebAnswer {
                     if (r.code == 429 && ++quota429 >= 3) return null
                     if (busy(r.code)) continue@models
                     when (r.code) {
-                        400 -> if (thinkingOff) { noBudget += m; continue } else break   // no admite thinkingBudget
+                        400 -> if (think != Think.DEFAULT) { refuse(m, think); continue } else break   // no admite ese modo de pensar
                         401, 403 -> if (!grounded) return null else break  // clave sin permiso: sin búsqueda o nada
                         404 -> break
                         429 -> break
@@ -267,18 +289,23 @@ object WebAnswer {
 
     private class Result(val code: Int, val text: String?, val error: String?)
 
-    private fun call(model: String, key: String, q: String, grounded: Boolean, thinkingOff: Boolean, raw: Boolean = false): Result {
+    private fun call(model: String, key: String, q: String, grounded: Boolean, think: Think, raw: Boolean = false, readMs: Int = CALL_READ_MS): Result {
         val body = JSONObject().apply {
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", if (raw) q else prompt(q))))))
             if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.3)
                 put("maxOutputTokens", 400)
-                if (thinkingOff) put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                when (think) {
+                    Think.MINIMAL -> put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+                    Think.LOW -> put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+                    Think.BUDGET0 -> put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    Think.DEFAULT -> Unit
+                }
             })
         }
         val c = URL("$ENDPOINT$model:generateContent").openConnection() as HttpURLConnection
-        c.connectTimeout = 6_000; c.readTimeout = 12_000
+        c.connectTimeout = 5_000; c.readTimeout = readMs
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -355,6 +382,7 @@ object WebAnswer {
     /** Quita el «qué es», «quién fue», «dime»… para buscar solo el tema. */
     fun topicOf(q: String): String {
         var t = q.lowercase().trim()
+        t = t.replace(Regex("""^(háblame|hablame|cuéntame|cuentame|dime|dame|información|informacion)( un poco| algo| más| mas)?( información| informacion)?\s+(de la historia de|acerca del|acerca de|sobre|del|de)\s+"""), "")
         val lead = Regex("""^(dime|sabes|me puedes decir|puedes decirme|busca|buscame|búscame|cuentame|cuéntame|explicame|explícame)\s+""")
         t = t.replace(lead, "")
         t = t.replace(Regex("""^(que|qué|quien|quién|quienes|quiénes|cual|cuál|cuales|cuáles|como|cómo|donde|dónde|cuando|cuándo|cuanto|cuánto|cuantos|cuántos)\s+(es|son|era|eran|fue|fueron|esta|está|están|estan|se|hay|mide|tiene|vive|nació|nacio|murió|murio)?\s*"""), "")

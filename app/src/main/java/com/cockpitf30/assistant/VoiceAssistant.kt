@@ -616,13 +616,28 @@ object VoiceAssistant {
         _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, reply = "No te he oído", replyAt = System.currentTimeMillis(), engine = null) }
     }
 
+    /** Tras «Hola Athoox» siguió hablando sin esperar al pitido: esa orden no se ha podido oír. */
+    @Volatile internal var spokeAfterWake = false
+
     /** «Hola Athos»: pitido y a escuchar la orden. */
     private fun wake() {
         if (demoHold) return
         ignoredInFollowUp = 0
+        val spoke = spokeAfterWake
+        spokeAfterWake = false
         // Las órdenes las entiende mucho mejor el reconocedor de Google (si la radio lo tiene); Vosk
         // solo escucha «Hola Athos» y las interrupciones.
-        if (useGoogle()) { listenWithGoogle(); return }
+        if (useGoogle()) {
+            listenWithGoogle()
+            // 1.0.100: lo dicho de un tirón tras el nombre no lo oye nadie (Vosk solo conoce «Hola Athoox» y
+            // Google aún no estaba abierto). Antes solo pitaba y a los 8 s «No te he oído»: ahora lo pide en pantalla.
+            if (spoke) {
+                logState("siguió hablando tras «Hola Athoox» sin esperar al pitido: se pide repetir")
+                val now = System.currentTimeMillis()
+                _state.update { it.copy(reply = "Dímelo otra vez, después del pitido", replyAt = now, replyUntil = now + 5_000) }
+            }
+            return
+        }
         followUp = false
         heardBeganAt = 0L
         listenUntil = System.currentTimeMillis() + LISTEN_MS
@@ -730,8 +745,9 @@ object VoiceAssistant {
         replyingInFollowUp = inFollowUp
         val now = System.currentTimeMillis()
         val waitingAnswer = conversation.pending != null
-        val command = conversation.resolve(text, now)
+        val command = webRoute(conversation.resolve(text, now), text, inFollowUp)
         Log.i(TAG, "«$text» -> $command")
+        logState("«${text.take(40)}» → ${command.javaClass.simpleName}")
         val words = VoiceCommands.normalize(text).split(' ').count { it.isNotBlank() }
         // En la escucha seguida se descarta lo suelto (ruido, la radio); una frase de verdad se contesta.
         // Lo oído justo después de hablar puede ser el final de su propia voz (en una tablet el altavoz
@@ -814,6 +830,24 @@ object VoiceAssistant {
             asked -> maxOf(followMs(), ASKED_MS)
             else -> followMs()
         })
+    }
+
+    /**
+     * 1.0.100: lo que no es una orden del coche pero sí una pregunta o una petición de información va
+     * directo a la web (Gemini, Google o Wikipedia), sin el «¿quieres que se lo pregunte a Google?» de
+     * antes, que obligaba a otro pitido y un «sí». Tras «Hola Athoox», una frase larga (4+ palabras) que no
+     * se entiende también se le pasa a Gemini si hay clave y conexión, en vez de «no te he oído bien».
+     * En la escucha seguida las frases que no son preguntas siguen siendo charla (o se ignoran si son ruido).
+     */
+    internal fun webRoute(c: Command, text: String, inFollowUp: Boolean): Command {
+        if (c is Command.InfoAbout) return Command.AskGoogle(c.topic)
+        if (c !is Command.Unknown) return c
+        if (com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text) != null) return c
+        val words = VoiceCommands.normalize(text).split(' ').count { it.isNotBlank() }
+        if (words >= 3 && VoiceCommands.isRealQuestion(text)) return Command.AskGoogle(text.trim())
+        val st = settings()
+        if (!inFollowUp && words >= 4 && useGoogle() && (st.assistantAnswerKey ?: st.assistantCloudKey) != null && online()) return Command.AskGoogle(text.trim())
+        return c
     }
 
     /** Ajustes › Usuarios: alguien ha pulsado «Borrar» en el Capi. */
@@ -1267,8 +1301,12 @@ object VoiceAssistant {
         unknownRun = if (now - unknownAt < 60_000L) unknownRun + 1 else 1
         unknownAt = now
         val r = kotlin.random.Random.nextDouble()
+        val words = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
         return when {
-            text.trim().split(' ').size <= 2 && unknownRun == 1 -> "unknown.short"
+            // 1.0.100: con el reconocedor de Google una frase de 4+ palabras se ha oído bien (sale escrita):
+            // decir «no te he oído bien» era mentira. Se dice que no sabe hacerlo y qué sí sabe.
+            words >= 4 && useGoogle() -> if (r < Personality.jokeChance(humor())) "unknown.funny" else "unknown"
+            words <= 2 && unknownRun == 1 -> "unknown.short"
             unknownRun == 1 && r < 0.65 -> "unknown.short"
             r < Personality.jokeChance(humor()) -> "unknown.funny"
             unknownRun >= 2 -> "unknown"
