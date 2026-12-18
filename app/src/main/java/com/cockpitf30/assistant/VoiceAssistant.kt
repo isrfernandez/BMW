@@ -122,47 +122,42 @@ data class AssistantState(
  *
  * Si no hay modelo (aún se descarga o no hay Internet), al tocar la tarjeta se usa el reconocedor de
  * Google si la radio lo tiene. «Pregunta a Google …» lleva la pregunta a la app de Google.
- *
- * Aquí quedan el estado y lo que se usa desde fuera; el resto va repartido, como extensiones del
- * objeto, en: `AssistantListening.kt` (micrófono, Vosk y Google), `AssistantPerform.kt` (ejecutar
- * órdenes), `AssistantAnswers.kt` (respuestas con datos), `AssistantUsers.kt`, `AssistantCopilot.kt` y
- * `AssistantSpeech.kt` (TTS y reproducción).
  */
 @SuppressLint("StaticFieldLeak") // Solo guarda el applicationContext.
 object VoiceAssistant {
-    internal const val TAG = "VoiceAssistant"
-    internal const val RATE = 16_000
+    private const val TAG = "VoiceAssistant"
+    private const val RATE = 16_000
     /** Tiempo para decir la orden después de «Hola Athos». */
-    internal const val LISTEN_MS = 7_000L
+    private const val LISTEN_MS = 7_000L
     /** Tras una pregunta suya, tiempo mínimo para contestar sin «Hola Athos». */
     private const val ASKED_MS = 8_000L
     /** Tras «espera» / «un momento», tiempo mínimo para seguir sin «Hola Athos». */
     private const val HOLD_MS = 8_000L
     /** Silencio tras la última palabra para dar la frase por terminada (Vosk corta en cada pausa). */
-    internal const val END_SILENCE_MS = 1_200L
+    private const val END_SILENCE_MS = 1_200L
     /** Tras «pausa», tiempo para decir «sigue» sin «Hola Athos». */
     private const val PAUSE_MS = 30_000L
     /** Silencio que basta tras una orden rápida («rendimiento», «radares»): ya no hay más que esperar. */
-    internal const val QUICK_SILENCE_MS = 450L
+    private const val QUICK_SILENCE_MS = 450L
     /** Lo que debe quedarse quieto el parcial de Google con una orden rápida para hacerle caso sin esperar al final. */
-    internal const val QUICK_STABLE_MS = 400L
+    private const val QUICK_STABLE_MS = 400L
     /** «Hola Athoox» quieto en el parcial este tiempo: se acepta sin esperar al fin de frase de Vosk. */
-    internal const val WAKE_EARLY_MS = 300L
+    private const val WAKE_EARLY_MS = 300L
     /** Tras abrir una pantalla por voz se sigue escuchando al menos esto (para ir a la siguiente). */
     private const val SCREEN_FOLLOW_MS = 8_000L
     /** Lo mismo cuando lo dicho hasta ahora todavía no se entiende (frase a medias). */
-    internal const val END_SILENCE_UNSURE_MS = 2_500L
+    private const val END_SILENCE_UNSURE_MS = 2_500L
     /** Al empezar a hablar no se atiende a interrupciones (aún se oye el final de lo que dijo el conductor). */
-    internal const val BARGE_GRACE_MS = 800L
+    private const val BARGE_GRACE_MS = 800L
     /** Voz por encima de la suya: cuánto más fuerte que sus sílabas fuertes y cuántos bloques seguidos. */
-    internal const val VOICE_OVER_RATIO = 1.9f
-    internal const val VOICE_OVER_BLOCKS = 3
-    internal const val VOICE_OVER_MIN_BLOCKS = 20
-    internal const val VOICE_OVER_GRACE_MS = 2_000L
+    private const val VOICE_OVER_RATIO = 1.9f
+    private const val VOICE_OVER_BLOCKS = 3
+    private const val VOICE_OVER_MIN_BLOCKS = 20
+    private const val VOICE_OVER_GRACE_MS = 2_000L
     /** Con el eco ya aprendido ([EchoRef]) se puede cortar casi desde el principio. */
-    internal const val VOICE_OVER_REF_GRACE_MS = 500L
+    private const val VOICE_OVER_REF_GRACE_MS = 500L
     /** Bloques de 100 ms que se guardan para no perder el principio de lo que dices al cortarla. */
-    internal const val PREROLL_BLOCKS = 6
+    private const val PREROLL_BLOCKS = 6
     /** Lo que oye en la escucha seguida y empezó antes de esto tras callarse puede ser su propio eco. */
     private const val ECHO_WINDOW_MS = 1_500L
     /** Lo que escucha tras callarse por una voz encima; si nadie dice nada, sigue. */
@@ -175,35 +170,35 @@ object VoiceAssistant {
      * escucha; lo dicho entra en la orden. Más exigente que el modo general para que su propia voz
      * no la corte.
      */
-    internal const val LONG_REPLY_CHARS = 180
+    private const val LONG_REPLY_CHARS = 180
     // 1.0.50: algo más fácil de cortar gritando (antes 2,6× y 4 bloques): si salta sin querer, como no
     // dices nada, sigue sola a los pocos segundos.
-    internal const val SHOUT_RATIO = 2.2f
-    internal const val SHOUT_BLOCKS = 3
+    private const val SHOUT_RATIO = 2.2f
+    private const val SHOUT_BLOCKS = 3
     /** Tiempo que debe mantenerse en el parcial una orden de interrupción para hacerle caso. */
-    internal const val BARGE_STABLE_MS = 700L
+    private const val BARGE_STABLE_MS = 700L
     /** Lo mismo para una orden de corte inconfundible («cancela», «detente»…), buscada en todo lo transcrito. */
-    internal const val STRONG_STABLE_MS = 200L
+    private const val STRONG_STABLE_MS = 200L
     /** Letras hacia atrás que pueden volver como eco (el eco llega con 1-3 s de retraso, ~14 letras/s). */
     private const val RECENT_ECHO_CHARS = 110
     /** Pausa entre frases de una explicación larga: sin su voz sonando se te oye limpio («para», «cancela»). */
-    internal const val GAP_MS = 650
+    private const val GAP_MS = 650
     /** En la pausa, voz por encima del ruido de fondo durante tantos bloques de 100 ms = le estás hablando. */
-    internal const val GAP_VOICE_BLOCKS = 3
+    private const val GAP_VOICE_BLOCKS = 3
     /** Confianza mínima de cada palabra de una interrupción (frase completa). */
-    internal const val BARGE_MIN_CONF = 0.85
+    private const val BARGE_MIN_CONF = 0.85
     /** Tras una pregunta del copiloto, algo más que tras una respuesta. */
-    internal const val COPILOT_EXTRA_MS = 2_000L
+    private const val COPILOT_EXTRA_MS = 2_000L
     /** Lo que espera un aviso a que acabe la frase en curso antes de darse por perdido. */
     private const val ANNOUNCE_WAIT_MS = 60_000L
     /** Tras una indicación de Maps, un respiro antes de hablar (Maps a veces encadena dos frases). */
     private const val MAPS_AFTER_MS = 1_200L
     /** Cola del altavoz tras el último audio (latencia de salida de la radio). */
-    internal const val TAIL_MS = 120L
+    private const val TAIL_MS = 120L
     /** Reintentos de Google en un mismo turno (fallos al abrirse, o ruido sin palabras). */
-    internal const val GOOGLE_RETRIES = 2
+    private const val GOOGLE_RETRIES = 2
 
-    internal val _humor = MutableStateFlow(Personality.DEFAULT_HUMOR)
+    private val _humor = MutableStateFlow(Personality.DEFAULT_HUMOR)
     /** Nivel de humor, 0..100 % (se guarda en Ajustes). */
     val humor: StateFlow<Int> = _humor.asStateFlow()
 
@@ -219,7 +214,7 @@ object VoiceAssistant {
         _humor.value = l
     }
 
-    internal val _state = MutableStateFlow(AssistantState())
+    private val _state = MutableStateFlow(AssistantState())
     val state: StateFlow<AssistantState> = _state.asStateFlow()
 
     /** Lo pone la pantalla principal: abre una pantalla de la app. */
@@ -227,8 +222,8 @@ object VoiceAssistant {
     /** Lo pone la actividad: pide el permiso de micrófono. */
     var permissionRequester: (() -> Unit)? = null
 
-    internal lateinit var app: Context
-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var app: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Respuesta que no debe callarse aunque hable Google Maps (radar, peligro). */
     @Volatile private var urgentReplyId: String? = null
@@ -251,7 +246,7 @@ object VoiceAssistant {
     /** ¿Ha sonado la voz de Maps desde [since]? */
     private fun mapsSpokeSince(since: Long): Boolean =
         com.cockpitf30.radio.NavDuck.guidance.value || mapsSpokeAt >= since || mapsQuietAt >= since
-    internal fun mapsTalking(afterMs: Long = MAPS_AFTER_MS): Boolean {
+    private fun mapsTalking(afterMs: Long = MAPS_AFTER_MS): Boolean {
         if (com.cockpitf30.radio.NavDuck.guidance.value) { mapsQuietAt = System.currentTimeMillis(); return true }
         return System.currentTimeMillis() - mapsQuietAt < afterMs
     }
@@ -284,15 +279,15 @@ object VoiceAssistant {
             if (seq == hushSeq && (_state.value.phase == AssistantPhase.WAITING || _state.value.phase == AssistantPhase.NO_MODEL)) say(rest)
         }
     }
-    internal var audioJob: Job? = null
+    private var audioJob: Job? = null
     private var installJob: Job? = null
-    @Volatile internal var model: Model? = null
+    @Volatile private var model: Model? = null
     private val modelLock = Any()
 
     /** El modelo de Vosk, cargándolo si aún no está (una sola vez aunque lo pidan dos a la vez). */
-    internal fun loadModel(): Model = model ?: synchronized(modelLock) {
+    private fun loadModel(): Model = model ?: synchronized(modelLock) {
         model ?: run {
-            org.vosk.LibVosk.setLogLevel(org.vosk.LogLevel.WARNINGS)
+            LibVosk.setLogLevel(LogLevel.WARNINGS)
             val t0 = System.currentTimeMillis()
             Model(VoiceModel.dir(app).absolutePath).also { model = it; logState("modelo de voz cargado en ${System.currentTimeMillis() - t0} ms") }
         }
@@ -304,7 +299,7 @@ object VoiceAssistant {
      */
     fun preloadModel(delayMs: Long = 0) {
         if (!::app.isInitialized) return
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             delay(delayMs)
             if (model != null || !settings().assistantEnabled || !hasMic() || !VoiceModel.isReady(app)) return@launch
             val th = Thread.currentThread()
@@ -315,49 +310,49 @@ object VoiceAssistant {
             }.onFailure { logState("precarga del modelo de voz: ${it.message ?: it.javaClass.simpleName}") }
         }
     }
-    internal var resumed = false
+    private var resumed = false
 
-    @Volatile internal var muted = false
+    @Volatile private var muted = false
     /** Lo que suena por el altavoz frente a lo que oye el micro: para poder cortarla hablando encima. */
-    internal val echoRef = EchoRef()
+    private val echoRef = EchoRef()
     /** Formato del audio de cada trozo que sintetiza el motor (para [echoRef]); 0 = no aprovechable. */
-    internal val synthRate = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val synthRate = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** Al cortarla por voz encima: meter en el reconocedor lo último que oyó (el principio de tu frase). */
-    @Volatile internal var feedPreroll = false
+    @Volatile private var feedPreroll = false
     /** Cuándo calló por última vez y cuándo empezó a oírse lo que se está escuchando (para el eco). */
     @Volatile private var lastSpeechEndAt = 0L
-    @Volatile internal var heardBeganAt = 0L
-    @Volatile internal var resetRecognizer = false
-    @Volatile internal var listenUntil = 0L
+    @Volatile private var heardBeganAt = 0L
+    @Volatile private var resetRecognizer = false
+    @Volatile private var listenUntil = 0L
 
     /** Memoria de la conversación en curso. */
-    internal val conversation = Conversation()
+    private val conversation = Conversation()
     /** Escuchando sin «Hola Athos» tras una respuesta. */
-    internal var followUp = false
+    private var followUp = false
     /** Abrir la escucha sin «Hola Athos» al terminar de hablar (y durante cuánto). */
-    internal var listenAfterReply = 0L
+    private var listenAfterReply = 0L
     /** Por dónde va hablando (carácter de la respuesta, lo dice el motor de voz). */
-    @Volatile internal var spokenPos = 0
+    @Volatile private var spokenPos = 0
     /** Lo que quedó por decir al interrumpirla con «pausa» o «espera» (para «sigue»). */
-    internal var pausedText: String? = null
-    internal var pausedAt = 0L
+    private var pausedText: String? = null
+    private var pausedAt = 0L
     /** Gasolineras de la última respuesta, de la más cercana a la más lejana. */
-    internal var nearStations: List<com.cockpitf30.fuel.NearStation> = emptyList()
+    private var nearStations: List<com.cockpitf30.fuel.NearStation> = emptyList()
 
     // Copiloto
-    internal var copilotJob: Job? = null
-    internal val copilotMemory = Copilot.Memory()
-    internal var lastActivityAt = 0L
-    internal var lastCopilotAt = 0L
-    internal var copilotSnoozeUntil = 0L
+    private var copilotJob: Job? = null
+    private val copilotMemory = Copilot.Memory()
+    private var lastActivityAt = 0L
+    private var lastCopilotAt = 0L
+    private var copilotSnoozeUntil = 0L
 
-    internal var tts: TextToSpeech? = null
-    internal var ttsReady = false
-    internal var google: SpeechRecognizer? = null
-    internal var unmuteJob: Job? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var google: SpeechRecognizer? = null
+    private var unmuteJob: Job? = null
     private var deferJob: Job? = null
 
-    internal fun settings() = AppSettings(app)
+    private fun settings() = AppSettings(app)
     private fun hasMic() = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     /** Solo para capturas de pantalla en tests. */
@@ -430,7 +425,7 @@ object VoiceAssistant {
     }
 
     /** Pone el asistente en el estado que toca según ajustes, permiso y modelo. */
-    internal fun refresh() {
+    private fun refresh() {
         if (!::app.isInitialized) return
         val phase = _state.value.phase
         when {
@@ -450,7 +445,7 @@ object VoiceAssistant {
         }
     }
 
-    internal fun set(phase: AssistantPhase) = _state.update { it.copy(phase = phase, level = if (phase == AssistantPhase.WAITING || phase == AssistantPhase.LISTENING) it.level else 0f) }
+    private fun set(phase: AssistantPhase) = _state.update { it.copy(phase = phase, level = if (phase == AssistantPhase.WAITING || phase == AssistantPhase.LISTENING) it.level else 0f) }
 
     private fun install() {
         if (installJob?.isActive == true) return
@@ -494,20 +489,324 @@ object VoiceAssistant {
         }
     }
 
-    internal var aecLogged = false
+    private fun startAudio(quiet: Boolean = false) {
+        if (demoHold) return
+        audioJob?.cancel()
+        // Al arrancar puede estar ya diciendo el briefing: no se pisa (se quitaba el texto antes de hablar).
+        if (!quiet && _state.value.phase != AssistantPhase.ANSWERING) set(AssistantPhase.LOADING)
+        audioJob = scope.launch(Dispatchers.IO) {
+            try {
+                val m = loadModel()
+                // Si el micrófono deja de dar audio (pasa en el emulador al hablar la voz), se vuelve a abrir.
+                var failures = 0
+                while (coroutineScopeActive()) {
+                    try {
+                        listen(m) { failures = 0 }
+                        break
+                    } catch (e: MicLost) {
+                        failures++
+                        Log.w(TAG, "Micrófono perdido (${e.message}); se reabre ($failures)")
+                        logState("micrófono: ${e.message}, se reabre ($failures)")
+                        _state.update { it.copy(error = "Micrófono reabierto $failures ${if (failures == 1) "vez" else "veces"}: ${e.message}") }
+                        if (failures > 40) throw e
+                        delay(if (failures <= 3) 300L else 500L * failures.coerceAtMost(6))
+                    }
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(TAG, "Vosk", e)
+                logState("Vosk parado: ${e.message ?: e.javaClass.simpleName}")
+                // Si está hablando, no se le quita la palabra: solo se apunta el fallo.
+                _state.update { if (it.phase == AssistantPhase.ANSWERING) it.copy(error = "Micrófono o modelo: ${e.message ?: e.javaClass.simpleName}")
+                    else it.copy(phase = AssistantPhase.NO_MODEL, error = "Micrófono o modelo: ${e.message ?: e.javaClass.simpleName}", level = 0f) }
+            }
+        }
+    }
+
+    private fun stopAudio() {
+        audioJob?.cancel()
+        audioJob = null
+    }
+
+    private var aecLogged = false
 
     /** El micrófono ha dejado de dar audio: hay que cerrarlo y abrirlo otra vez. */
-    internal class MicLost(msg: String) : Exception(msg)
+    private class MicLost(msg: String) : Exception(msg)
 
-    /** Último fallo atendiendo una orden, con hora y lo último oído (Diagnóstico). */
-    @Volatile var lastFailure: String? = null
-        internal set
+    @SuppressLint("MissingPermission") // Se comprueba en refresh().
+    private suspend fun listen(m: Model, onAudio: () -> Unit) {
+        val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        fun open(source: Int) = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, RATE))
+            .takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+        // VOICE_RECOGNITION quita el control automático de ganancia; si la radio no lo tiene, el micro normal.
+        val audio = open(MediaRecorder.AudioSource.VOICE_RECOGNITION) ?: open(MediaRecorder.AudioSource.MIC)
+            ?: throw MicLost("no se puede abrir el micrófono")
+        // Cancelador de eco del sistema, si lo hay: resta la voz del asistente para oír al conductor encima.
+        val echo = runCatching {
+            if (android.media.audiofx.AcousticEchoCanceler.isAvailable())
+                android.media.audiofx.AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true }
+            else null
+        }.getOrNull()
+        // Sin cancelador de eco en la radio, «callarse al hablarle encima» se oye a sí misma: queda en Diagnóstico.
+        if (!aecLogged) { aecLogged = true; logState("cancelador de eco del sistema: " + if (echo?.enabled == true) "sí" else "no (la voz encima se confunde con su eco)") }
+        // Dos reconocedores: uno restringido a la frase de activación (mucho más fiable que buscarla en
+        // texto libre, porque el modelo no conoce «BMW») y otro libre para la orden.
+        val wakeRec = Recognizer(m, RATE.toFloat(), VoiceCommands.WAKE_GRAMMAR).apply { setWords(true) }
+        val cmdRec = Recognizer(m, RATE.toFloat())
+        // Huella de voz (si alguien la ha enseñado): quién dice «Hola Athoox» y quién da la orden.
+        // Mientras habla la radio solo se escucha «Hola Athos», para poder interrumpirla
+        // (con gramática cerrada: su propia voz no se confunde con eso).
+        val bargeRec = Recognizer(m, RATE.toFloat(), VoiceCommands.WAKE_GRAMMAR).apply { setWords(true) }
+        val freeRec = Recognizer(m, RATE.toFloat())
+        var usingCmd = false
+        var bargeHit: String? = null
+        /** Niveles del micrófono de los últimos segundos hablando (para separar tu voz de su eco). */
+        val echoLevels = ArrayList<Float>()
+        var bargeSince = 0L
+        var overCount = 0
+        // Lo dicho hasta ahora en la orden: Vosk corta en cada pausa corta, y se espera a que el
+        // conductor termine de verdad (END_SILENCE_MS sin hablar) antes de entenderla.
+        val utterance = StringBuilder()
+        var utteranceAt = 0L
+        var speaking = false
+        val voiceOver = settings().assistantVoiceOver
+        /** Lo último que oyó (bloques de 100 ms), para no perder el principio al cortarla. */
+        val preroll = ArrayDeque<ShortArray>()
+        try {
+            audio.startRecording()
+            // Justo después de usar el reconocedor de Google el micrófono puede seguir ocupado unos
+            // instantes: antes esto paraba Vosk para siempre (no se podía cortar ni seguir hablando).
+            if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw MicLost("el micrófono está ocupado")
+            withContext(Dispatchers.Main) { if (_state.value.phase == AssistantPhase.LOADING) set(AssistantPhase.WAITING) }
+            val buf = ShortArray(RATE / 10) // 100 ms
+            var lastPartial = ""
+            var partialAt = 0L
+            var lastLevel = 0L
+            var badReads = 0
+            var silentSince = 0L
+            var heardSomething = false
+            var mutedSince = 0L
+            var gapVoice = 0
+            while (coroutineScopeActive()) {
+                val n = audio.read(buf, 0, buf.size)
+                if (n <= 0) {
+                    // Un error de lectura seguido (p. ej. ERROR_DEAD_OBJECT) no se arregla solo.
+                    if (++badReads > 20) throw MicLost("error de lectura $n")
+                    delay(50); continue
+                }
+                badReads = 0
+                val now = System.currentTimeMillis()
+                if (n == buf.size) { preroll.addLast(buf.copyOf()); while (preroll.size > PREROLL_BLOCKS + 1) preroll.removeFirst() }
+                // Ceros exactos durante mucho rato (sin estar callado) = el micrófono se ha quedado mudo.
+                var allZero = true
+                for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
+                if (!allZero) { silentSince = 0L; if (!heardSomething) { heardSomething = true; onAudio() } }
+                else if (!muted) {
+                    // Solo esperando «Hola Athos»: en plena conversación no se reabre (cortaba la frase).
+                    // Windows/el emulador dan ceros exactos en silencio, así que se espera bastante.
+                    if (silentSince == 0L) silentSince = now
+                    else if (heardSomething && now - silentSince > 15_000 && _state.value.phase == AssistantPhase.WAITING) throw MicLost("sin audio")
+                }
+                if (now - lastLevel > 80) {
+                    lastLevel = now
+                    val lvl = if (muted) 0f else rms(buf, n)
+                    // Solo se publica si cambia de forma apreciable: cada publicación recompone la
+                    // tarjeta y la burbuja del asistente, y con ruido de fondo eran 12 por segundo.
+                    val shown = _state.value.level
+                    if (kotlin.math.abs(lvl - shown) >= 0.04f || (lvl == 0f && shown != 0f)) _state.update { it.copy(level = lvl) }
+                }
+                if (resetRecognizer) {
+                    resetRecognizer = false; wakeRec.reset(); cmdRec.reset(); bargeRec.reset(); freeRec.reset(); lastPartial = ""
+                    utterance.clear(); speaking = false
+                }
+                // Por si no llega el aviso de fin de la voz: nunca más de 30 s sordo.
+                // Una explicación larga (con la voz TARS, lenta) pasa de 30 s: solo se da por perdido si ya no suena.
+                if (muted) { if (mutedSince == 0L) mutedSince = now else if (now - mutedSince > 30_000 && (now - mutedSince > 180_000 || !stillTalking())) { muted = false; resetRecognizer = true } }
+                else mutedSince = 0L
+                if (muted) {
+                    // El eco conocido aprende también durante la gracia (lo que suena frente a lo que oye).
+                    val overRef = echoRef.mic(buf, n, now)
+                    if (mutedSince != 0L && now - mutedSince < BARGE_GRACE_MS) { bargeRec.reset(); freeRec.reset(); echoLevels.clear(); continue }
+                    echoLevels.add(rms(buf, n)); if (echoLevels.size > ECHO_WINDOW) echoLevels.removeAt(0)
+                    // Dos oídos mientras habla:
+                    // - «Hola Athos» con la gramática cerrada (el modelo no conoce «BMW»);
+                    // - las palabras de corte («para», «cancela», «pausa»…) con el reconocedor LIBRE. Antes iban
+                    //   en la gramática cerrada, que mete cualquier sonido en una de sus palabras: de su propia
+                    //   voz («Castillo de Alcalá») sacaba «cállate». El libre transcribe su eco como lo que es,
+                    //   y si aun así sale una palabra de corte que ella misma acaba de decir, se ignora.
+                    val gFinal = bargeRec.acceptWaveForm(buf, n)
+                    val gJson = JSONObject(if (gFinal) bargeRec.result else bargeRec.partialResult)
+                    val gRaw = if (gFinal) gJson.optString("text") else gJson.optString("partial")
+                    // «Di Hola Athoox»: si la frase que está diciendo lleva su nombre, su eco no es una orden.
+                    val wakeHit = VoiceCommands.bargePhraseAtEnd(gRaw)?.takeIf { VoiceCommands.afterWakeWord(it) != null && (!gFinal || bargeConfident(gJson, it)) && !saysOwnName() }
+                    val fFinal = freeRec.acceptWaveForm(buf, n)
+                    val fRaw = JSONObject(if (fFinal) freeRec.result else freeRec.partialResult).optString(if (fFinal) "text" else "partial")
+                    val tail = fRaw.trim().split(' ').filter { it.isNotBlank() }.takeLast(3).joinToString(" ")
+                    // «Cancela», «detente», «silencio»… en cualquier parte de lo transcrito (no solo al final:
+                    // su eco sigue escribiéndose detrás), salvo que sea una palabra que ella misma está diciendo.
+                    val strong = VoiceCommands.stopKinds(fRaw).firstOrNull { !saysItNow(it) }
+                    // Pausa entre frases: su voz no suena, así que lo que se oiga por encima del ruido eres tú.
+                    val gapAt = gapSince
+                    if (gapAt != 0L && now - gapAt > 200) {
+                        gapVoice = if (rms(buf, n) > maxOf(ambient * 3f, 0.08f)) gapVoice + 1 else 0
+                        if (gapVoice >= GAP_VOICE_BLOCKS) {
+                            gapVoice = 0; gapSince = 0L
+                            bargeRec.reset(); freeRec.reset()
+                            withContext(Dispatchers.Main) { safely("voz en la pausa") { onVoiceOver(-2f) } }
+                            continue
+                        }
+                    } else gapVoice = 0
+                    val wordHit = strong ?: (VoiceCommands.bargePhraseAtEnd(tail) ?: VoiceCommands.fuzzyStop(tail))?.takeIf { VoiceCommands.afterWakeWord(it) == null }
+                    // El parcial libre crece sin parar mientras suena la voz: se reinicia de vez en cuando.
+                    if (fRaw.length > 120) freeRec.reset()
+                    if (gFinal && wakeHit == null) bargeRec.reset()
+                    val hit = wakeHit ?: wordHit
+                    if (hit != bargeHit) { bargeHit = hit; bargeSince = now }
+                    val stableMs = if (wakeHit == null && strong != null) STRONG_STABLE_MS else BARGE_STABLE_MS
+                    if (hit != null && (gFinal && wakeHit != null || fFinal && wordHit != null || now - bargeSince >= stableMs)) {
+                        bargeHit = null
+                        bargeRec.reset(); freeRec.reset()
+                        val ratio = voiceOverEcho(echoLevels).second
+                        _state.update { it.copy(lastText = "(hablando) $hit") }
+                        withContext(Dispatchers.Main) { safely("interrupción") { logState("oído mientras habla: «$hit» (micro ${"%.1f".format(ratio)}× su eco; libre: «${fRaw.takeLast(40)}»)"); onBargeIn(hit) } }
+                    } else if (hit == null && !voiceOver && (_state.value.reply?.length ?: 0) >= LONG_REPLY_CHARS &&
+                        echoLevels.size >= VOICE_OVER_MIN_BLOCKS && now - mutedSince > VOICE_OVER_GRACE_MS) {
+                        // Explicación larga: gritarle encima la corta (ver [LONG_REPLY_CHARS]).
+                        val ratio = voiceOverEcho(echoLevels).second
+                        overCount = if (ratio >= SHOUT_RATIO) overCount + 1 else 0
+                        if (overCount >= SHOUT_BLOCKS) {
+                            overCount = 0
+                            bargeRec.reset(); freeRec.reset()
+                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(ratio) } }
+                        }
+                    } else if (hit == null && !voiceOver) {
+                        // Sin «callarse al hablarle encima» (por defecto): solo cortan «Hola Athoox», las
+                        // palabras de corte, tocar la tarjeta o el botón de voz del volante. En la radio su
+                        // propia voz por los altavoces del coche la cortaba sola.
+                    } else if (hit == null && echoRef.active) {
+                        // Se sabe lo que está sonando y cuánto vuelve al micro: si se oye bastante más de lo
+                        // previsto ~0,3 s (tu voz, sobre todo en los huecos entre sus palabras), se calla.
+                        if (overRef && now - mutedSince > VOICE_OVER_REF_GRACE_MS) {
+                            bargeRec.reset(); freeRec.reset()
+                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(-1f) } }
+                        }
+                    } else if (hit == null && echoLevels.size >= VOICE_OVER_MIN_BLOCKS && now - mutedSince > VOICE_OVER_GRACE_MS) {
+                        // Con su voz sonando, el micro apenas entiende las palabras (el eco las tapa):
+                        // si se oye a alguien claramente por encima de ella un rato, se calla y escucha
+                        // limpio. «Cancela», «para», «detente» se entienden entonces; si nadie dice
+                        // nada, sigue donde iba.
+                        val ratio = voiceOverEcho(echoLevels).second
+                        overCount = if (ratio >= VOICE_OVER_RATIO) overCount + 1 else 0
+                        if (overCount >= VOICE_OVER_BLOCKS) {
+                            overCount = 0
+                            bargeRec.reset(); freeRec.reset()
+                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(ratio) } }
+                        }
+                    }
+                    continue
+                }
+                if (_state.value.phase == AssistantPhase.WAITING || _state.value.phase == AssistantPhase.LISTENING) echoRef.idle(buf, n)
+                if (_state.value.phase == AssistantPhase.WAITING) ambient = ambient * 0.98f + rms(buf, n) * 0.02f
+                val wantCmd = _state.value.phase == AssistantPhase.LISTENING
+                if (wantCmd != usingCmd) {
+                    usingCmd = wantCmd
+                    (if (wantCmd) cmdRec else wakeRec).reset()
+                    lastPartial = ""
+                    utterance.clear(); speaking = false
+                }
+                if (feedPreroll && usingCmd) {
+                    // Se calló porque hablabas encima: lo que ya habías dicho entra también en la orden.
+                    feedPreroll = false
+                    for (b in preroll.toList().dropLast(1)) if (cmdRec.acceptWaveForm(b, b.size)) {
+                        val t = JSONObject(cmdRec.result).optString("text").replace("[unk]", "").trim()
+                        if (t.isNotBlank()) { if (utterance.isNotEmpty()) utterance.append(' '); utterance.append(t); utteranceAt = now }
+                    }
+                }
+                val rec = if (usingCmd) cmdRec else wakeRec
+                if (rec.acceptWaveForm(buf, n)) {
+                    val json = JSONObject(rec.result)
+                    val text = json.optString("text")
+                    lastPartial = ""
+                    speaking = false
+                    val clean = text.replace("[unk]", "").trim()
+                    if (text.isNotBlank()) _state.update { it.copy(lastText = text) }
+                    if (clean.isNotBlank()) {
+                        if (usingCmd) {
+                            if (utterance.isNotEmpty()) utterance.append(' ')
+                            utterance.append(clean)
+                            utteranceAt = now
+                            if (listenUntil > 0) listenUntil = maxOf(listenUntil, now + END_SILENCE_UNSURE_MS + 1_000)
+                        } else if (wakeAccepted(json, clean, settings().wakeSensitivity)) {
+                            // ¿Ha seguido hablando tras «Hola Athoox» sin esperar al pitido? (palabras [unk] detrás del nombre)
+                            val trailing = text.substringAfterLast(clean.substringAfterLast(' '), "")
+                            spokeAfterWake = trailing.split(' ').count { it == "[unk]" } >= 2
+                            withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
+                        }
+                    }
+                } else {
+                    val partial = JSONObject(rec.partialResult).optString("partial")
+                    if (partial != lastPartial) {
+                        lastPartial = partial
+                        partialAt = now
+                        if (listenUntil > 0) listenUntil = maxOf(listenUntil, now + 2_500)
+                        val clean = partial.replace("[unk]", "").trim()
+                        speaking = clean.isNotBlank()
+                        if (speaking) utteranceAt = now
+                        val shown = listOf(utterance.toString(), clean).filter { it.isNotBlank() }.joinToString(" ")
+                        if (shown.isNotBlank()) withContext(Dispatchers.Main) { safely("onPartial") { onPartial(shown) } }
+                    } else if (!usingCmd && partial.isNotBlank() && now - partialAt >= WAKE_EARLY_MS &&
+                        VoiceCommands.afterWakeWord(partial.replace("[unk]", "").trim())?.isBlank() == true) {
+                        // «Hola Athoox» y se ha callado: no se espera al fin de frase de Vosk (medio
+                        // segundo o más de silencio); se cierra ya la frase y se mira su confianza.
+                        val json = JSONObject(rec.finalResult)
+                            val clean = json.optString("text").replace("[unk]", "").trim()
+                        lastPartial = ""
+                        speaking = false
+                        if (clean.isNotBlank() && wakeAccepted(json, clean, settings().wakeSensitivity)) {
+                            logState("«$clean» aceptado sin esperar al fin de frase")
+                            withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
+                        }
+                    }
+                }
+                // Terminó de hablar: se entiende la frase entera.
+                // Si lo dicho aún no tiene sentido («busca la…»), se espera más: estará pensando.
+                val endSilence = when {
+                    utterance.isEmpty() -> END_SILENCE_MS
+                    VoiceCommands.quick(VoiceCommands.stripWakeWords(utterance.toString())) != null -> QUICK_SILENCE_MS
+                    VoiceCommands.parse(VoiceCommands.stripWakeWords(utterance.toString())) is Command.Unknown -> END_SILENCE_UNSURE_MS
+                    else -> END_SILENCE_MS
+                }
+                if (utterance.isNotEmpty() && !speaking && (now - utteranceAt >= endSilence || listenUntil in 1 until now)) {
+                    val whole = utterance.toString()
+                    utterance.clear()
+                    listenUntil = 0
+                    withContext(Dispatchers.Main) { safely("onFinal") { onFinal(whole) } }
+                }
+                if (listenUntil in 1 until now && !speaking) {
+                    listenUntil = 0
+                    withContext(Dispatchers.Main) { safely("timeout") { onListenTimeout() } }
+                }
+            }
+        } finally {
+            runCatching { audio.stop() }
+            runCatching { echo?.release() }
+            audio.release()
+            wakeRec.close()
+            cmdRec.close()
+            bargeRec.close()
+            freeRec.close()
+        }
+    }
 
     /**
      * Un fallo al ejecutar una orden no debe matar la escucha (antes, tras un error, «Hola Athos» dejaba
      * de funcionar hasta reiniciar la app): se avisa y se vuelve a esperar.
      */
-    internal inline fun safely(what: String, block: () -> Unit) {
+    /** Último fallo atendiendo una orden, con hora y lo último oído (Diagnóstico). */
+    @Volatile var lastFailure: String? = null
+        private set
+
+    private inline fun safely(what: String, block: () -> Unit) {
         try { block() } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "Fallo en $what", e)
@@ -524,9 +823,50 @@ object VoiceAssistant {
         }
     }
 
-    internal const val ECHO_WINDOW = EchoGate.WINDOW
+    /**
+     * ¿Vale esta frase de activación? Mira la confianza de cada palabra que da Vosk y, en sensibilidad
+     * baja, exige la sigla entera («be eme uve doble»). 0 = baja, 1 = normal, 2 = alta.
+     */
+    private fun wakeAccepted(json: JSONObject, text: String, sensitivity: Int): Boolean {
+        if (VoiceCommands.afterWakeWord(text) == null) return false
+        val words = json.optJSONArray("result")
+        val confs = if (words == null || words.length() == 0) listOf(1.0)
+        else (0 until words.length()).map { words.getJSONObject(it).optDouble("conf", 1.0) }
+        // «Hola Athos» es corto: la «a» de «a tos» sale casi siempre con poca confianza y antes, con
+        // el mínimo de todas las palabras, se descartaba. Ahora en sensibilidad normal vale la media.
+        val minConf = if (sensitivity == 0) confs.min() else confs.average()
+        // Solo «Athoox» (una palabra, sin «hola»): se pide más confianza, que una palabra suelta
+        // se confunde antes con el ruido o con lo que habla otro.
+        val needed = if (VoiceCommands.saidHello(text)) when (sensitivity) { 0 -> 0.8; 1 -> 0.55; else -> 0.0 }
+        else when (sensitivity) { 0 -> 0.85; 1 -> 0.6; else -> 0.4 }
+        val full = VoiceCommands.hasFullName(text)
+        val ok = minConf >= needed && (sensitivity > 0 || full)
+        _state.update { it.copy(lastText = "$text (confianza ${"%.2f".format(minConf)}${if (ok) "" else ", descartada"})") }
+        return ok
+    }
 
-    internal fun onPartial(text: String) {
+    /** ¿Están las últimas palabras (la orden [hit]) reconocidas con confianza alta? */
+    private fun bargeConfident(json: JSONObject, hit: String): Boolean {
+        val words = json.optJSONArray("result") ?: return true
+        val n = hit.split(' ').size
+        if (words.length() < n) return true
+        return (words.length() - n until words.length()).all { words.getJSONObject(it).optDouble("conf", 1.0) >= BARGE_MIN_CONF }
+    }
+
+    private suspend fun coroutineScopeActive() = kotlin.coroutines.coroutineContext.isActive
+
+    private const val ECHO_WINDOW = EchoGate.WINDOW
+    private fun voiceOverEcho(levels: List<Float>) = EchoGate.voiceOverEcho(levels)
+
+
+    private fun rms(buf: ShortArray, n: Int): Float {
+        var sum = 0.0
+        for (i in 0 until n) sum += buf[i].toDouble() * buf[i]
+        // ~3000 de RMS es voz alta cerca del micro.
+        return (sqrt(sum / n) / 3000.0).toFloat().coerceIn(0f, 1f)
+    }
+
+    private fun onPartial(text: String) {
         when (_state.value.phase) {
             AssistantPhase.WAITING -> {
                 // Con resultados parciales se activaba sin decir «Hola Athos»: solo en sensibilidad alta.
@@ -544,7 +884,7 @@ object VoiceAssistant {
         }
     }
 
-    internal fun onFinal(text: String) {
+    private fun onFinal(text: String) {
         when (_state.value.phase) {
             AssistantPhase.WAITING -> {
                 val rest = VoiceCommands.afterWakeWord(text) ?: return
@@ -562,6 +902,31 @@ object VoiceAssistant {
     }
 
     // ---------------------------------------------------------------- conductores (por la llave)
+
+    /** «Buenos días, Luis. Te reconozco la voz. Ajusto tu perfil: …», con los ajustes ya cargados. */
+    private fun welcome(name: String, how: String = ""): String {
+        val h = java.time.LocalTime.now().hour
+        val hello = when (h) { in 6..12 -> "Buenos días"; in 13..20 -> "Buenas tardes"; else -> "Buenas noches" }
+        val st = settings()
+        val copilot = if (st.copilotEnabled) "copiloto activado" else "copiloto desactivado"
+        return "$hello, $name. ${how.let { if (it.isBlank()) "" else "$it " }}Ajusto tu perfil: humor al ${st.assistantHumor} por ciento y $copilot."
+    }
+
+    /** Lo que se guarda en memoria se vuelve a leer del perfil que acaba de entrar. */
+    private fun loadProfileState() {
+        Personality.userName = com.cockpitf30.system.Profiles.callName(com.cockpitf30.system.Profiles.current(app))
+        _humor.value = settings().assistantHumor
+        Personality.recent.load(settings().assistantRecentLines)
+        com.cockpitf30.ui.theme.DriveModes.load(app)
+        com.cockpitf30.radio.Radio.reloadProfile()
+        copilotMemory.said.clear()
+        // La voz, la velocidad y el «interrumpir» son de cada conductor: se aplican ya.
+        runCatching { applyVoice() }
+        com.cockpitf30.system.PanelTuning.loadLook(app)
+        com.cockpitf30.ui.components.AmbientLight.reload()
+        profileVersion.value++
+        if (audioJob?.isActive == true && _state.value.phase != AssistantPhase.ANSWERING) startAudio(quiet = true)
+    }
 
     /** Reconocido al arrancar (móvil o voz): pasa a su perfil si hace falta y lo dice. */
     fun identified(context: Context, p: com.cockpitf30.system.Profile, how: com.cockpitf30.system.DriverId.How) {
@@ -626,7 +991,8 @@ object VoiceAssistant {
         navigator?.invoke(Screen.SETTINGS)
     }
 
-    internal fun onListenTimeout() {
+
+    private fun onListenTimeout() {
         if (_state.value.phase != AssistantPhase.LISTENING) return
         if (autoResume) {
             autoResume = false
@@ -644,10 +1010,10 @@ object VoiceAssistant {
         _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, reply = "No te he oído", replyAt = System.currentTimeMillis(), engine = null) }
     }
 
-    /** Tras «Hola Athoox» siguió hablando sin esperar al pitido: esa orden no se ha podido oír. */
-    @Volatile internal var spokeAfterWake = false
-
     /** «Hola Athos»: pitido y a escuchar la orden. */
+    /** Tras «Hola Athoox» siguió hablando sin esperar al pitido: esa orden no se ha podido oír. */
+    @Volatile private var spokeAfterWake = false
+
     private fun wake() {
         if (demoHold) return
         ignoredInFollowUp = 0
@@ -673,10 +1039,10 @@ object VoiceAssistant {
         beep()
     }
 
-    internal fun beep() { tone(loud = true)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP2, 150) } } }
+    private fun beep() { tone(loud = true)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP2, 150) } } }
 
     /** Aviso suave de «ya te escucho» en la conversación seguida (antes no había ninguno y se hablaba antes de tiempo). */
-    internal fun cue() { tone(loud = false)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP, 60) } } }
+    private fun cue() { tone(loud = false)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP, 60) } } }
 
     /**
      * 1.0.86: los dos tonos se crean una vez y se reutilizan. Antes se creaba un ToneGenerator (con su
@@ -726,13 +1092,54 @@ object VoiceAssistant {
         }
     }
 
+    /** Ajustes: órdenes con Google, y la radio tiene su reconocedor. */
+    private fun useGoogle(): Boolean = settings().commandsWithGoogle && googleAvailable()
+
     fun googleAvailable(): Boolean = ::app.isInitialized && runCatching { SpeechRecognizer.isRecognitionAvailable(app) }.getOrDefault(false)
+
+    /**
+     * Escucha una orden con el reconocedor de Google (entiende el habla normal mucho mejor que el
+     * modelo pequeño de Vosk). El micrófono de Vosk se suelta mientras tanto y se vuelve a abrir al
+     * acabar, para oír «Hola Athos» y las interrupciones. [followUp]: conversación seguida, sin pitido
+     * ni «No te he oído» si no se dice nada.
+     */
+    private fun listenWithGoogle(followUp: Boolean = false, timeoutMs: Long = LISTEN_MS) {
+        if (demoHold) return
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) {
+            if (!followUp && !openGoogleAssistant(null)) say("Aún no tengo el modelo de voz y la radio no tiene el reconocedor de Google")
+            return
+        }
+        this.followUp = followUp
+        listenUntil = 0
+        heardBeganAt = 0L
+        googleAskedAt = System.currentTimeMillis()
+        _state.update { it.copy(phase = AssistantPhase.LISTENING, heard = null, reply = if (followUp) it.reply else null, engine = "Google", followUp = followUp, paused = false) }
+        val vosk = audioJob
+        audioJob = null
+        stopGoogle()
+        scope.launch {
+            // Hasta que Vosk suelta el micrófono, Google no puede abrirlo (error «ocupado»).
+            vosk?.cancelAndJoin()
+            if (_state.value.phase != AssistantPhase.LISTENING || _state.value.engine != "Google") { backToVosk(); return@launch }
+            startGoogle(followUp, timeoutMs)
+        }
+    }
+
+    /** Se puede seguir escuchando: con Google o con el micrófono de Vosk abierto. */
+    private fun canListen() = resumed && (useGoogle() || audioJob?.isActive == true)
+
+    /** Vuelve a abrir el micrófono de Vosk sin tocar la fase (puede estar respondiendo). */
+    private fun backToVosk() {
+        if (!resumed || audioJob?.isActive == true || !VoiceModel.isReady(app) || !settings().assistantEnabled) return
+        logState("vuelve Vosk")
+        startAudio(quiet = true)
+    }
 
     /** Registro de lo que hace el asistente (Diagnóstico): fase, motor y micrófono, con hora. */
     private val _stateLog = MutableStateFlow<List<String>>(emptyList())
     val stateLog: StateFlow<List<String>> = _stateLog.asStateFlow()
 
-    internal fun logState(what: String) {
+    private fun logState(what: String) {
         val line = java.text.SimpleDateFormat("HH:mm:ss.S", java.util.Locale.getDefault()).format(java.util.Date()) + " · " + what
         _stateLog.update { (listOf(line) + it).take(25) }
     }
@@ -747,25 +1154,201 @@ object VoiceAssistant {
     }
 
     /** Cuándo se pidió escuchar con Google (para medir lo que tarda en estar listo). */
-    internal var googleAskedAt = 0L
+    private var googleAskedAt = 0L
     /** Sesión de escucha de Google en curso: los avisos de una anterior se ignoran. */
-    internal var googleSession = 0
+    private var googleSession = 0
 
-    internal var quickJob: kotlinx.coroutines.Job? = null
+    /**
+     * Una escucha de Google (un turno). 1.0.86, rehecho para la conversación seguida:
+     * - Si Google falla ANTES de que hables (el reconocedor reutilizado da «ocupado», «error de cliente»
+     *   o «no coincide» al instante; pasa mucho al abrirlo turno tras turno), se crea uno nuevo y se
+     *   reintenta en el acto, sin pitar otra vez. Antes, en la conversación seguida, se caía a Vosk
+     *   libre: el modelo pequeño no entiende frases normales, así que a la segunda o tercera frase «no
+     *   entendía nada», ignoraba lo oído dos veces y cerraba la conversación.
+     * - Si oye algo sin palabras (ruido, la cola de su propia voz) y queda tiempo, vuelve a escuchar
+     *   con Google el tiempo que queda (con aviso suave).
+     * - Vosk solo vuelve a abrir el micrófono cuando Google ha terminado del todo (Android 10 da el
+     *   micrófono a la app de delante: con Vosk abierto a la vez, Google solo oiría silencio).
+     */
+    private fun startGoogle(followUp: Boolean, timeoutMs: Long, attempt: Int = 0, cueOnReady: Boolean = true) {
+        val r = recognizer()
+        if (r == null) { _state.update { it.copy(engine = "Vosk") }; settingsFallback(); return }
+        google = r
+        val session = ++googleSession
+        var started = false
+        var ready = false
+        // 1.0.102: para Diagnóstico, cuánto sonido le llega a Google y si llegó a darnos algo.
+        var peakDb = -99f
+        var partials = 0
+        val askedAt = System.currentTimeMillis()
+        // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda en abrirse).
+        var readyAt = askedAt
+        fun left() = readyAt + timeoutMs - System.currentTimeMillis()
+        fun live() = google === r && googleSession == session
+        /** Otra escucha de Google en el mismo turno, con reconocedor nuevo si el de ahora se ha roto. */
+        fun again(why: String, fresh: Boolean, ms: Long, cue: Boolean) {
+            logState("Google $why: reintento ${attempt + 1}")
+            quickJob?.cancel()
+            if (fresh) dropRecognizer() else stopGoogle()
+            startGoogle(followUp, ms, attempt + 1, cueOnReady = cue)
+        }
+        fun finish(text: String?, error: Int?) {
+            if (!live()) return
+            if (text.isNullOrBlank()) logState(
+                "Google sin texto: ${googleError(error)} · nivel máx ${peakDb.toInt()} dB · " +
+                    (if (started) "oyó empezar a hablar" else "no oyó voz") + " · $partials parciales · ${System.currentTimeMillis() - readyAt} ms",
+            )
+            quickJob?.cancel()
+            stopGoogle()
+            this.followUp = false
+            if (_state.value.phase == AssistantPhase.LISTENING) set(if (VoiceModel.isReady(app)) AssistantPhase.WAITING else AssistantPhase.NO_MODEL)
+            when {
+                !text.isNullOrBlank() -> {
+                    val cmd = VoiceCommands.afterWakeWord(text)?.ifBlank { null } ?: text
+                    execute(cmd, followUp)
+                }
+                followUp -> logState("seguida: fin (${error?.let { "Google $it" } ?: "sin nada"})")
+                error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == null ->
+                    _state.update { it.copy(reply = "No te he oído", replyAt = System.currentTimeMillis(), replyUntil = System.currentTimeMillis() + 3_000) }
+                else -> {
+                    lastFailure = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) + " · reconocedor de Google: error $error"
+                    say("El reconocedor de Google ha fallado. Prueba otra vez")
+                }
+            }
+            // Si no ha vuelto a escuchar con Google, Vosk recupera el micrófono («Athoox», cortarla hablando).
+            if (google == null && !(_state.value.phase == AssistantPhase.LISTENING && _state.value.engine == "Google")) backToVosk()
+        }
+        /** Ya graba: pitido (o aviso suave en la conversación seguida) en ese momento, no antes. */
+        fun onReady() {
+            if (ready || !live()) return
+            ready = true
+            readyAt = System.currentTimeMillis()
+            logState("Google listo en ${readyAt - googleAskedAt} ms" + if (attempt > 0) " (intento ${attempt + 1})" else "")
+            if (cueOnReady) { if (followUp) cue() else beep() }
+        }
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = onReady()
+            override fun onBeginningOfSpeech() {
+                onReady(); started = true
+                if (heardBeganAt == 0L && live()) heardBeganAt = System.currentTimeMillis()
+            }
+            override fun onRmsChanged(rmsdB: Float) {
+                if (!live()) return
+                onReady()
+                if (rmsdB > peakDb) peakDb = rmsdB
+                val l = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                if (kotlin.math.abs(l - _state.value.level) >= 0.04f) _state.update { it.copy(level = l) }
+            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                if (!live()) return
+                val now = System.currentTimeMillis()
+                // Falla al abrirse (antes de oír nada y enseguida): reconocedor nuevo y otra vez, sin pitar de nuevo.
+                val glitch = !started && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
+                    error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && (!ready || now - readyAt < 1_500)
+                if (glitch && attempt < GOOGLE_RETRIES) {
+                    again("error $error al abrirse", fresh = true, ms = if (ready) left().coerceAtLeast(3_000L) else timeoutMs, cue = !ready && cueOnReady)
+                    return
+                }
+                // Conversación seguida: ha oído algo sin palabras (ruido, la cola de su voz) y queda tiempo.
+                if (followUp && error == SpeechRecognizer.ERROR_NO_MATCH && left() > 1_500 && attempt < GOOGLE_RETRIES) {
+                    again("sin palabras", fresh = false, ms = left(), cue = true)
+                    return
+                }
+                // Cualquier fallo de verdad: la próxima vez, un reconocedor nuevo (no arrastrar uno roto).
+                if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) dropRecognizerLater()
+                finish(null, error)
+            }
+            override fun onResults(results: Bundle?) = finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull(), null)
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (!live()) return
+                val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
+                partials++
+                if (heardBeganAt == 0L) heardBeganAt = System.currentTimeMillis()
+                _state.update { it.copy(heard = t) }
+                // «Rendimiento», «radares», «ruta»: en cuanto el parcial lo dice y se queda quieto, se
+                // hace (Google aún esperaría 1,2 s de silencio y luego el resultado final).
+                quickJob?.cancel()
+                val cmd = VoiceCommands.afterWakeWord(t)?.ifBlank { null } ?: t
+                if (VoiceCommands.quick(cmd) != null) quickJob = scope.launch {
+                    delay(QUICK_STABLE_MS)
+                    if (live() && _state.value.heard == t) {
+                        logState("orden rápida «$cmd» sin esperar al final de Google")
+                        finish(t, null)
+                    }
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        runCatching {
+            r.startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    // Que no corte a la primera pausa («llévame a… la gasolinera»).
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_200L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_200L)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName),
+            )
+        }.onFailure {
+            if (attempt < GOOGLE_RETRIES) { again("no arranca (${it.javaClass.simpleName})", fresh = true, ms = timeoutMs, cue = cueOnReady); return }
+            finish(null, -1)
+            dropRecognizer(); return
+        }
+        // Si nadie habla en el tiempo de escucha, se cierra (Google a veces espera mucho más).
+        scope.launch {
+            // Desde que graba (como mucho se esperan 3 s a que se abra).
+            var w = 0L
+            while (!ready && w < 3_000 && live()) { delay(100); w += 100 }
+            delay(timeoutMs + 1_000)
+            if (live() && !started) finish(null, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        }
+    }
+
+    /** Google no ha podido arrancar: se sigue con Vosk. */
+    private fun settingsFallback() {
+        followUp = false
+        set(AssistantPhase.WAITING)
+        backToVosk()
+    }
+
+    private var quickJob: kotlinx.coroutines.Job? = null
 
     /** El reconocedor de Google, creado una vez y reutilizado (conectarse a su servicio cada vez tardaba). */
-    internal var recognizer: SpeechRecognizer? = null
+    private var recognizer: SpeechRecognizer? = null
 
-    internal fun recognizer(): SpeechRecognizer? = recognizer
+    private fun recognizer(): SpeechRecognizer? = recognizer
         ?: runCatching { SpeechRecognizer.createSpeechRecognizer(app) }.onFailure { Log.w(TAG, "Reconocedor", it) }.getOrNull()?.also { recognizer = it }
+
+    /** Acaba la escucha de Google en curso (suelta el micrófono) sin desconectar el reconocedor. */
+    private fun stopGoogle() {
+        google?.let { runCatching { it.cancel() } }
+        google = null
+        googleSession++
+    }
+
+    /** Desconecta el reconocedor de Google (la app sale de pantalla o falla): se creará otro. */
+    private fun dropRecognizer() {
+        stopGoogle()
+        recognizer?.let { runCatching { it.destroy() } }
+        recognizer = null
+    }
+
+    /** Tras un error del servicio: se desconecta en cuanto acabe lo que está pasando. */
+    private fun dropRecognizerLater() = scope.launch { delay(50); if (google == null) dropRecognizer() }
+
+    // ---------------------------------------------------------------- órdenes y respuestas
 
     /** Frases sueltas ignoradas seguidas en la escucha seguida (eco, ruido). */
     private var ignoredInFollowUp = 0
 
     /** Estamos contestando dentro de una conversación seguida: cambia el «no te he entendido» por charla. */
-    @Volatile internal var replyingInFollowUp = false
+    @Volatile private var replyingInFollowUp = false
 
-    internal fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
+    private fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
         val wasAuto = autoResume
         autoResume = false
         listenUntil = 0
@@ -860,6 +1443,104 @@ object VoiceAssistant {
         })
     }
 
+    /** Órdenes que hacen algo (abrir, poner un modo, la radio…): llevan «Entendido, Capi» delante. */
+    private fun acknowledges(c: Command): Boolean = when (c) {
+        is Command.Open -> c.screen != Screen.MAINTENANCE && c.screen != Screen.TOURISM
+        is Command.Mode, is Command.Daylight, Command.Music, Command.Maps, Command.CloseMaps,
+        Command.RadioStop, is Command.RadioVolume, is Command.RadioNext -> true
+        else -> false
+    }
+
+    /** Lo que dice al abrir una pantalla con una orden rápida (null = la respuesta de siempre). */
+    private fun shortName(screen: Screen): String? = when (screen) {
+        Screen.PERFORMANCE -> "Rendimiento"
+        Screen.ROUTE -> "Radares en ruta"
+        Screen.WEATHER -> "El tiempo"
+        Screen.TRIP -> "Viaje"
+        Screen.FUEL -> "Gasolineras"
+        Screen.TOURISM -> "Turismo"
+        Screen.CONNECTIONS -> "Conexiones"
+        Screen.PHONE -> "Teléfono"
+        Screen.APPS -> "Aplicaciones"
+        Screen.SETTINGS -> "Ajustes"
+        Screen.DIAGNOSTICS -> "Diagnóstico"
+        Screen.HOME -> "Inicio"
+        Screen.CARDS -> "Tarjetas"
+        Screen.RADIO -> "Radio"
+        Screen.MAINTENANCE, Screen.VEHICLE -> null
+    }
+
+    /**
+     * Ajustes › Usuarios: pasa al perfil [name] (o lo crea si no existe, con «Nuevo conductor»).
+     * Ya no se hace por voz: «soy …» creaba usuarios con cualquier palabra mal entendida.
+     */
+    private fun switchUser(name: String): String {
+        com.cockpitf30.system.DriverId.answered = true
+        saveRecent()
+        val r = com.cockpitf30.system.Profiles.switchTo(app, name)
+        val now = com.cockpitf30.system.Profiles.current(app)
+        loadProfileState()
+        com.cockpitf30.system.DriverId.greeting.value = com.cockpitf30.system.DriverId.Greeting(now.id, now.name, now.capi, com.cockpitf30.system.DriverId.How.SAID)
+        val key = if (com.cockpitf30.system.CarKey.has(app, now.id)) "" else " Si quieres que te reconozca al arrancar, asocia tu llave en Ajustes, Usuarios."
+        return when (r) {
+            com.cockpitf30.system.ProfileSwitch.SAME -> welcome(now.name)
+            com.cockpitf30.system.ProfileSwitch.SWITCHED -> welcome(now.name) + key
+            com.cockpitf30.system.ProfileSwitch.CREATED -> "Encantado, $name. He creado tu perfil, con los ajustes de fábrica.$key"
+            com.cockpitf30.system.ProfileSwitch.NAMED -> if (now.capi) "Encantado, $name. Eres el primero, así que tienes el rol Zeus.$key" else "Encantado, $name.$key"
+        }
+    }
+
+    private fun listUsers(): String {
+        val all = com.cockpitf30.system.Profiles.list(app).filter { it.name.isNotBlank() }
+        val cur = com.cockpitf30.system.Profiles.current(app)
+        if (all.isEmpty()) return "Aún no hay usuarios. Te abro Ajustes, Usuarios: cada conductor va con su llave del coche."
+        if (all.size == 1) return "Solo te conozco a ti, ${all[0].name}."
+        val names = all.map { it.name }
+        val list = names.dropLast(1).joinToString(", ") + " y " + names.last()
+        return "Hay ${all.size} usuarios: $list. Ahora conduce ${cur.name.ifBlank { "alguien sin nombre" }}."
+    }
+
+    private fun whoIsCapi(): String {
+        val capi = com.cockpitf30.system.Profiles.capi(app)?.takeIf { it.name.isNotBlank() }
+            ?: return "Aún no hay Zeus. El primero que me diga su nombre lo será."
+        val cur = com.cockpitf30.system.Profiles.current(app)
+        return if (capi.id == cur.id) "El rol Zeus es tuyo, ${capi.name}. Mi creador, nada menos."
+        else "El rol Zeus es de ${capi.name}. Es quien me creó, y su cuenta no se toca."
+    }
+
+    /** «¿Qué preferencias tiene Luis?»: lo más importante de su perfil, dicho corto. */
+    private fun userPrefs(name: String?): String {
+        val cur = com.cockpitf30.system.Profiles.current(app)
+        val p = if (name == null) cur else com.cockpitf30.system.Profiles.find(app, name)
+            ?: return "No tengo ningún usuario que se llame $name."
+        val v = com.cockpitf30.system.Profiles.values(app, p.id)
+        val s = com.cockpitf30.system.Profiles.summary(v).toMap()
+        val who = if (p.id == cur.id) "Tú tienes" else "${p.name.ifBlank { "Ese perfil" }} tiene"
+        val role = if (p.capi) " Y tiene el rol Zeus." else ""
+        return "$who el humor al ${s["Humor"]}, voz ${s["Voz"]?.lowercase()}, copiloto ${s["Copiloto"]?.lowercase()}, " +
+            "avisos en ruta: ${s["Avisos en ruta"]?.lowercase()}, y pantalla ${s["Pantalla"]?.lowercase()}.$role " +
+            "El detalle está en Ajustes, Usuarios."
+    }
+
+    /** «¿Dónde he aparcado?», «envía la ubicación del coche». */
+    private fun parking(send: ParkingSend?): String {
+        val spot = com.cockpitf30.nav.ParkingSpot.let { it.load(app); it.spot.value }
+            ?: return "Aún no tengo guardado dónde está el coche. Lo guardo cuando llevas unos segundos parado con buena señal de GPS."
+        com.cockpitf30.nav.ParkingSpot.showing.value = true
+        val whenS = "desde el ${spot.day()} a las ${spot.time()}"
+        return when (send) {
+            ParkingSend.EMAIL -> {
+                val to = com.cockpitf30.nav.ParkingSpot.email(app)
+                    ?: return "No tengo ningún correo guardado. Escanea el QR de la pantalla, o añade un correo en Ajustes, Conducción."
+                if (com.cockpitf30.nav.ParkingSpot.sendEmail(app)) "Abro el correo para $to con la ubicación. Solo falta enviarlo."
+                else "En la radio no hay app de correo. Escanea el QR con el móvil y lo tienes en el mapa."
+            }
+            ParkingSend.SHARE -> if (com.cockpitf30.nav.ParkingSpot.share(app)) "Elige con qué app la mando."
+                else "En la radio no hay apps para compartir. Escanea el QR con el móvil."
+            null -> "El coche está aparcado $whenS. Te enseño el QR: escanéalo con el móvil y se abre en el mapa."
+        }
+    }
+
     /**
      * 1.0.100: lo que no es una orden del coche pero sí una pregunta o una petición de información va
      * directo a la web (Gemini, Google o Wikipedia), sin el «¿quieres que se lo pregunte a Google?» de
@@ -922,20 +1603,59 @@ object VoiceAssistant {
         announceIfFree(text)
     }
 
-    internal const val USERS_BY_KEY = "Te reconozco por la llave del coche. Los conductores se crean y se cambian en Ajustes, Usuarios."
+    private fun profileBack(name: String): String {
+        val st = settings()
+        val copilot = if (st.copilotEnabled) "copiloto activado" else "copiloto desactivado"
+        return "Hola de nuevo, $name. He cargado tus ajustes: humor al ${st.assistantHumor} por ciento y $copilot."
+    }
 
-    internal fun saveRecent() { runCatching { settings().assistantRecentLines = Personality.recent.save() } }
+    private const val USERS_BY_KEY = "Te reconozco por la llave del coche. Los conductores se crean y se cambian en Ajustes, Usuarios."
+
+    private fun saveRecent() { runCatching { settings().assistantRecentLines = Personality.recent.save() } }
 
     /**
      * Abre una pantalla de la app. Fuera de la app (encima de Maps) solo si se ha pedido
      * expresamente ([force]); las consultas («¿cuánta gasolina?») se contestan sin quitar el mapa.
      */
-    internal fun open(screen: Screen, force: Boolean = false) {
+    private fun open(screen: Screen, force: Boolean = false) {
         if (appVisible) { navigator?.invoke(screen); return }
         if (!force) return
         if (screen == Screen.VEHICLE) { navigator?.invoke(screen); return }
         // Ya, sin esperar a que acabe de hablar (la voz no depende de la pantalla).
         com.cockpitf30.ui.MainActivity.show(app, screen)
+    }
+
+    /**
+     * Busca en la agenda y llama. Con un único contacto que encaja llama al terminar de decirlo;
+     * con varios pide nombre y apellido; un número dictado se marca tal cual.
+     */
+    private fun callContact(who: String): String {
+        val number = com.cockpitf30.system.VoiceMatch.spokenNumber(who)
+        if (number != null) {
+            afterSpeaking { com.cockpitf30.system.Contacts.call(app, number) }
+            return "Llamando al ${number.chunked(3).joinToString(" ")}"
+        }
+        val book = contactsCache ?: com.cockpitf30.system.Contacts.load(app).also { if (it.isNotEmpty()) contactsCache = it }
+        if (book.isEmpty()) {
+            open(Screen.PHONE)
+            return if (!com.cockpitf30.system.Contacts.canRead(app)) "No tengo permiso para ver tus contactos. Te abro el teléfono"
+            else "No veo la agenda. ¿Está el móvil conectado por Bluetooth?"
+        }
+        val found = com.cockpitf30.system.VoiceMatch.match(who, book) { it.name }
+        val people = found.distinctBy { com.cockpitf30.system.VoiceMatch.normalize(it.name) }
+        return when {
+            found.isEmpty() -> joke("No encuentro a $who en tus contactos", "call.notfound")
+            people.size == 1 -> {
+                val c = found.first()
+                afterSpeaking { com.cockpitf30.system.Contacts.call(app, c.number) }
+                joke("Llamando a ${c.name}", "call.found")
+            }
+            else -> {
+                val names = people.take(3).map { it.name }
+                conversation.ask(Pending.ChooseContact(names), System.currentTimeMillis())
+                "Tengo ${people.size}: " + names.joinToString(", ") + ". ¿Cuál? Dime nombre y apellido, o el primero, el segundo…"
+            }
+        }
     }
 
     /**
@@ -1002,7 +1722,7 @@ object VoiceAssistant {
      * «¿Sigo?». Así no hace falta cortarla (con «interrumpir» apagado costaba mucho): si no dices «sí»
      * o «sigue», se calla sola. Devuelve el trozo a decir y si queda más.
      */
-    internal fun instalment(text: String, now: Long): Pair<String, Boolean> {
+    private fun instalment(text: String, now: Long): Pair<String, Boolean> {
         if (text.length <= INSTALMENT_MIN) return text to false
         val parts = SpeechChunks.split(text)
         val first = StringBuilder()
@@ -1074,7 +1794,7 @@ object VoiceAssistant {
      * Una respuesta que llega después (p. ej. el resumen de Wikipedia que se estaba descargando):
      * espera a que acabe lo que está diciendo, sin cortarlo, y no se mete si ya se está con otra orden.
      */
-    internal fun sayLater(text: String, seq: Int = hushSeq, listenAfter: Long = 0L) = scope.launch {
+    private fun sayLater(text: String, seq: Int = hushSeq, listenAfter: Long = 0L) = scope.launch {
         if (seq != hushSeq) { logState("descartado (me mandaste callar): «${text.take(30)}»"); return@launch }
         // 1.0.99: también espera si estás dando otra orden (antes, si la respuesta llegaba justo entonces,
         // se perdía sin decir nada ni dejar rastro).
@@ -1112,7 +1832,7 @@ object VoiceAssistant {
     /** Último corte de una frase a medias y por qué (Diagnóstico), para encontrar cortes raros. */
     @Volatile var lastCut: String? = null; private set
 
-    internal fun noteCut(why: String) {
+    private fun noteCut(why: String) {
         if (_state.value.phase != AssistantPhase.ANSWERING) return
         val said = _state.value.reply.orEmpty()
         val pos = spokenPos
@@ -1148,8 +1868,477 @@ object VoiceAssistant {
         return true
     }
 
+    /** «21:45». */
+    private fun clock(at: Long): String =
+        java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%d:%02d".format(it.hour, it.minute) }
+
     /** La agenda leída (se relee al reanudar la app, por si se conectó otro móvil). */
-    @Volatile internal var contactsCache: List<com.cockpitf30.system.Contact>? = null
+    @Volatile private var contactsCache: List<com.cockpitf30.system.Contact>? = null
+
+    /** Humor de ahora: el de Ajustes, ajustado al ritmo del viaje (más de paseo, menos en ciudad). */
+    private fun humor() = com.cockpitf30.drive.DriveCoach.humor(settings().assistantHumor)
+
+    /** Respuesta con o sin broma según el nivel de humor; [key] es el tipo de broma de [Lines.QUIPS]. */
+    private fun joke(plain: String, key: String?) = Personality.spice(plain, humor(), key)
+
+    private fun perform(c: Command, now: Long = System.currentTimeMillis()): String = when (c) {
+        is Command.Open -> if (c.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi) {
+            com.cockpitf30.ui.components.AmbientLight.alarm(3_000)
+            joke("El diagnóstico y el modo demo son solo para Zeus", null)
+        } else {
+            open(c.screen, force = true)
+            when (c.screen) {
+                Screen.FUEL -> joke("Te enseño las gasolineras", "open.fuel")
+                Screen.VEHICLE -> joke("Te paso al iDrive original del coche", "open.vehicle")
+                Screen.TRIP -> joke("Datos de viaje", "open.trip")
+                Screen.WEATHER -> joke("Este es el tiempo", "open.weather")
+                Screen.PHONE -> joke("Abro el teléfono", "open.phone")
+                Screen.APPS -> joke("Tus aplicaciones", "open.apps")
+                Screen.DIAGNOSTICS -> joke("Abro el diagnóstico", null)
+                Screen.SETTINGS -> joke("Abro los ajustes", "open.settings")
+                Screen.HOME -> joke("Vuelvo al inicio", "open.home")
+                Screen.CARDS -> joke("Estas son tus tarjetas", null)
+                Screen.ROUTE -> joke("Radares y tiempo en ruta", "open.route")
+                Screen.PERFORMANCE -> joke("Rendimiento", "open.performance")
+                Screen.MAINTENANCE -> Maintenance.spoken(com.cockpitf30.ui.screens.serviceStatuses(settings())) ?: "Mantenimiento: todo al día"
+                Screen.RADIO -> "Abro la radio"
+                Screen.TOURISM -> "Lo más interesante de la zona, dónde comer y dónde dormir"
+                Screen.CONNECTIONS -> "Wi-Fi, Bluetooth, cobertura y GPS"
+            }
+        }
+        is Command.Info -> info(c.topic, now)
+        is Command.Call -> callContact(c.who)
+        is Command.Mode -> {
+            com.cockpitf30.ui.theme.DriveModes.select(app, c.mode)
+            when (c.mode) {
+                com.cockpitf30.ui.theme.DriveMode.SPORT -> joke("Modo Sport", "mode.sport")
+                com.cockpitf30.ui.theme.DriveMode.NIGHT -> joke("Modo noche", "mode.night")
+                com.cockpitf30.ui.theme.DriveMode.NORMAL -> joke("Modo normal", "mode.normal")
+            }
+        }
+        is Command.Daylight -> {
+            com.cockpitf30.ui.theme.DriveModes.setDayTheme(app, c.theme)
+            when (c.theme) {
+                com.cockpitf30.ui.theme.DayTheme.ON -> "Modo diurno puesto"
+                com.cockpitf30.ui.theme.DayTheme.OFF -> "Quito el modo diurno"
+                com.cockpitf30.ui.theme.DayTheme.AUTO -> "Modo diurno automático"
+            }
+        }
+        is Command.Navigate -> {
+            afterSpeaking { navigateTo(c.destination) }
+            // La ruta pedida queda fijada también en «Radares y rutas» (tiempo en ruta hasta el destino).
+            // El geocodificador es a nivel de ciudad: solo se fija si el resultado casa con lo pedido, para
+            // no anunciar el tiempo de un sitio distinto al que Google Maps lleva de verdad.
+            scope.launch {
+                runCatching { com.cockpitf30.weather.WeatherRepository.search(c.destination) }.getOrNull()?.firstOrNull()
+                    ?.takeIf { placeMatchesQuery(it.name, c.destination) }
+                    ?.let { com.cockpitf30.weather.RouteWeather.setDestination(app, it) }
+            }
+            joke("Vamos a ${c.destination}", "nav")
+        }
+        Command.Music -> { afterSpeaking { openMusic(app) }; joke("Abro la música", "music") }
+        Command.Maps -> { afterSpeaking { openMaps(app) }; joke("Abro el mapa", "maps") }
+        Command.Intro -> {
+            afterSpeaking { com.cockpitf30.ui.components.Startup.replay.value++ }
+            "Ahí va"
+        }
+        Command.CloseMaps -> {
+            afterSpeaking { com.cockpitf30.nav.MapsGuidanceState.exitNavigation(app) }
+            if (com.cockpitf30.nav.MapsGuidanceState.current.value != null) "Cierro la navegación" else "Cierro el mapa"
+        }
+        is Command.AskGoogle -> askWeb(c.query)
+        is Command.InfoAbout -> askWeb(c.topic)
+        is Command.RadioPlay -> {
+            com.cockpitf30.radio.Radio.init(app)
+            open(Screen.RADIO)
+            com.cockpitf30.radio.Radio.playByVoice(c.query)
+        }
+        Command.RadioStop -> { com.cockpitf30.radio.Radio.stop(); "Radio apagada" }
+        is Command.RadioVolume -> {
+            val r = com.cockpitf30.radio.Radio
+            if (c.set != null) r.setVolume(c.set) else r.changeVolume(c.delta)
+            "Radio al ${r.state.value.volume} por ciento"
+        }
+        is Command.RadioNext -> { com.cockpitf30.radio.Radio.next(c.dir); if (c.dir > 0) "Siguiente emisora" else "Emisora anterior" }
+        Command.Help -> "Puedo abrir gasolineras, viaje, tiempo, teléfono o apps; decirte la autonomía, el tiempo de hoy o de mañana " +
+            "y la gasolinera más cercana; llevarte a un sitio, llamar a alguien, contarte un chiste o una curiosidad, o preguntar a Google. " +
+            "Después de contestarte sigo escuchando unos segundos, así que puedes seguir: otra, y mañana, llévame. " +
+            "Y puedes ajustar mi humor, decir activa el copiloto, qué hay por aquí, información turística, o desactiva los avisos turísticos. Si quieres tranquilidad, dime desconecta o cállate una hora: me quedo en silencio salvo para lo importante, hasta que digas vuelve."
+        Command.Cancel -> joke(Personality.line("cancel"), "cancel")
+        Command.Thanks -> joke(Personality.line("thanks"), "thanks")
+        Command.No -> Personality.line("no")
+        Command.Yes -> Personality.line("yes.nocontext")
+        Command.Another -> Personality.line("another.nocontext")
+        Command.GoThere -> Personality.line("nothere")
+        Command.Price -> info(InfoTopic.FUEL_NEAR, now)
+        Command.Repeat -> conversation.lastReply ?: Personality.line("repeat.none")
+        Command.Recap -> conversation.recap(now) ?: Personality.chat("recap.none", humor())
+        Command.Joke -> if (humor() <= 0) Personality.line("joke.nohumor") else Personality.joke()
+        is Command.Chat -> chatReply(c.key, now)
+        is Command.RiddleAnswer -> {
+            val key = when (c.outcome) { RiddleOutcome.RIGHT -> "riddle.right"; RiddleOutcome.WRONG -> "riddle.wrong"; RiddleOutcome.GIVE_UP -> "riddle.giveup" }
+            val r = Personality.chat(key, humor()).replace("{answer}", c.riddle.answer)
+            conversation.ask(Pending.Confirm(Command.Chat("riddle")), now)
+            "$r ${Personality.line("offer.riddle")}"
+        }
+        // Los conductores ya no se crean ni se cambian por voz: van por la llave y Ajustes › Usuarios.
+        is Command.SetName, Command.Guest -> USERS_BY_KEY
+        is Command.DeleteUser -> "Los usuarios se borran en Ajustes, Usuarios."
+        Command.ListUsers -> {
+            // También abre Ajustes › Usuarios, donde se cambian, se ven sus preferencias y se borran.
+            com.cockpitf30.ui.screens.SettingsNav.pending = com.cockpitf30.ui.screens.SettingsSection.USERS
+            navigator?.invoke(Screen.SETTINGS)
+            listUsers()
+        }
+        Command.WhoIsCapi -> whoIsCapi()
+        is Command.UserPrefs -> userPrefs(c.name)
+        is Command.Parking -> parking(c.send)
+        Command.SetHome -> if (com.cockpitf30.nav.HomeArrival.setHere(app)) "Hecho, aquí es casa. Cuando volvamos te lo diré." else "Aún no tengo buena señal de GPS. Prueba en un momento."
+        Command.AskName -> Personality.chat(if (Personality.userName.isNullOrBlank()) "name.unknown" else "name.ask", humor())
+        is Command.Copilot -> {
+            val on = c.on ?: true
+            settings().copilotEnabled = on
+            copilotSnoozeUntil = 0
+            if (on) Silence.stop()
+            if (on) {
+                startCopilot()
+                "Modo copiloto activado. Te daré conversación cada ${settings().copilotMinutes} minutos más o menos. Si molesto, di cállate un rato."
+            } else joke("Modo copiloto desactivado", "cancel")
+        }
+        Command.Pause -> if (pausedText != null) "Sigo en pausa. Di sigue cuando quieras" else Personality.line("ack")
+        Command.Resume -> {
+            val rest = pausedText?.takeIf { now - pausedAt < 10 * 60_000L }
+            pausedText = null
+            rest?.let { instalment(it, now).first } ?: "No me había quedado a medias. Pregúntame lo que quieras"
+        }
+        is Command.Alerts -> alerts(c)
+        Command.Nearby -> com.cockpitf30.nav.RouteAlerts.nearby(scope)
+        Command.AboutThat -> com.cockpitf30.nav.RouteAlerts.more()?.let { instalment(it, now).first } ?: "Todavía no te he hablado de ningún sitio. Pregúntame qué hay por aquí."
+        Command.TourInfo -> { val seq = hushSeq; com.cockpitf30.nav.RouteAlerts.tourInfo(scope) { text -> sayLater(text, seq) } }
+        is Command.Stays -> stays(c, now)
+        is Command.GoTo -> {
+            afterSpeaking { navigateTo("%.6f,%.6f".format(java.util.Locale.US, c.lat, c.lon)) }
+            scope.launch { com.cockpitf30.weather.RouteWeather.setDestination(app, com.cockpitf30.weather.Place(c.name, null, null, c.lat, c.lon)) }
+            joke("Vamos a ${c.name}", "nav")
+        }
+        Command.Quiet -> {
+            val m = Silence.start(Silence.DEFAULT_MIN, now)
+            copilotSnoozeUntil = Silence.until.value
+            Asimov.obey()?.let { "$it Me callo media hora, salvo avisos importantes." } ?: Silence.quietReply(m)
+        }
+        is Command.Shutdown -> {
+            val m = Silence.start(c.minutes ?: Silence.DEFAULT_MIN, now)
+            copilotSnoozeUntil = Silence.until.value
+            if (c.law) Silence.shutdownReply(m, clock(Silence.until.value)) else Silence.quietReply(m)
+        }
+        Command.Unsilence -> {
+            val was = Silence.stop()
+            copilotSnoozeUntil = 0
+            Silence.backReply(was)
+        }
+        Command.Presence -> Silence.presenceReply(now, clock(Silence.until.value))
+        is Command.Station -> station(c, now)
+        is Command.WeatherDay -> weatherDay(c.offset)
+        is Command.WeatherAt -> weatherAt(c)
+        is Command.Humor -> {
+            val level = settings().assistantHumor
+            if (c.set == null && c.delta == 0) {
+                "Mi nivel de humor está al $level por ciento"
+            } else {
+                val l = (c.set ?: (level + c.delta)).coerceIn(0, 100)
+                setHumor(app, l)
+                Personality.humorReply(l)
+            }
+        }
+        Command.Honesty -> "Sinceridad al noventa por ciento. El diez restante es por tu bien."
+        is Command.Setting -> VoiceSettings.apply(app, c, onVoiceChanged = { runCatching { applyVoice() } }, onListenChanged = { restartListening(app) })
+        is Command.OpenSettings -> {
+            com.cockpitf30.ui.screens.SettingsNav.pending = c.section
+            open(Screen.SETTINGS, force = true)
+            "Te abro los ajustes de ${c.section.title.lowercase()}."
+        }
+        is Command.Unknown -> com.cockpitf30.nav.TrafficInfo.roadQuestion(c.text)?.let { askTraffic(it) }
+            ?: if (VoiceCommands.isRealQuestion(c.text) && c.text.split(' ').size >= 3) askWeb(c.text)
+            // En plena charla, una frase de verdad que no es una orden ni una pregunta no se recibe con
+            // un «no te he entendido»: se comenta como si fuera parte de la conversación y se sigue hablando.
+            else if (replyingInFollowUp && c.text.trim().split(Regex("\\s+")).size >= 3) Personality.chat("chat.answer", humor())
+            else Personality.line(unknownKey(c.text))
+    }
+
+    /**
+     * Charla. Algunas respuestas proponen algo (un chiste, el copiloto, callarse) que se acepta con
+     * un «sí»; si la respuesta termina en pregunta, lo que se conteste se comenta en vez de no entenderse.
+     */
+    private fun chatReply(key: String, now: Long): String {
+        val h = humor()
+        fun offer(text: String, offerKey: String, yes: Command): String {
+            conversation.ask(Pending.Confirm(yes), now)
+            return "$text ${Personality.line(offerKey)}"
+        }
+        val reply = when (key) {
+            "fact" -> Personality.fact()
+            "saying" -> Personality.saying()
+            "riddle" -> {
+                val r = Personality.riddle()
+                conversation.ask(Pending.Guess(r), now)
+                return r.question
+            }
+            "tired" -> { conversation.ask(Pending.Confirm(Command.Info(InfoTopic.FUEL_NEAR)), now); Personality.chat(key, h) }
+            "bored" -> { conversation.ask(Pending.Confirm(Command.Joke), now); Personality.chat(key, h) }
+            // «Hoy no estás muy hablador»: se disculpa y propone el copiloto (si no está) o una curiosidad.
+            // Estaba en silencio y le pides que hable: vuelve.
+            "talkative" -> if (Silence.stop()) { copilotSnoozeUntil = 0; Silence.backReply(true) }
+                else if (!settings().copilotEnabled) offer(Personality.chat(key, h), "offer.copilot", Command.Copilot(true))
+                else offer(Personality.chat(key, h), "offer.fact", Command.Chat(if (kotlin.random.Random.nextBoolean()) "fact" else "question"))
+            "chatty" -> offer(Personality.chat(key, h), "offer.quiet", Command.Quiet)
+            "sad", "angry", "stressed", "traffic" -> offer(Personality.chat(key, h), "offer.joke", Command.Joke)
+            "lonely", "happy" -> offer(Personality.chat(key, h), "offer.chat", Command.Chat("question"))
+            else -> Personality.chat(key, h)
+        }
+        if (conversation.pending == null && reply.trimEnd().endsWith("?")) conversation.ask(Pending.Reply, now)
+        return reply
+    }
+
+    /**
+     * «Dónde comer», «hoteles», «campings»: los tres más cercanos, el primero en la ventanita y
+     * «¿te llevo?». Si aún no se había descargado, contesta que lo mira y lo dice al llegar.
+     */
+    private fun stays(c: Command.Stays, now: Long): String {
+        val pos = com.cockpitf30.nav.RouteTracker.state.value.position ?: com.cockpitf30.nav.RoutePois.state.value.position
+        val bearing = com.cockpitf30.nav.RouteTracker.state.value.bearing
+        val fl = com.cockpitf30.nav.FoodLodging
+        val before = fl.state.value
+        fun reply(): Pair<String, com.cockpitf30.nav.StayView?> {
+            val st = fl.state.value
+            val near = pos?.let { fl.views(it, bearing, st.stays) } ?: emptyList()
+            var kinds = c.kinds
+            // Sin restaurantes vale un bar, y sin hoteles un camping (y al revés).
+            if (near.none { it.stay.kind in kinds }) {
+                kinds = kinds + kinds.flatMap {
+                    when (it) {
+                        com.cockpitf30.nav.StayKind.EAT -> listOf(com.cockpitf30.nav.StayKind.DRINK)
+                        com.cockpitf30.nav.StayKind.DRINK -> listOf(com.cockpitf30.nav.StayKind.EAT)
+                        com.cockpitf30.nav.StayKind.SLEEP -> listOf(com.cockpitf30.nav.StayKind.CAMP)
+                        com.cockpitf30.nav.StayKind.CAMP -> listOf(com.cockpitf30.nav.StayKind.SLEEP)
+                    }
+                }
+            }
+            val r = fl.answer(kinds, near, st, pos != null)
+            r.second?.let { v ->
+                conversation.ask(Pending.Confirm(Command.GoTo(v.stay.name, v.stay.lat, v.stay.lon)), System.currentTimeMillis())
+                com.cockpitf30.nav.RouteAlerts.show(fl.alert(v).copy(at = System.currentTimeMillis()))
+            }
+            return r
+        }
+        if (pos == null) return reply().first
+        val far = before.center?.let { com.cockpitf30.nav.RouteTracker.distance(it, pos) > 2500 } ?: true
+        if (before.stays.isNotEmpty() && !far) return reply().first
+        fl.maybeFetch(null, pos, force = true)
+        val seq = hushSeq
+        scope.launch {
+            val done = kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                fl.state.first { it.updatedAt > before.updatedAt || (!it.loading && it.error != null) }
+            }
+            if (done != null) sayLater(reply().first, seq)
+        }
+        return if (before.stays.isNotEmpty()) reply().first.substringBefore(" ¿Te llevo") + " Lo actualizo, un momento."
+        else "Miro qué hay por aquí, un momento."
+    }
+
+    /**
+     * ¿El sitio geocodificado [place] se parece a lo que se pidió [query]? Comparte alguna palabra
+     * significativa (≥4 letras). Evita fijar en «Radares y rutas» una ciudad que no es la pedida
+     * cuando se pide una dirección o un POI que el geocodificador de ciudades no encuentra bien.
+     */
+    private fun placeMatchesQuery(place: String, query: String): Boolean {
+        fun words(s: String) = VoiceCommands.normalize(s).split(' ').filter { it.length >= 4 }.toSet()
+        val q = words(query)
+        if (q.isEmpty()) return true
+        val p = words(place)
+        return q.any { it in p }
+    }
+
+    private fun navigateTo(q: String) {
+        val nav = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q))).setPackage(GOOGLE_MAPS)
+        if (nav.resolveActivity(app.packageManager) != null) launch(app, nav)
+        else launch(app, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q))))
+    }
+
+    /** Una de las gasolineras de las que se acaba de hablar: describirla, su precio o ir. */
+    private fun station(c: Command.Station, now: Long): String {
+        val n = nearStations.getOrNull(c.index) ?: return Personality.line("nostations")
+        conversation.setStations(nearStations.size, c.index)
+        val s = n.station
+        return when (c.action) {
+            StationAction.DESCRIBE -> {
+                open(Screen.FUEL)
+                conversation.ask(Pending.Confirm(Command.Station(c.index, StationAction.GO)), now)
+                (if (c.index == 0) "La más cercana es " else "La siguiente es ") +
+                    "${s.brand}, a ${FuelStations.formatDistance(n.meters)}, en ${place(s)}" +
+                    (s.diesel?.let { ". El diésel, a ${FuelStations.formatPrice(it)} euros" } ?: "") +
+                    ". " + Personality.line("ask.go")
+            }
+            StationAction.PRICE -> {
+                conversation.ask(Pending.Confirm(Command.Station(c.index, StationAction.GO)), now)
+                when {
+                    s.diesel != null -> "En ${s.brand} el diésel está a ${FuelStations.formatPrice(s.diesel)} euros" +
+                        (s.gasoline95?.let { " y la gasolina 95 a ${FuelStations.formatPrice(it)}" } ?: "") + ". " + Personality.line("ask.go")
+                    s.gasoline95 != null -> "En ${s.brand} no hay diésel; la gasolina 95 está a ${FuelStations.formatPrice(s.gasoline95)} euros"
+                    else -> "No tengo los precios de ${s.brand}"
+                }
+            }
+            StationAction.GO -> {
+                afterSpeaking { navigateTo("${s.lat},${s.lon}") }
+                joke("Vamos a ${s.brand}, en ${place(s)}", "station.go")
+            }
+        }
+    }
+
+    /** El tiempo de un sitio nombrado: se consulta aparte (la pantalla sigue con su localidad). */
+    private fun weatherAt(c: Command.WeatherAt): String {
+        val seq = hushSeq
+        val es = Locale("es", "ES")
+        scope.launch {
+            val got = runCatching { WeatherRepository.forecastFor(c.place) }.getOrNull()
+            val text = if (got == null) "No encuentro el tiempo de ${c.place}." else {
+                val (place, f) = got
+                val d = f.days.getOrNull(c.offset)
+                when {
+                    c.offset == 0 -> "En ${place.name}, ${f.tempC} grados y ${wmoCondition(f.code).text.lowercase(es)}" +
+                        (d?.let { ". Hoy entre ${it.minC} y ${it.maxC}" } ?: "") +
+                        (d?.precipProbMax?.takeIf { it >= 30 }?.let { ". Probabilidad de lluvia del $it por ciento" } ?: "")
+                    d == null -> "No tengo previsión de ${place.name} para ese día."
+                    else -> (if (c.offset == 1) "Mañana" else "Pasado mañana") + " en ${place.name}, ${wmoCondition(d.code).text.lowercase(es)}, entre ${d.minC} y ${d.maxC} grados" +
+                        (d.precipProbMax?.takeIf { it >= 30 }?.let { ". Probabilidad de lluvia del $it por ciento" } ?: "")
+                }
+            }
+            sayLater(text, seq)
+        }
+        return "Miro el tiempo en ${c.place.split(' ').joinToString(" ") { w -> if (w.length > 3) w.replaceFirstChar { it.uppercase() } else w }}."
+    }
+
+    private fun weatherDay(offset: Int): String {
+        open(Screen.WEATHER)
+        val f = WeatherRepository.state.value.forecast ?: return "Todavía no tengo el tiempo"
+        val d = f.days.getOrNull(offset) ?: return "No tengo previsión para ese día"
+        val es = Locale("es", "ES")
+        val label = when (offset) {
+            0 -> "Hoy"
+            1 -> "Mañana"
+            2 -> "Pasado mañana"
+            else -> "El " + d.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, es)
+        }
+        val rain = d.precipProbMax?.takeIf { it >= 30 }?.let { ". Probabilidad de lluvia del $it por ciento" } ?: ""
+        val wind = (if (offset == 0) Wind.today(f) else Wind.day(f, d.date))?.let { ". $it" } ?: ""
+        return joke("$label, ${wmoCondition(d.code).text.lowercase(es)}, entre ${d.minC} y ${d.maxC} grados$rain$wind", "weather")
+    }
+
+    private fun info(topic: InfoTopic, now: Long = System.currentTimeMillis()): String {
+        val car = VehicleRepository.state.value
+        val es = Locale("es", "ES")
+        return when (topic) {
+            InfoTopic.RANGE -> {
+                val range = car.rangeKm?.let { "Te quedan unos $it kilómetros de autonomía" }
+                val level = car.fuelLevel?.let { "el depósito está al ${(it * 100).toInt()} por ciento" }
+                val key = if ((car.rangeKm ?: 999) < 80) "range.low" else "range"
+                if ((car.rangeKm ?: 999) < 80) conversation.ask(Pending.Confirm(Command.Info(InfoTopic.FUEL_NEAR)), now)
+                when {
+                    range != null && level != null -> joke("$range y $level", key)
+                    range != null -> joke(range, key)
+                    level != null -> level.replaceFirstChar { it.uppercase() }
+                    else -> "Todavía no me llega la autonomía del coche"
+                }
+            }
+            InfoTopic.FUEL_NEAR -> {
+                open(Screen.FUEL)
+                val route = RouteTracker.state.value
+                val pos = route.position
+                if (pos == null) {
+                    "No sé dónde estamos todavía; te abro las gasolineras"
+                } else {
+                    val list = if (!route.live) FuelRepository.demoList(FuelRepository.state.value.stations, DEMO_CENTER) else FuelRepository.state.value.stations
+                    nearStations = FuelStations.nearest(list, pos, limit = 5)
+                    if (nearStations.isEmpty()) "No tengo gasolineras cerca"
+                    else station(Command.Station(0, StationAction.DESCRIBE), now)
+                }
+            }
+            InfoTopic.TYRES -> {
+                open(Screen.VEHICLE)
+                "La caja no me da la presión. Te abro el iDrive original: entra en Estado del vehículo"
+            }
+            InfoTopic.DOORS -> {
+                open(Screen.VEHICLE)
+                joke("No puedo ver las puertas. Te abro el iDrive original", "doors")
+            }
+            InfoTopic.TRIP -> {
+                open(Screen.TRIP)
+                val trips = TripComputer.state.value
+                val trip = trips.current ?: trips.last
+                if (trip == null) "Aún no hay ningún viaje"
+                else joke("${if (trips.current != null) "Llevas" else "En el último viaje hiciste"} ${km(trip.distanceKm)} kilómetros en ${Copilot.duration(trip.durationMillis)}", "trip")
+            }
+            InfoTopic.WEATHER -> {
+                open(Screen.WEATHER)
+                val w = WeatherRepository.state.value
+                val f = w.forecast
+                if (f == null) "Todavía no tengo el tiempo"
+                else {
+                    val today = f.days.firstOrNull()
+                    val rain = today?.precipProbMax?.takeIf { it >= 30 }?.let { ". Probabilidad de lluvia del $it por ciento" } ?: ""
+                    joke((w.placeName?.let { "En $it, " } ?: "") + "${f.tempC} grados y ${wmoCondition(f.code).text.lowercase(es)}" +
+                        (today?.let { ". Hoy entre ${it.minC} y ${it.maxC}" } ?: "") + rain +
+                        (Wind.today(f)?.let { ". $it" } ?: ""), "weather")
+                }
+            }
+            InfoTopic.WIND -> {
+                val f = WeatherRepository.state.value.forecast
+                val w = f?.let { Wind.now(it) }
+                if (f == null || w == null) "Todavía no tengo el viento"
+                else {
+                    val route = RouteTracker.state.value
+                    val moving = (car.speedKmh ?: 0) >= 20 || (!route.live && route.position != null && com.cockpitf30.ui.components.DemoTour.running)
+                    val rel = if (moving && w.kmh >= Wind.CALM_KMH) " " + Wind.spokenRelative(w, Wind.relative(w.fromDeg, route.bearing)) else ""
+                    joke((Wind.today(f) ?: Wind.spoken(w)) + "." + rel, "weather")
+                }
+            }
+            InfoTopic.TIME -> LocalTime.now().let { joke("Son las ${it.hour}:${"%02d".format(it.minute)}", "time") }
+            InfoTopic.SPEED -> car.speedKmh?.let { joke("Vas a $it kilómetros por hora", "speed") } ?: "No me llega la velocidad"
+            InfoTopic.GUIDANCE -> com.cockpitf30.nav.MapsGuidanceState.current.value?.let { com.cockpitf30.nav.MapsGuidanceState.spoken(it) }
+                ?: com.cockpitf30.nav.DestinationProgress.spoken()
+                ?: if (!com.cockpitf30.nav.MapsGuidanceState.hasAccess(app)) "Para leer las indicaciones de Maps dame acceso a las notificaciones en Ajustes, Junto a Google Maps"
+                else "Maps no está navegando ahora mismo"
+        }
+    }
+
+    /** «Desactiva los avisos», «activa los avisos turísticos»… */
+    private fun alerts(c: Command.Alerts): String {
+        val st = settings()
+        val cat = c.category
+        if (cat == null) {
+            st.routeAlerts = c.on
+            if (!c.on) com.cockpitf30.nav.RouteAlerts.hide()
+            return if (c.on) "Avisos en ruta activados: radares, seguridad, combustible, descanso y sitios turísticos. Puedes quitar uno, por ejemplo: desactiva los avisos turísticos."
+            else joke("Vale, sin avisos en ruta. Si los quieres otra vez, di activa los avisos", "cancel")
+        }
+        st.setAlertCategory(cat, c.on)
+        if (c.on && !st.routeAlerts) st.routeAlerts = true
+        if (!c.on && (cat == com.cockpitf30.nav.AlertCategory.SAFETY || cat == com.cockpitf30.nav.AlertCategory.RADAR)) {
+            Asimov.obeyButCare()?.let { return "Avisos ${cat.spoken} desactivados. $it" }
+        }
+        return if (c.on) "Avisos ${cat.spoken} activados" else joke("Avisos ${cat.spoken} desactivados", "cancel")
+    }
+
+    // ---------------------------------------------------------------- copiloto
+
+    private fun startCopilot() {
+        if (copilotJob?.isActive == true || !resumed) return
+        copilotJob = scope.launch {
+            while (isActive) {
+                delay(15_000)
+                runCatching { copilotTick(force = false) }.onFailure { Log.w(TAG, "Copiloto", it) }
+            }
+        }
+    }
 
     /** Diagnóstico: olvidar el nombre del conductor, la conversación y las frases ya dichas. */
     fun forgetMemory(context: Context) {
@@ -1167,14 +2356,160 @@ object VoiceAssistant {
         copilotTick(force = true)
     }
 
+    private fun isDemo() = VehicleRepository.status.value.sourceName == "Demo"
+
     /** Fin de silencio que ya se ha anunciado (para decirlo una sola vez). */
-    internal var silenceEndSeen = 0L
+    private var silenceEndSeen = 0L
+
+    private fun copilotTick(force: Boolean) {
+        val st = settings()
+        val phase = _state.value.phase
+        val now = System.currentTimeMillis()
+        // El silencio se ha acabado solo: lo dice una vez, sin esperar al turno del copiloto.
+        val su = Silence.until.value
+        if (su != 0L && now >= su && su != silenceEndSeen) {
+            silenceEndSeen = su
+            Silence.stop()
+            if (announceIfFree(Silence.endedLine())) lastCopilotAt = now
+            return
+        }
+        if (!force) {
+            if (!resumed || !st.copilotEnabled || !st.assistantEnabled) return
+            if (phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) return
+            // Con Google Maps hablando, el copiloto espera su turno.
+            if (mapsTalking(5_000L)) return
+            if (now < copilotSnoozeUntil) return
+            val demo = isDemo()
+            // Solo con el coche en marcha (en demo, siempre).
+            if (!demo && TripComputer.state.value.current == null) return
+            val factor = com.cockpitf30.drive.DriveCoach.state.value.rhythm?.intervalFactor ?: 1f
+            if (now - maxOf(lastActivityAt, lastCopilotAt) < (Copilot.intervalMs(st.copilotMinutes, demo) * factor).toLong()) return
+        } else if (phase == AssistantPhase.LISTENING || phase == AssistantPhase.ANSWERING) return
+        val line = Copilot.next(copilotSnapshot(now), copilotMemory, knowsName = !Personality.userName.isNullOrBlank()) ?: return
+        lastCopilotAt = now
+        val question = line.text.contains('?')
+        // Descanso y madrugada: a veces con la Primera Ley (no permitir, por inacción, que te pase nada).
+        val law = if (line.id == "rest" || line.id == "late") Asimov.inaction()?.let { "$it " } else null
+        val text = (law ?: "") + if (question) line.text else Personality.spice(line.text, humor(), "copilot")
+        // Una pregunta sin propuesta («¿qué tal vas?»): lo que contestes se comenta en vez de no entenderse.
+        conversation.ask(line.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { line.text.trimEnd().endsWith("?") }, now)
+        conversation.record(null, null, text, now)
+        saveRecent()
+        say(text, listenAfter = if (question && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
+    }
+
+    private fun copilotSnapshot(now: Long): CopilotSnapshot {
+        val car = VehicleRepository.state.value
+        val trips = TripComputer.state.value
+        val trip = trips.current
+        val route = RouteTracker.state.value
+        val rw = com.cockpitf30.weather.RouteWeather.state.value
+        // Solo se cuenta como itinerario si se ha pedido ir a ese sitio en esta sesión; el destino que
+        // quedó guardado de un viaje anterior no se anuncia hasta que se vuelva a pedir una ruta.
+        val dest = rw.destination?.takeIf { rw.requested }
+        val pos = route.position
+        // Lo que falta por carretera (dato real de Google Maps si está navegando), no la línea recta
+        // desde una posición que puede ser vieja. Maps manda: su kilometraje es exacto, así que se usa
+        // siempre que exista; solo si no hay navegación en vivo se estima con la línea recta al destino.
+        val progress = com.cockpitf30.nav.DestinationProgress.state.value
+        val destKm = progress.remainingKm
+            ?: if (dest != null && pos != null && route.fix?.let { android.os.SystemClock.elapsedRealtime() - it.elapsedMs < 30_000 } == true)
+                RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(dest.lat, dest.lon)) * 1.25 / 1000.0 else null
+        val f = WeatherRepository.state.value.forecast
+        val cond = f?.code?.let(::wmoCondition)
+        val rainAhead = rw.points.firstOrNull { (it.precipProb ?: 0) >= 50 || (it.precipMm ?: 0f) >= 0.5f }?.km
+        val t = LocalTime.now()
+        return CopilotSnapshot(
+            now = now, hour = t.hour, minute = t.minute, demo = isDemo(),
+            speedKmh = car.speedKmh,
+            rhythm = com.cockpitf30.drive.DriveCoach.state.value.rhythm,
+            movingMs = trip?.movingMillis,
+            tripKm = trip?.distanceKm,
+            tripAvgKmh = trip?.avgSpeedKmh,
+            rangeKm = car.rangeKm,
+            avgConsumption = car.avgConsumption ?: trip?.avgConsumption(trips.tankLiters),
+            destName = progress.name ?: dest?.name,
+            destKm = destKm,
+            destArrival = progress.arrival.takeIf { destKm != null && progress.remainingKm != null },
+            weatherKind = cond?.kind,
+            weatherText = cond?.text,
+            tempC = f?.tempC ?: car.outsideTempC?.let { kotlin.math.round(it).toInt() },
+            rainAheadKm = rainAhead,
+            camerasNear = com.cockpitf30.nav.SpeedCameras.state.value.near.size,
+            sightsNear = if (settings().alertOn(com.cockpitf30.nav.AlertCategory.TOURISM)) com.cockpitf30.nav.RoutePois.state.value.near
+                .filter { it.poi.category == com.cockpitf30.nav.AlertCategory.TOURISM && it.poi.kind != "place" }.mapNotNull { it.poi.name }.take(2) else emptyList(),
+        )
+    }
+
+    /**
+     * «Pregunta a Google…»: busca la respuesta y la lee en dos o tres frases, sin abrir nada en
+     * pantalla (conduciendo, mirar la búsqueda es peligroso). Sin pregunta, parado se abre el asistente
+     * de Google como antes; en marcha se explica cómo pedirlo.
+     */
+    private fun askWeb(query: String?): String {
+        // «Búscalo en Google», «pregunta eso a Google»: lo último que preguntaste.
+        val q = query?.trim()?.takeUnless { VoiceCommands.normalize(it) in setOf("", "lo", "eso", "esto", "por favor", "eso por favor") }
+            ?: conversation.history().lastOrNull { it.heard != null && it.command !is Command.AskGoogle && it.heard.split(' ').size >= 3 }?.heard
+        if (q.isNullOrBlank()) {
+            val moving = (VehicleRepository.state.value.speedKmh ?: 0) > 5
+            return if (!moving && canOpenGoogleAssistant(null)) {
+                afterSpeaking { openGoogleAssistant(null) }
+                joke("Abro Google", "google")
+            } else "Dime la pregunta seguida, por ejemplo: pregunta a Google a qué hora cierra el Prado."
+        }
+        // «¿Hay atasco en la A-4?»: la DGT lo sabe mejor que una búsqueda.
+        com.cockpitf30.nav.TrafficInfo.roadQuestion(q)?.let { return askTraffic(it) }
+        val seq = hushSeq
+        val started = System.currentTimeMillis()
+        // A quién se pregunta primero (se dice en voz alta y sirve para avisar si al final contesta otro).
+        val st = settings()
+        val who = when {
+            (st.assistantAnswerKey ?: st.assistantCloudKey) != null -> "Gemini"
+            st.assistantSerpKey != null -> "Google"
+            else -> "la Wikipedia"
+        }
+        val job = scope.launch {
+            val a = withContext(Dispatchers.IO) { runCatching { webAnswer(q) }.getOrNull() }
+            val secs = (System.currentTimeMillis() - started) / 1000
+            logState("respuesta web en $secs s (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
+            // Si ha tardado, se avisa de que es la respuesta a lo de antes (puede que ya estuvieras a otra cosa).
+            val lead = (if (secs >= 6) READY.random() + " " else "") + fallbackLead(who, a?.source)
+            sayLater(a?.text?.let { lead + it } ?: noAnswer(who), seq)
+        }
+        // Si tarda mucho, una sola vez: que sepas que sigue en ello.
+        scope.launch {
+            delay(9_000)
+            if (job.isActive && seq == hushSeq) sayLater(STILL.random(), seq)
+        }
+        // Dice a quién lo pregunta y repite lo que ha oído: si el reconocedor lo ha oído mal, lo sabes antes.
+        return ASKING.random().format(who, q.trimEnd('?', '.')) + " " + WILL_TELL.random()
+    }
 
     /** Aviso de consulta externa: «Se lo pregunto a Gemini: …». %1$s = a quién, %2$s = la pregunta. */
-    internal val ASKING = listOf("Se lo pregunto a %1\$s: %2\$s.", "Consulto a %1\$s: %2\$s.", "Le pregunto a %1\$s: %2\$s.")
-    internal val WILL_TELL = listOf("Te aviso en cuanto lo tenga.", "Te lo cuento en cuanto conteste.", "En unos segundos te digo.")
-    internal val STILL = listOf("Sigue buscando, un momento.", "Está tardando un poco, sigo esperando.", "Todavía nada, dame un segundo más.")
-    internal val READY = listOf("Ya lo tengo.", "Ya está.", "Ya ha contestado.")
+    private val ASKING = listOf("Se lo pregunto a %1\$s: %2\$s.", "Consulto a %1\$s: %2\$s.", "Le pregunto a %1\$s: %2\$s.")
+    private val WILL_TELL = listOf("Te aviso en cuanto lo tenga.", "Te lo cuento en cuanto conteste.", "En unos segundos te digo.")
+    private val STILL = listOf("Sigue buscando, un momento.", "Está tardando un poco, sigo esperando.", "Todavía nada, dame un segundo más.")
+    private val READY = listOf("Ya lo tengo.", "Ya está.", "Ya ha contestado.")
+
+    /** Pregunta con las claves de Ajustes (SerpApi con su tope mensual, Gemini, Wikipedia). Bloquea. */
+    private fun webAnswer(q: String): WebAnswer.Answer? {
+        val st = settings()
+        val left = st.serpMonthlyCap - st.serpSearchesThisMonth
+        return WebAnswer.ask(q, st.assistantAnswerKey ?: st.assistantCloudKey, st.assistantAnswerModel,
+            serpKey = st.assistantSerpKey, allowSerp = left > 0, onSerpSearch = { st.addSerpSearch() }, serpBudgetLeft = left)
+    }
+
+    /** Tráfico en una carretera según la DGT, leído en cuanto llega. */
+    private fun askTraffic(road: String): String {
+        val seq = hushSeq
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { com.cockpitf30.nav.TrafficInfo.spokenFor(road) }.getOrNull() }
+            logState("tráfico $road (${com.cockpitf30.nav.TrafficInfo.lastError ?: "ok"})")
+            sayLater(text ?: "No he podido consultar la DGT ahora mismo.", seq)
+        }
+        return "Miro la DGT en la $road."
+    }
+
 
     /** Prueba de Ajustes: el tráfico en la A-4. */
     fun testTraffic(context: Context) {
@@ -1195,6 +2530,30 @@ object VoiceAssistant {
         }
     }
 
+    private fun canOpenGoogleAssistant(query: String?): Boolean = googleIntent(query) != null
+
+    /** Abre la app de Google con la pregunta, o el asistente de Google si no hay pregunta. */
+    private fun openGoogleAssistant(query: String?): Boolean {
+        val intent = googleIntent(query) ?: return false
+        launch(app, intent)
+        return true
+    }
+
+    private fun googleIntent(query: String?): Intent? {
+        val pm = app.packageManager
+        val candidates = if (query != null) {
+            listOf(
+                Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query).setPackage("com.google.android.googlequicksearchbox"),
+                Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query),
+            )
+        } else {
+            listOf(Intent(Intent.ACTION_VOICE_COMMAND), Intent("android.intent.action.ASSIST"))
+        }
+        return candidates.firstOrNull { it.resolveActivity(pm) != null }
+    }
+
+    // ---------------------------------------------------------------- voz
+
     /** Estado del motor de voz de la radio, para Diagnóstico. */
     enum class TtsStatus(val text: String) {
         STARTING("arrancando"),
@@ -1203,14 +2562,94 @@ object VoiceAssistant {
         READY("listo"),
     }
 
-    internal val _tts = MutableStateFlow(TtsStatus.STARTING)
+    private val _tts = MutableStateFlow(TtsStatus.STARTING)
     val ttsStatus: StateFlow<TtsStatus> = _tts.asStateFlow()
     /** Motor de voz en uso (paquete) y último error al hablar, para Diagnóstico. */
-    @Volatile var ttsEngine: String? = null; internal set
-    @Volatile var ttsLastError: String? = null; internal set
+    @Volatile var ttsEngine: String? = null; private set
+    @Volatile var ttsLastError: String? = null; private set
 
     /** Paquete de «Servicios de voz de Google» (voces naturales sin conexión, también de hombre). */
     const val GOOGLE_TTS = "com.google.android.tts"
+
+    private fun initTts() {
+        // Si no estaba listo (p. ej. se acaba de instalar el motor o la voz española), se vuelve a probar.
+        if (tts != null && (ttsReady || _tts.value == TtsStatus.STARTING)) return
+        tts?.let { runCatching { it.shutdown() } }
+        tts = null
+        ttsReady = false
+        val engines = runCatching { TextToSpeech(app, null).let { t -> t.engines.also { t.shutdown() } } }.getOrNull().orEmpty()
+        // Sin ningún motor, TextToSpeech no llama nunca al init o falla: se avisa en Diagnóstico.
+        _tts.value = if (engines.isEmpty()) TtsStatus.NO_ENGINE else TtsStatus.STARTING
+        if (engines.isEmpty()) Log.w(TAG, "No hay motor de voz")
+        // Si está el de Google, ese (voces naturales); si no, el que tenga la radio por defecto.
+        val engine = engines.firstOrNull { it.name == GOOGLE_TTS }?.name
+        val listener = TextToSpeech.OnInitListener { status ->
+            val t = tts ?: return@OnInitListener
+            ttsEngine = runCatching { t.defaultEngine }.getOrNull()
+            if (status != TextToSpeech.SUCCESS) {
+                _tts.value = TtsStatus.NO_ENGINE
+                return@OnInitListener
+            }
+            if (engine != null) ttsEngine = engine
+            val r = t.setLanguage(Locale("es", "ES"))
+            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+            _tts.value = if (ttsReady) TtsStatus.READY else TtsStatus.NO_SPANISH
+            applyVoice()
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    ttsLastError = null
+                    gapSince = if (utteranceId?.startsWith("$replyId#gap") == true) System.currentTimeMillis() else 0L
+                    if (chunkIndex(utteranceId) == 0) markSpeechStarted()
+                    chunkIndex(utteranceId)?.let { i -> speechOffsets.getOrNull(i)?.let { spokenPos = maxOf(spokenPos, it) } }
+                }
+                // Palabra que está diciendo: para saber dónde seguir tras «pausa» y no confundir su voz con una orden.
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    if (utteranceId?.startsWith(ROBOT_ID) != true) SpeechPulse.word()
+                    chunkIndex(utteranceId)?.let { i -> spokenPos = (speechOffsets.getOrNull(i) ?: 0) + start }
+                }
+                // El audio que va a sonar (copia del que sale por el altavoz): referencia del eco para poder
+                // cortarla hablando encima ([EchoRef]). Solo de los trozos de la frase en curso.
+                override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+                    if (utteranceId == null || chunkIndex(utteranceId) == null) return
+                    synthRate[utteranceId] = if (audioFormat == AudioFormat.ENCODING_PCM_16BIT) sampleRateInHz * channelCount.coerceAtLeast(1) else 0
+                }
+                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+                    val id = utteranceId ?: return
+                    val rate = synthRate[id] ?: return
+                    if (rate > 0 && audio != null && chunkIndex(id) != null) echoRef.refBytes(audio, rate, System.currentTimeMillis())
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    ttsLastError = "error $errorCode al hablar"
+                    // La voz con Internet ha fallado (red lenta o caída): 10 min con la del coche.
+                    if (errorCode == TextToSpeech.ERROR_NETWORK || errorCode == TextToSpeech.ERROR_NETWORK_TIMEOUT ||
+                        runCatching { tts?.voice?.isNetworkConnectionRequired == true }.getOrDefault(false)) {
+                        netVoiceOffUntil = System.currentTimeMillis() + 10 * 60_000L
+                        scope.launch { applyVoice() }
+                    }
+                    @Suppress("DEPRECATION") onError(utteranceId)
+                }
+                override fun onDone(utteranceId: String?) {
+                    when {
+                        utteranceId?.startsWith(ROBOT_ID) == true -> robotReady[utteranceId] = true
+                        // Solo cuenta el aviso del último trozo de la frase en curso: el de una anterior
+                        // (cortada por la nueva) o el de un trozo intermedio daba por terminada la frase a medias.
+                        utteranceId != null && utteranceId == lastChunkId -> scope.launch { if (utteranceId == lastChunkId) finishSoon("aviso del motor") }
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId?.startsWith(ROBOT_ID) == true) { robotReady[utteranceId] = false; return }
+                    scope.launch {
+                        // Un trozo que falla no corta los siguientes (ya están en cola); solo el último termina.
+                        if (utteranceId != null && utteranceId == lastChunkId) doneSpeaking("error del motor de voz")
+                    }
+                }
+            })
+        }
+        tts = if (engine != null) TextToSpeech(app, listener, engine) else TextToSpeech(app, listener)
+    }
+
+    private fun isInstalled(pkg: String) = runCatching { app.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
 
     /** Diagnóstico: abre Play Store en «Servicios de voz de Google». */
     fun installVoiceEngine(context: Context) {
@@ -1234,31 +2673,35 @@ object VoiceAssistant {
         initTts()
     }
 
-    internal const val ROBOT_ID = "robot-"
+    private const val ROBOT_ID = "robot-"
     /** Espera máxima a que arranque el motor de voz antes de decir un aviso. */
     private const val TTS_WAIT_MS = 6_000L
-    internal const val REPLY_ID = "reply-"
-    internal var replySeq = 0
+    private const val REPLY_ID = "reply-"
+    private var replySeq = 0
     /** Id de la frase que se está diciendo: los avisos de otras se ignoran. */
-    @Volatile internal var replyId = REPLY_ID + 0
-    internal var robotSeq = 0
+    @Volatile private var replyId = REPLY_ID + 0
+    private var robotSeq = 0
     /** Síntesis a archivo de la voz TARS: true = lista, false = falló (por id). */
-    internal val robotReady = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
-    internal var robotJob: Job? = null
+    private val robotReady = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private var robotJob: Job? = null
     /** Dónde empieza cada trozo de la frase en curso (letra) y el id del último trozo. */
-    @Volatile internal var speechOffsets: List<Int> = emptyList()
-    @Volatile internal var lastChunkId: String? = null
-    internal var speechStartedAt = 0L
-    internal var speechEstimateMs = 0L
+    @Volatile private var speechOffsets: List<Int> = emptyList()
+    @Volatile private var lastChunkId: String? = null
+    private var speechStartedAt = 0L
+    private var speechEstimateMs = 0L
     /** Cómo acabó la última frase (Diagnóstico): para ver si se corta y por qué. */
     @Volatile var lastSpeechEnd: String? = null; private set
 
-    internal var player: AudioTrack? = null
+    private fun chunkIndex(id: String?): Int? {
+        val p = "$replyId#"
+        return if (id != null && id.startsWith(p)) id.substring(p.length).toIntOrNull() else null
+    }
+    private var player: AudioTrack? = null
     /** Desde cuándo está en la pausa entre dos frases (0 = hablando o callada). */
-    @Volatile internal var gapSince = 0L
+    @Volatile private var gapSince = 0L
     /** Ruido de fondo del micro con ella callada (media lenta), para oír voz en las pausas. */
-    @Volatile internal var ambient = 0.02f
-    @Volatile internal var robotBroken = false
+    @Volatile private var ambient = 0.02f
+    @Volatile private var robotBroken = false
 
     /** Voces en español del motor de la radio (para elegir en Diagnóstico). */
     fun spanishVoices(): List<String> = runCatching {
@@ -1295,6 +2738,18 @@ object VoiceAssistant {
         }.onFailure { Log.w(TAG, "Voz", it) }
     }
 
+    /**
+     * Una voz de hombre en español si el motor la marca así («male» en el nombre o las
+     * características) o, en el motor de Google, las que suelen ser masculinas (es-ES «eed»/«eef»,
+     * es-US «esd»). Si no, null (la voz por defecto). Se prefieren las que no necesitan Internet.
+     */
+    private fun maleVoice(voices: List<android.speech.tts.Voice>): android.speech.tts.Voice? {
+        val male = Regex("(^|[^e])male")
+        val local = voices.sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.locale.country != "ES" }))
+        return local.firstOrNull { v -> male.containsMatchIn(v.name.lowercase()) || v.features.orEmpty().any { male.containsMatchIn(it.lowercase()) } }
+            ?: listOf("es-es-x-eed", "es-es-x-eef", "es-us-x-esd").firstNotNullOfOrNull { id -> local.firstOrNull { it.name.lowercase().startsWith(id) } }
+    }
+
     /** Diagnóstico: pasar a la siguiente voz en español y probarla. Devuelve su nombre. */
     fun nextVoice(context: Context): String? {
         app = context.applicationContext
@@ -1324,7 +2779,7 @@ object VoiceAssistant {
      * que deja escuchando); si vuelve a fallar en poco rato, uno que da ideas; con humor, a veces uno
      * gracioso. Una frase de una o dos palabras suele ser ruido mal oído: corto.
      */
-    internal fun unknownKey(text: String): String {
+    private fun unknownKey(text: String): String {
         val now = System.currentTimeMillis()
         unknownRun = if (now - unknownAt < 60_000L) unknownRun + 1 else 1
         unknownAt = now
@@ -1357,8 +2812,12 @@ object VoiceAssistant {
         })
     }
 
-    @Volatile internal var cloudReply: String? = null
-    @Volatile internal var cloudOffUntil = 0L
+    @Volatile private var cloudReply: String? = null
+    @Volatile private var cloudOffUntil = 0L
+
+    /** ¿Esta frase con la voz en la nube? Con clave, datos y sin fallo reciente. */
+    private fun useCloud(): Boolean = settings().assistantCloudVoice && settings().assistantCloudKey != null &&
+        System.currentTimeMillis() > cloudOffUntil && settings().cloudCharsThisMonth < settings().cloudMonthlyCap && online()
 
     /** Ajustes: probar la voz en la nube. Devuelve el error si no ha ido (bloqueante corto: en IO). */
     fun testCloudVoice(context: Context) {
@@ -1377,10 +2836,38 @@ object VoiceAssistant {
         return next
     }
 
+    /** ¿Hay Internet de verdad (red validada)? */
+    private fun online(): Boolean = runCatching {
+        val cm = app?.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(false)
+
     /** Hasta cuándo no se prueba la voz con Internet (tras fallar por red). */
-    @Volatile internal var netVoiceOffUntil = 0L
+    @Volatile private var netVoiceOffUntil = 0L
     /** Con qué estado de red se eligió la voz (para cambiarla si llega o se va la cobertura). */
-    @Volatile internal var voiceOnline: Boolean? = null
+    @Volatile private var voiceOnline: Boolean? = null
+
+    /** Antes de hablar: si ha cambiado la cobertura, voz con o sin Internet. */
+    private fun refreshNetVoice() {
+        if (!settings().assistantNetVoice || settings().assistantRobotVoice) return
+        val now = online() && System.currentTimeMillis() > netVoiceOffUntil
+        if (now != voiceOnline) applyVoice()
+    }
+
+    /**
+     * La variante con Internet de [base] en el motor de Google («es-es-x-eea-local» → «…-network»),
+     * o, si no tiene, una de red del mismo país. Null si el motor no tiene voces de red en español.
+     */
+    private fun networkTwin(all: List<android.speech.tts.Voice>, base: android.speech.tts.Voice?): android.speech.tts.Voice? {
+        val net = all.filter { it.isNetworkConnectionRequired && it.locale.language == "es" }
+        if (net.isEmpty()) return null
+        if (base?.isNetworkConnectionRequired == true) return base
+        val twin = base?.name?.lowercase()?.substringBeforeLast('-')
+        // Solo la misma voz en versión de red: otra distinta cambiaba la voz elegida (p. ej. la masculina).
+        return net.firstOrNull { twin != null && it.name.lowercase().substringBeforeLast('-') == twin }
+    }
 
     /** Diagnóstico: probar la voz con una frase. */
     fun testVoice(context: Context) {
@@ -1399,24 +2886,311 @@ object VoiceAssistant {
      * Lo que hay que hacer cuando termine de hablar: abrir Maps, la música, llamar… Si se abriera
      * antes, Maps se pone delante y corta la frase (la app pasa a segundo plano).
      */
-    internal var afterSpeech: (() -> Unit)? = null
+    private var afterSpeech: (() -> Unit)? = null
+
+    private fun afterSpeaking(action: () -> Unit) { afterSpeech = action }
+
+    private fun runAfterSpeech() {
+        val a = afterSpeech ?: return
+        afterSpeech = null
+        runCatching { a() }.onFailure { Log.w(TAG, "Tras hablar", it) }
+    }
 
     /**
      * Sube cada vez que el conductor manda callar («cancela», tocar la tarjeta…): lo que estaba
      * pendiente de decirse después (la explicación turística que aún se descargaba, el resto de una
      * frase cortada por un radar) se descarta en vez de empezar a sonar al momento.
      */
-    @Volatile internal var hushSeq = 0
+    @Volatile private var hushSeq = 0
+
+    private fun hush(why: String) { hushSeq++; logState("callado: $why") }
 
     /** Lo último que dijo (para no tomar su eco por una orden). */
-    internal var lastSaid = ""
+    private var lastSaid = ""
+
+    private fun say(text: String, listenAfter: Long = 0L) {
+        noteCut("otra frase: «${text.take(40)}»")
+        // Al hablar se acaba cualquier escucha. Antes, si la explicación llegaba durante la escucha
+        // seguida (p. ej. «información turística» tras «un momento»), el reconocedor de Google seguía
+        // abierto mientras hablaba: se oía a sí misma, o se acababa el tiempo, y cortaba la frase.
+        listenUntil = 0
+        followUp = false
+        if (google != null) { stopGoogle(); backToVosk() }
+        lastSaid = text
+        listenAfterReply = listenAfter
+        spokenPos = 0
+        replyId = REPLY_ID + (++replySeq)
+        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0) }
+        SpeechPulse.speaking(true)
+        unmuteJob?.cancel()
+        stopSpeaking(newSpeech = true)
+        echoRef.newSpeech()
+        synthRate.clear()
+        // Por frases: empieza a sonar antes (no espera a preparar todo el texto, que con poca
+        // conexión o la voz TARS tardaba) y una explicación larga no depende de una sola síntesis.
+        val written = SpeechChunks.split(text)
+        speechOffsets = SpeechChunks.offsets(text, written)
+        // «Athoox» se escribe así pero se dice «Átox» (la voz española leería «Ato-ox»).
+        val chunks = written.map { it.replace("Athoox", "Átox") }
+        lastChunkId = "$replyId#${chunks.size - 1}"
+        speechStartedAt = System.currentTimeMillis()
+        speechEstimateMs = text.length * 75L
+        val t = tts
+        if (t != null && ttsReady && settings().assistantSpeaks && chunks.isNotEmpty()) {
+            // No escuchar mientras habla la radio: se oiría a sí misma.
+            muted = true
+            refreshNetVoice()
+            val filter = settings().assistantRobotVoice && settings().assistantRobotStrength.filter
+            if (useCloud() && startRobot(t, chunks, cloud = true)) {
+                // Voz en la nube: por el mismo camino de audio que la TARS (con su filtro si toca).
+            } else if (filter && !robotBroken && startRobot(t, chunks)) {
+                // El final lo marca la reproducción ([playRobotChunks]).
+            } else {
+                speakPlain(t, chunks, 0)
+            }
+        } else {
+            if (settings().assistantSpeaks) {
+                ttsLastError = "no habla: motor de voz ${_tts.value.text}"
+                initTts() // por si ya se ha instalado
+            }
+            unmuteJob = scope.launch { delay(1_200); doneSpeaking("sin voz") }
+        }
+    }
+
+    /** Volumen propio del asistente (Ajustes), 0..1 para el motor de voz. */
+    private fun volumeFraction(): Float = (settings().assistantVolume / 100f).coerceIn(0.05f, 1f)
+
+    private fun volumeParams(): Bundle = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volumeFraction()) }
+
+    /** Voz TARS por encima de 100 %: se amplifica la señal (recortando picos). */
+    private fun gained(samples: ShortArray): ShortArray {
+        val g = settings().assistantVolume / 100f
+        if (g <= 1.01f) return samples
+        return ShortArray(samples.size) { i -> (samples[i] * g).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort() }
+    }
+
+    /** Dice con la voz normal los trozos desde [from] (en cola, uno tras otro). */
+    private fun speakPlain(t: TextToSpeech, chunks: List<String>, from: Int) {
+        val gaps = chunks.drop(from).sumOf { it.length } >= LONG_REPLY_CHARS
+        for (i in from until chunks.size) {
+            t.speak(chunks[i], if (i == from) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, volumeParams(), "$replyId#$i")
+            if (gaps && i < chunks.lastIndex) t.playSilentUtterance(GAP_MS.toLong(), TextToSpeech.QUEUE_ADD, "$replyId#gap$i")
+        }
+        // El aviso real es onDone del último trozo; esto es solo por si el motor no lo manda.
+        val left = chunks.drop(from).sumOf { it.length }
+        unmuteJob?.cancel()
+        unmuteJob = finishWhenSilent(4_000L + left * 140L, "tiempo estimado")
+    }
+
+    /** Pide al motor cada trozo en un WAV (en cola) y arranca la reproducción con efecto TARS. */
+    private fun startRobot(t: TextToSpeech, chunks: List<String>, cloud: Boolean = false): Boolean {
+        robotReady.clear()
+        robotPreloaded.clear()
+        val ids = chunks.map { ROBOT_ID + (++robotSeq) }
+        cloudReply = if (cloud) replyId else null
+        if (cloud) {
+            val key = settings().assistantCloudKey ?: return false
+            val voice = settings().assistantCloudVoiceName
+            val st = settings().assistantRobotStrength
+            val rate = (if (settings().assistantRobotVoice) st.rate else 1f) * settings().assistantSpeechRate / 100f
+            for (i in chunks.indices) {
+                synchronized(robotCache) { robotCache[robotKey(chunks[i])] }?.let { robotPreloaded[ids[i]] = it; robotReady[ids[i]] = true }
+            }
+            // En orden, uno tras otro: el primero (frase corta) llega antes y empieza a sonar.
+            scope.launch(Dispatchers.IO) {
+                for (i in chunks.indices) {
+                    if (robotReady[ids[i]] == true) continue
+                    val ok = CloudTts.synthesize(key, chunks[i], voice, rate, robotFile(ids[i]))
+                    if (ok) settings().addCloudChars(chunks[i].length)
+                    robotReady[ids[i]] = ok
+                }
+            }
+            val rid = replyId
+            robotJob = scope.launch { playRobotChunks(rid, ids, chunks) }
+            return true
+        }
+        for (i in chunks.indices) {
+            // Frases cortas ya dichas antes («Rendimiento», «Radares en ruta»): sin volver a sintetizar.
+            val cached = synchronized(robotCache) { robotCache[robotKey(chunks[i])] }
+            if (cached != null) { robotPreloaded[ids[i]] = cached; robotReady[ids[i]] = true; continue }
+            val r = runCatching { t.synthesizeToFile(chunks[i], Bundle(), robotFile(ids[i]), ids[i]) }.getOrDefault(TextToSpeech.ERROR)
+            if (r != TextToSpeech.SUCCESS) {
+                if (i == 0) { robotReady.clear(); return false }
+                robotReady[ids[i]] = false
+            }
+        }
+        val rid = replyId
+        robotJob = scope.launch { playRobotChunks(rid, ids, chunks) }
+        return true
+    }
+
+    /**
+     * Reproduce los trozos TARS según van estando listos, en un solo AudioTrack en modo stream (antes
+     * todo el texto iba a un búfer estático, que en algunas radios/tablets no admite tanto audio).
+     */
+    private suspend fun playRobotChunks(rid: String, ids: List<String>, chunks: List<String>) {
+        var track: AudioTrack? = null
+        var rate = 0
+        var written = 0L
+        try {
+            for (i in ids.indices) {
+                var w = 0L
+                while (robotReady[ids[i]] == null && w < 30_000L) { delay(50); w += 50 }
+                if (replyId != rid) return
+                val file = robotFile(ids[i])
+                val key: String? = robotKey(chunks[i])
+                val pcm = robotPreloaded.remove(ids[i]) ?: if (robotReady[ids[i]] == true) withContext(Dispatchers.Default) {
+                    val st = settings().assistantRobotStrength
+                    val filter = settings().assistantRobotVoice && st.filter
+                    RobotVoice.readWav(file)?.let { if (filter) RobotVoice.process(it, st) else it }
+                }?.also { p -> if (key != null && chunks[i].length <= ROBOT_CACHE_CHARS && p.samples.isNotEmpty()) synchronized(robotCache) { robotCache[key] = p } } else null
+                file.delete()
+                if (replyId != rid) return
+                if (pcm == null || pcm.samples.isEmpty()) {
+                    // La voz TARS no sale: lo que falta, con la voz normal (y no se reintenta hasta reiniciar).
+                    if (cloudReply == rid) {
+                        // La nube no responde (sin datos, clave…): 5 min con la voz de la radio.
+                        Log.w(TAG, "Voz en la nube: ${CloudTts.lastError}")
+                        cloudOffUntil = System.currentTimeMillis() + 5 * 60_000L
+                    } else {
+                        Log.w(TAG, "Voz robot no disponible en el trozo $i; voz normal")
+                        robotBroken = true
+                    }
+                    track?.let { tr -> waitPlayed(tr, written) }
+                    if (replyId != rid) return
+                    stopPlayer()
+                    tts?.let { speakPlain(it, chunks, i) } ?: doneSpeaking("sin voz TARS")
+                    return
+                }
+                if (track == null || pcm.rate != rate) {
+                    track?.let { tr -> waitPlayed(tr, written) }
+                    stopPlayer()
+                    rate = pcm.rate
+                    written = 0
+                    val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    track = runCatching {
+                        AudioTrack.Builder()
+                            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                            .setBufferSizeInBytes(maxOf(minBuf, rate)) // ~0,5 s
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build().also { it.setVolume(volumeFraction()); it.play() }
+                    }.onFailure { Log.w(TAG, "AudioTrack", it) }.getOrNull()
+                    if (track == null) {
+                        robotBroken = true
+                        tts?.let { speakPlain(it, chunks, i) } ?: doneSpeaking("sin AudioTrack")
+                        return
+                    }
+                    player = track
+                    SpeechPulse.robotTrack(track, rate)
+                }
+                if (i == 0) markSpeechStarted()
+                // Mientras suena este trozo, todo él cuenta como «ya dicho» (para no tomar su eco por una orden).
+                spokenPos = speechOffsets.getOrNull(i + 1) ?: (_state.value.reply?.length ?: 0)
+                val tr = track
+                val out = gained(pcm.samples)
+                // Lo que va a sonar, antes de escribirlo (write espera a que haya hueco en la pista).
+                echoRef.ref(out, out.size, rate, System.currentTimeMillis())
+                val n = withContext(Dispatchers.IO) { runCatching { tr.write(out, 0, out.size) }.getOrDefault(-1) }
+                if (n < 0 || replyId != rid) return
+                SpeechPulse.robotSamples(out, n)
+                written += n
+                if (i < ids.lastIndex && (_state.value.reply?.length ?: 0) >= LONG_REPLY_CHARS) {
+                    // Pausa entre frases (ver GAP_MS): silencio en la pista y se marca cuando empieza a sonar.
+                    val gap = ShortArray(rate * GAP_MS / 1000)
+                    val g = withContext(Dispatchers.IO) { runCatching { tr.write(gap, 0, gap.size) }.getOrDefault(-1) }
+                    if (g < 0 || replyId != rid) return
+                    val gapStartFrame = written
+                    written += g
+                    scope.launch {
+                        var w = 0L
+                        while (w < 20_000 && replyId == rid && player === tr &&
+                            runCatching { (tr.playbackHeadPosition.toLong() and 0xffffffffL) < gapStartFrame }.getOrDefault(false)) { delay(50); w += 50 }
+                        if (replyId == rid) { gapSince = System.currentTimeMillis(); delay(GAP_MS.toLong()); gapSince = 0L }
+                    }
+                }
+            }
+            track?.let { waitPlayed(it, written) }
+            if (replyId != rid) return
+            stopPlayer()
+            doneSpeaking("voz TARS terminada")
+        } finally {
+            ids.forEach { robotFile(it).delete() }
+        }
+    }
+
+    /** Espera a que el AudioTrack haya sonado [frames] muestras (o se pare). */
+    private suspend fun waitPlayed(track: AudioTrack, frames: Long) {
+        var w = 0L
+        while (w < 60_000L && player === track &&
+            runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames }.getOrDefault(false)) {
+            delay(40); w += 40
+        }
+        // Lo que aún está en el altavoz (la cabeza de lectura va por delante de lo que se oye).
+        delay(TAIL_MS)
+    }
+
+    /**
+     * Plan B por si el motor de voz no avisa al terminar (onDone): pasado el tiempo estimado, solo da
+     * por terminada la frase cuando el motor ya no está hablando. Antes se cortaba a la hora
+     * estimada aunque siguiera hablando (en una tablet, con avisos largos o voz más lenta): se
+     * quitaba el texto, subía la radio y se pisaban los audios.
+     */
+    private fun finishWhenSilent(estimateMs: Long, why: String) = scope.launch {
+        delay(estimateMs)
+        var waited = 0L
+        while (waited < 120_000L && (runCatching { tts?.isSpeaking == true }.getOrDefault(false) ||
+                player?.playState == AudioTrack.PLAYSTATE_PLAYING)) {
+            delay(50)
+            waited += 50
+        }
+        doneSpeaking(why)
+    }
+
+    /**
+     * El motor dice que ha terminado. Algunos motores lo avisan al acabar de generar el audio, no al
+     * acabar de sonar: si aún suena, se espera a que calle.
+     */
+    private fun finishSoon(why: String) {
+        unmuteJob?.cancel()
+        // Margen: algunos motores (tablets Xiaomi) avisan y dejan de decir «hablando» con el final
+        // aún en el altavoz; se volvía a escuchar antes de tiempo y se oía a sí misma.
+        // Si se sabe lo que suena y con qué retraso vuelve, se espera justo a que acabe (antes 0,5 s fijos).
+        val end = echoRef.refEndMs
+        // 1.0.86: el motor de Android avisa onDone cuando el audio YA ha sonado (espera a la pista): la
+        // cola es solo la latencia del altavoz. Antes 0,5 s fijos + sondeo cada 0,3 s = hasta 0,8 s de
+        // silencio antes del pitido en cada turno.
+        val margin = if (echoRef.ready && end > 0) (end + echoRef.lag * EchoRef.FRAME_MS + 80 - System.currentTimeMillis()).coerceIn(60L, 800L) else TAIL_MS
+        unmuteJob = finishWhenSilent(margin, why)
+    }
 
     /** Voz TARS ya procesada de frases cortas (las confirmaciones de pantalla se repiten mucho). */
-    internal val robotCache = object : LinkedHashMap<String, Pcm>(16, 0.75f, true) {
+    private val robotCache = object : LinkedHashMap<String, Pcm>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pcm>?) = size > 48
     }
-    internal val robotPreloaded = java.util.concurrent.ConcurrentHashMap<String, Pcm>()
-    internal const val ROBOT_CACHE_CHARS = 40
+    private val robotPreloaded = java.util.concurrent.ConcurrentHashMap<String, Pcm>()
+    private const val ROBOT_CACHE_CHARS = 40
+    private fun robotKey(chunk: String) = "${if (useCloud()) "cloud:" + settings().assistantCloudVoiceName else "local"}|${settings().assistantSpeechRate}|${settings().assistantPitch}|${settings().assistantRobotVoice && settings().assistantRobotStrength.filter}|${settings().assistantRobotStrength}|${runCatching { tts?.voice?.name }.getOrNull()}|$chunk"
+
+    private fun robotFile(id: String) = java.io.File(app.cacheDir, "$id.wav")
+
+    /** ¿Sigue sonando su voz? (motor de voz o el audio de la voz TARS) */
+    private fun stillTalking(): Boolean =
+        runCatching { tts?.isSpeaking == true }.getOrDefault(false) || runCatching { player?.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false) || robotJob?.isActive == true
+
+    private fun stopPlayer() {
+        player?.let { runCatching { it.stop() }; it.release() }
+        player = null
+    }
+
+    private fun stopSpeaking(newSpeech: Boolean = false) {
+        if (!newSpeech) _state.update { it.copy(speaking = false) }
+        tts?.stop()
+        robotJob?.cancel()
+        robotJob = null
+        robotReady.clear()
+        stopPlayer()
+    }
 
     /**
      * Mientras habla se le puede interrumpir:
@@ -1425,7 +3199,7 @@ object VoiceAssistant {
      * - «pausa»: corta y espera a «sigue» / «continúa» para retomar donde iba.
      * - «espera», «un momento», «a ver»…: corta y escucha sin perder el hilo («sigue» también retoma).
      */
-    internal fun onBargeIn(text: String) {
+    private fun onBargeIn(text: String) {
         if (_state.value.phase != AssistantPhase.ANSWERING || !muted) return
         val wake = VoiceCommands.afterWakeWord(text) != null
         val action = if (wake) null else VoiceCommands.bargeAction(text)
@@ -1459,7 +3233,7 @@ object VoiceAssistant {
     /** Se calló porque alguien hablaba encima: si no se dice nada, retoma la frase. */
     private var autoResume = false
 
-    internal fun onVoiceOver(ratio: Float) {
+    private fun onVoiceOver(ratio: Float) {
         if (_state.value.phase != AssistantPhase.ANSWERING || !muted) return
         val rest = remainingText(_state.value.reply.orEmpty(), spokenPos)
         logState("voz encima de la suya (" + (if (ratio >= 0) "${"%.1f".format(ratio)}× su eco" else if (ratio <= -2f) "en la pausa entre frases" else echoRef.describe()) + "): me callo y escucho")
@@ -1485,7 +3259,7 @@ object VoiceAssistant {
     private const val READ_MS_PER_CHAR = 75L
 
     /** Tiempo de escucha tras responder, de Ajustes (5 s por defecto). */
-    internal fun followMs() = settings().assistantFollowSeconds * 1_000L
+    private fun followMs() = settings().assistantFollowSeconds * 1_000L
 
     /**
      * Sigue la conversación sin «Athoox»: con Google si las órdenes van con Google (entiende frases
@@ -1506,13 +3280,13 @@ object VoiceAssistant {
     }
 
     /** ¿La frase en curso dice «Athoox» (o «hola»)? Entonces «Hola Athoox» oído mientras habla es su eco. */
-    internal fun saysOwnName(): Boolean {
+    private fun saysOwnName(): Boolean {
         val r = VoiceCommands.normalize(_state.value.reply.orEmpty())
         return VoiceCommands.afterWakeWord(r) != null || Regex("\\b(athoox|athos|atox|hola)\\b").containsMatchIn(r)
     }
 
     /** ¿Está diciendo [word] justo ahora? Mira el trozo de la respuesta alrededor de la palabra en curso. */
-    internal fun saysItNow(word: String): Boolean {
+    private fun saysItNow(word: String): Boolean {
         val reply = _state.value.reply.orEmpty()
         val w = VoiceCommands.normalize(word)
         val pos = spokenPos
@@ -1544,13 +3318,13 @@ object VoiceAssistant {
      * Empieza a sonar de verdad (el motor o la nube pueden tardar): el texto se queda al menos
      * [MIN_SHOWN_MS] desde aquí, aunque la frase sea corta o acabe antes.
      */
-    internal fun markSpeechStarted() {
+    private fun markSpeechStarted() {
         val now = System.currentTimeMillis()
         _state.update { it.copy(replyUntil = maxOf(it.replyUntil, now + MIN_SHOWN_MS)) }
     }
     private const val MIN_SHOWN_MS = 6_000L
 
-    internal fun doneSpeaking(why: String = "?") {
+    private fun doneSpeaking(why: String = "?") {
         SpeechPulse.speaking(false)
         _state.update { it.copy(speaking = false) }
         if (_state.value.phase == AssistantPhase.ANSWERING) {
@@ -1599,4 +3373,38 @@ object VoiceAssistant {
             }
         }
     }
+}
+
+/**
+ * Si se preguntó a [asked] pero ha contestado otra fuente ([source] de [WebAnswer.Answer]), se dice al
+ * principio: así se sabe que Gemini falló y que se ha probado lo siguiente. Vacío si contestó el mismo.
+ */
+internal fun fallbackLead(asked: String, source: String?): String {
+    val said = when (source) {
+        "Gemini" -> "Gemini"
+        "Google" -> "Google"
+        "Wikipedia" -> "la Wikipedia"
+        else -> return ""
+    }
+    return if (said == asked) "" else "$asked no ha contestado; según ${said}: "
+}
+
+/** Nada en ninguna fuente: dice que lo ha intentado todo (con una sola fuente, solo esa). */
+internal fun noAnswer(asked: String): String =
+    if (asked == "la Wikipedia") "No he encontrado una respuesta clara en la Wikipedia. Prueba a preguntarlo de otra forma."
+    else "No he encontrado una respuesta clara: ni $asked ni las otras fuentes han contestado. Puede que no haya conexión; prueba en un momento."
+
+/** Nombre del error del reconocedor de Google, para Diagnóstico. */
+internal fun googleError(error: Int?): String = when (error) {
+    null -> "sin error"
+    SpeechRecognizer.ERROR_NO_MATCH -> "no coincide (7)"
+    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "nadie habló (6)"
+    SpeechRecognizer.ERROR_AUDIO -> "fallo de audio (3)"
+    SpeechRecognizer.ERROR_NETWORK -> "red (2)"
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "red lenta (1)"
+    SpeechRecognizer.ERROR_SERVER -> "servidor (4)"
+    SpeechRecognizer.ERROR_CLIENT -> "cliente (5)"
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ocupado (8)"
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "sin permiso (9)"
+    else -> "error $error"
 }
