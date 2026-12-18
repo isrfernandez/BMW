@@ -435,6 +435,9 @@ private fun VoiceAssistant.startGoogle(followUp: Boolean, timeoutMs: Long, attem
     val session = ++googleSession
     var started = false
     var ready = false
+    // 1.0.102: para Diagnóstico, cuánto sonido le llega a Google y si llegó a darnos algo.
+    var peakDb = -99f
+    var partials = 0
     val askedAt = System.currentTimeMillis()
     // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda en abrirse).
     var readyAt = askedAt
@@ -449,6 +452,10 @@ private fun VoiceAssistant.startGoogle(followUp: Boolean, timeoutMs: Long, attem
     }
     fun finish(text: String?, error: Int?) {
         if (!live()) return
+        if (text.isNullOrBlank()) logState(
+            "Google sin texto: ${googleError(error)} · nivel máx ${peakDb.toInt()} dB · " +
+                (if (started) "oyó empezar a hablar" else "no oyó voz") + " · $partials parciales · ${System.currentTimeMillis() - readyAt} ms",
+        )
         quickJob?.cancel()
         stopGoogle()
         this.followUp = false
@@ -486,6 +493,7 @@ private fun VoiceAssistant.startGoogle(followUp: Boolean, timeoutMs: Long, attem
         override fun onRmsChanged(rmsdB: Float) {
             if (!live()) return
             onReady()
+            if (rmsdB > peakDb) peakDb = rmsdB
             val l = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
             if (kotlin.math.abs(l - _state.value.level) >= 0.04f) _state.update { it.copy(level = l) }
         }
@@ -514,6 +522,7 @@ private fun VoiceAssistant.startGoogle(followUp: Boolean, timeoutMs: Long, attem
         override fun onPartialResults(partialResults: Bundle?) {
             if (!live()) return
             val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
+            partials++
             if (heardBeganAt == 0L) heardBeganAt = System.currentTimeMillis()
             _state.update { it.copy(heard = t) }
             // «Rendimiento», «radares», «ruta»: en cuanto el parcial lo dice y se queda quieto, se
@@ -555,6 +564,21 @@ private fun VoiceAssistant.startGoogle(followUp: Boolean, timeoutMs: Long, attem
         delay(timeoutMs + 1_000)
         if (live() && !started) finish(null, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
     }
+}
+
+/** Nombre del error del reconocedor de Google, para Diagnóstico. */
+internal fun googleError(error: Int?): String = when (error) {
+    null -> "sin error"
+    SpeechRecognizer.ERROR_NO_MATCH -> "no coincide (7)"
+    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "nadie habló (6)"
+    SpeechRecognizer.ERROR_AUDIO -> "fallo de audio (3)"
+    SpeechRecognizer.ERROR_NETWORK -> "red (2)"
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "red lenta (1)"
+    SpeechRecognizer.ERROR_SERVER -> "servidor (4)"
+    SpeechRecognizer.ERROR_CLIENT -> "cliente (5)"
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ocupado (8)"
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "sin permiso (9)"
+    else -> "error $error"
 }
 
 /** Google no ha podido arrancar: se sigue con Vosk. */
