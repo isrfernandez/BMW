@@ -529,6 +529,9 @@ object VoiceAssistant {
     }
 
     private var aecLogged = false
+    /** Lo mínimo que da Google (−2,12 dB) es silencio digital; con algo de ruido ya pasa de aquí. */
+    private const val SILENT_DB = -1.9f
+    private const val SILENT_CHECK_MS = 900L
 
     /** El micrófono ha dejado de dar audio: hay que cerrarlo y abrirlo otra vez. */
     private class MicLost(msg: String) : Exception(msg)
@@ -1021,7 +1024,9 @@ object VoiceAssistant {
         spokeAfterWake = false
         // Las órdenes las entiende mucho mejor el reconocedor de Google (si la radio lo tiene); Vosk
         // solo escucha «Hola Athos» y las interrupciones.
-        if (useGoogle()) {
+        val backup = useGoogle() && googleDeaf.useBackup()
+        if (backup) logState("Google sigue mudo: esta orden la escucha Vosk")
+        if (useGoogle() && !backup) {
             listenWithGoogle()
             // 1.0.100: lo dicho de un tirón tras el nombre no lo oye nadie (Vosk solo conoce «Hola Athoox» y
             // Google aún no estaba abierto). Antes solo pitaba y a los 8 s «No te he oído»: ahora lo pide en pantalla.
@@ -1158,6 +1163,17 @@ object VoiceAssistant {
     /** Sesión de escucha de Google en curso: los avisos de una anterior se ignoran. */
     private var googleSession = 0
 
+    /** 1.0.108: cuenta las veces seguidas que a Google no le llega nada de sonido. */
+    private val googleDeaf = DeafGuard()
+
+    /** Micrófonos abiertos ahora mismo en el aparato y si Android los tiene silenciados (Diagnóstico). */
+    private fun micReport(): Pair<String, Boolean> = runCatching {
+        val all = app.getSystemService(AudioManager::class.java).activeRecordingConfigurations
+        val q = android.os.Build.VERSION.SDK_INT >= 29
+        val each = all.joinToString(", ") { "fuente ${it.clientAudioSource}" + if (q && it.isClientSilenced) " SILENCIADO" else "" }
+        "micros abiertos: ${all.size}" + (if (all.isEmpty()) "" else " ($each)") to (q && all.isNotEmpty() && all.all { it.isClientSilenced })
+    }.getOrElse { "micros: ${it.javaClass.simpleName}" to false }
+
     /**
      * Una escucha de Google (un turno). 1.0.86, rehecho para la conversación seguida:
      * - Si Google falla ANTES de que hables (el reconocedor reutilizado da «ocupado», «error de cliente»
@@ -1198,6 +1214,10 @@ object VoiceAssistant {
                 "Google sin texto: ${googleError(error)} · nivel máx ${peakDb.toInt()} dB · " +
                     (if (started) "oyó empezar a hablar" else "no oyó voz") + " · $partials parciales · ${System.currentTimeMillis() - readyAt} ms",
             )
+            // Mudo del todo (ni ruido de fondo): el reconocedor se reutiliza siempre, así que uno que se queda
+            // sordo lo estaría hasta cerrar la app. «No coincide» no contaba como avería: ahora se renueva.
+            if (!text.isNullOrBlank() || started || peakDb > SILENT_DB) googleDeaf.heard()
+            else if (!followUp) { googleDeaf.silent(); dropRecognizerLater() }
             quickJob?.cancel()
             stopGoogle()
             this.followUp = false
@@ -1225,6 +1245,15 @@ object VoiceAssistant {
             readyAt = System.currentTimeMillis()
             logState("Google listo en ${readyAt - googleAskedAt} ms" + if (attempt > 0) " (intento ${attempt + 1})" else "")
             if (cueOnReady) { if (followUp) cue() else beep() }
+            // Si a Google no le llega ni el ruido de fondo, se mira quién tiene el micrófono; si Android lo
+            // ha silenciado, reconocedor nuevo en el acto (con su pitido: lo dicho hasta ahora se ha perdido).
+            scope.launch {
+                delay(SILENT_CHECK_MS)
+                if (!live() || started || partials > 0 || peakDb > SILENT_DB) return@launch
+                val (report, silenced) = micReport()
+                logState("Google no recibe sonido · $report")
+                if (silenced && attempt < GOOGLE_RETRIES) again("silenciado por Android", fresh = true, ms = timeoutMs, cue = true)
+            }
         }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = onReady()
