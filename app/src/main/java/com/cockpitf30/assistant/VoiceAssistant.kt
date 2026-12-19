@@ -164,17 +164,8 @@ object VoiceAssistant {
     private const val VOICE_OVER_LISTEN_MS = 4_500L
     /** Letras por segundo que dice la voz (para saber por dónde va si el motor no lo cuenta). */
     private const val SPOKEN_CHARS_PER_S = 14L
-    /**
-     * Explicaciones largas (turismo, «háblame de eso»): aunque «callarse al hablarle encima» esté
-     * apagado, una voz claramente más fuerte que su eco un rato (gritarle «¡cancela!») la calla y
-     * escucha; lo dicho entra en la orden. Más exigente que el modo general para que su propia voz
-     * no la corte.
-     */
+    /** Explicación larga: lleva pausas entre frases, para poder oírte en ellas. */
     private const val LONG_REPLY_CHARS = 180
-    // 1.0.50: algo más fácil de cortar gritando (antes 2,6× y 4 bloques): si salta sin querer, como no
-    // dices nada, sigue sola a los pocos segundos.
-    private const val SHOUT_RATIO = 2.2f
-    private const val SHOUT_BLOCKS = 3
     /** Tiempo que debe mantenerse en el parcial una orden de interrupción para hacerle caso. */
     private const val BARGE_STABLE_MS = 700L
     /** Lo mismo para una orden de corte inconfundible («cancela», «detente»…), buscada en todo lo transcrito. */
@@ -567,6 +558,11 @@ object VoiceAssistant {
         val echoLevels = ArrayList<Float>()
         var bargeSince = 0L
         var overCount = 0
+        // 1.0.109: «¿eres tú?» Se ha oído algo encima de su voz: la baja hasta [checkUntil] y mira si son palabras
+        // tuyas. [seed]: lo que ya has dicho en ese rato, que es el principio de la orden.
+        var checkUntil = 0L
+        var checkAfter = 0L
+        var seed: String? = null
         // Lo dicho hasta ahora en la orden: Vosk corta en cada pausa corta, y se espera a que el
         // conductor termine de verdad (END_SILENCE_MS sin hablar) antes de entenderla.
         val utterance = StringBuilder()
@@ -625,10 +621,11 @@ object VoiceAssistant {
                 // Por si no llega el aviso de fin de la voz: nunca más de 30 s sordo.
                 // Una explicación larga (con la voz TARS, lenta) pasa de 30 s: solo se da por perdido si ya no suena.
                 if (muted) { if (mutedSince == 0L) mutedSince = now else if (now - mutedSince > 30_000 && (now - mutedSince > 180_000 || !stillTalking())) { muted = false; resetRecognizer = true } }
-                else mutedSince = 0L
+                else { mutedSince = 0L; if (checkUntil != 0L) { checkUntil = 0L; duckVoice(false) } }
                 if (muted) {
                     // El eco conocido aprende también durante la gracia (lo que suena frente a lo que oye).
-                    val overRef = echoRef.mic(buf, n, now)
+                    // Con la voz bajada no se aprende: se creería que los altavoces suenan menos.
+                    val overRef = if (checkUntil != 0L) false else echoRef.mic(buf, n, now)
                     if (mutedSince != 0L && now - mutedSince < BARGE_GRACE_MS) { bargeRec.reset(); freeRec.reset(); echoLevels.clear(); continue }
                     echoLevels.add(rms(buf, n)); if (echoLevels.size > ECHO_WINDOW) echoLevels.removeAt(0)
                     // Dos oídos mientras habla:
@@ -648,17 +645,9 @@ object VoiceAssistant {
                     // «Cancela», «detente», «silencio»… en cualquier parte de lo transcrito (no solo al final:
                     // su eco sigue escribiéndose detrás), salvo que sea una palabra que ella misma está diciendo.
                     val strong = VoiceCommands.stopKinds(fRaw).firstOrNull { !saysItNow(it) }
-                    // Pausa entre frases: su voz no suena, así que lo que se oiga por encima del ruido eres tú.
+                    // Pausa entre frases: su voz no suena, así que lo que se oiga por encima del ruido puedes ser tú.
                     val gapAt = gapSince
-                    if (gapAt != 0L && now - gapAt > 200) {
-                        gapVoice = if (rms(buf, n) > maxOf(ambient * 3f, 0.08f)) gapVoice + 1 else 0
-                        if (gapVoice >= GAP_VOICE_BLOCKS) {
-                            gapVoice = 0; gapSince = 0L
-                            bargeRec.reset(); freeRec.reset()
-                            withContext(Dispatchers.Main) { safely("voz en la pausa") { onVoiceOver(-2f) } }
-                            continue
-                        }
-                    } else gapVoice = 0
+                    gapVoice = if (gapAt != 0L && now - gapAt > 200 && rms(buf, n) > maxOf(ambient * 3f, 0.08f)) gapVoice + 1 else 0
                     val wordHit = strong ?: (VoiceCommands.bargePhraseAtEnd(tail) ?: VoiceCommands.fuzzyStop(tail))?.takeIf { VoiceCommands.afterWakeWord(it) == null }
                     // El parcial libre crece sin parar mientras suena la voz: se reinicia de vez en cuando.
                     if (fRaw.length > 120) freeRec.reset()
@@ -667,43 +656,37 @@ object VoiceAssistant {
                     if (hit != bargeHit) { bargeHit = hit; bargeSince = now }
                     val stableMs = if (wakeHit == null && strong != null) STRONG_STABLE_MS else BARGE_STABLE_MS
                     if (hit != null && (gFinal && wakeHit != null || fFinal && wordHit != null || now - bargeSince >= stableMs)) {
-                        bargeHit = null
+                        bargeHit = null; checkUntil = 0L
                         bargeRec.reset(); freeRec.reset()
                         val ratio = voiceOverEcho(echoLevels).second
                         _state.update { it.copy(lastText = "(hablando) $hit") }
                         withContext(Dispatchers.Main) { safely("interrupción") { logState("oído mientras habla: «$hit» (micro ${"%.1f".format(ratio)}× su eco; libre: «${fRaw.takeLast(40)}»)"); onBargeIn(hit) } }
-                    } else if (hit == null && !voiceOver && (_state.value.reply?.length ?: 0) >= LONG_REPLY_CHARS &&
-                        echoLevels.size >= VOICE_OVER_MIN_BLOCKS && now - mutedSince > VOICE_OVER_GRACE_MS) {
-                        // Explicación larga: gritarle encima la corta (ver [LONG_REPLY_CHARS]).
-                        val ratio = voiceOverEcho(echoLevels).second
-                        overCount = if (ratio >= SHOUT_RATIO) overCount + 1 else 0
-                        if (overCount >= SHOUT_BLOCKS) {
-                            overCount = 0
+                    } else if (checkUntil != 0L) {
+                        if (VoiceCommands.foreignSpeech(fRaw, recentReply())) {
+                            val said = fRaw.replace("[unk]", " ").trim()
+                            checkUntil = 0L; seed = said
                             bargeRec.reset(); freeRec.reset()
-                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(ratio) } }
+                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(said) } }
+                        } else if (now >= checkUntil) {
+                            // No eras tú (su eco, la radio, un ruido): sigue como si nada, sin haberse cortado.
+                            checkUntil = 0L; checkAfter = now + CHECK_REST_MS
+                            echoLevels.clear(); overCount = 0
+                            duckVoice(false)
+                            logState("no eras tú («${fRaw.takeLast(30)}»): sigo")
                         }
-                    } else if (hit == null && !voiceOver) {
-                        // Sin «callarse al hablarle encima» (por defecto): solo cortan «Hola Athoox», las
-                        // palabras de corte, tocar la tarjeta o el botón de voz del volante. En la radio su
-                        // propia voz por los altavoces del coche la cortaba sola.
-                    } else if (hit == null && echoRef.active) {
-                        // Se sabe lo que está sonando y cuánto vuelve al micro: si se oye bastante más de lo
-                        // previsto ~0,3 s (tu voz, sobre todo en los huecos entre sus palabras), se calla.
-                        if (overRef && now - mutedSince > VOICE_OVER_REF_GRACE_MS) {
-                            bargeRec.reset(); freeRec.reset()
-                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(-1f) } }
-                        }
-                    } else if (hit == null && echoLevels.size >= VOICE_OVER_MIN_BLOCKS && now - mutedSince > VOICE_OVER_GRACE_MS) {
-                        // Con su voz sonando, el micro apenas entiende las palabras (el eco las tapa):
-                        // si se oye a alguien claramente por encima de ella un rato, se calla y escucha
-                        // limpio. «Cancela», «para», «detente» se entienden entonces; si nadie dice
-                        // nada, sigue donde iba.
-                        val ratio = voiceOverEcho(echoLevels).second
-                        overCount = if (ratio >= VOICE_OVER_RATIO) overCount + 1 else 0
-                        if (overCount >= VOICE_OVER_BLOCKS) {
-                            overCount = 0
-                            bargeRec.reset(); freeRec.reset()
-                            withContext(Dispatchers.Main) { safely("voz encima") { onVoiceOver(ratio) } }
+                    } else if (hit == null && voiceOver && now >= checkAfter) {
+                        // 1.0.109: el volumen ya no la corta nunca, solo hace sospechar. Antes se callaba con su
+                        // propio eco o con la radio. Sin la opción (por defecto), solo la cortan las palabras.
+                        val loud = echoLevels.size >= VOICE_OVER_MIN_BLOCKS && now - mutedSince > VOICE_OVER_GRACE_MS &&
+                            voiceOverEcho(echoLevels).second >= VOICE_OVER_RATIO
+                        overCount = if (loud) overCount + 1 else 0
+                        val suspect = gapVoice >= GAP_VOICE_BLOCKS ||
+                            (if (echoRef.active) overRef && now - mutedSince > VOICE_OVER_REF_GRACE_MS else overCount >= VOICE_OVER_BLOCKS)
+                        if (suspect && duckVoice(true)) {
+                            overCount = 0; gapVoice = 0
+                            checkUntil = now + CHECK_MS
+                            freeRec.reset()
+                            logState("oigo algo encima: bajo la voz y miro si eres tú")
                         }
                     }
                     continue
@@ -720,7 +703,10 @@ object VoiceAssistant {
                 if (feedPreroll && usingCmd) {
                     // Se calló porque hablabas encima: lo que ya habías dicho entra también en la orden.
                     feedPreroll = false
-                    for (b in preroll.toList().dropLast(1)) if (cmdRec.acceptWaveForm(b, b.size)) {
+                    val said = seed
+                    seed = null
+                    if (!said.isNullOrBlank()) { utterance.append(said); utteranceAt = now }
+                    else for (b in preroll.toList().dropLast(1)) if (cmdRec.acceptWaveForm(b, b.size)) {
                         val t = JSONObject(cmdRec.result).optString("text").replace("[unk]", "").trim()
                         if (t.isNotBlank()) { if (utterance.isNotEmpty()) utterance.append(' '); utterance.append(t); utteranceAt = now }
                     }
@@ -1685,6 +1671,7 @@ object VoiceAssistant {
         if (appVisible) { navigator?.invoke(screen); return }
         if (!force) return
         if (screen == Screen.VEHICLE) { navigator?.invoke(screen); return }
+        if (screen == Screen.HOME) com.cockpitf30.ui.components.ClusterIntro.showAthos()
         // Ya, sin esperar a que acabe de hablar (la voz no depende de la pantalla).
         com.cockpitf30.ui.MainActivity.show(app, screen)
     }
@@ -3296,10 +3283,21 @@ object VoiceAssistant {
     /** Se calló porque alguien hablaba encima: si no se dice nada, retoma la frase. */
     private var autoResume = false
 
-    private fun onVoiceOver(ratio: Float) {
+    /** Baja su voz un momento ([on]) o la devuelve a su sitio. false si no se puede (voz del motor de Android). */
+    private fun duckVoice(on: Boolean): Boolean {
+        val p = player ?: return false
+        return runCatching { p.setVolume(volumeFraction() * if (on) CHECK_VOLUME else 1f) == AudioTrack.SUCCESS }.getOrDefault(false)
+    }
+    /** Cuánto se baja, cuánto rato escucha así y cuánto espera para volver a sospechar. */
+    private const val CHECK_VOLUME = 0.15f
+    private const val CHECK_MS = 1_800L
+    private const val CHECK_REST_MS = 4_000L
+
+    /** Has hablado encima y se han entendido palabras tuyas ([said]): se calla y escucha el resto. */
+    private fun onVoiceOver(said: String) {
         if (_state.value.phase != AssistantPhase.ANSWERING || !muted) return
         val rest = remainingText(_state.value.reply.orEmpty(), spokenPos)
-        logState("voz encima de la suya (" + (if (ratio >= 0) "${"%.1f".format(ratio)}× su eco" else if (ratio <= -2f) "en la pausa entre frases" else echoRef.describe()) + "): me callo y escucho")
+        logState("eres tú («${said.take(40)}»): me callo y escucho")
         noteCut("hablaste encima")
         unmuteJob?.cancel()
         listenAfterReply = 0
@@ -3350,8 +3348,16 @@ object VoiceAssistant {
 
     /** ¿Está diciendo [word] justo ahora? Mira el trozo de la respuesta alrededor de la palabra en curso. */
     private fun saysItNow(word: String): Boolean {
-        val reply = _state.value.reply.orEmpty()
         val w = VoiceCommands.normalize(word)
+        val window = recentReply()
+        if (" ${VoiceCommands.normalize(window)} ".contains(" $w ")) return true
+        // «Canceló», «vasta», «detenta»…: si en lo que dice sale algo que suena a la misma orden, es su eco.
+        return w in VoiceCommands.stopKinds(window)
+    }
+
+    /** Lo que acaba de decir y lo que está a punto de decir. */
+    private fun recentReply(): String {
+        val reply = _state.value.reply.orEmpty()
         val pos = spokenPos
         // Todo lo que ya ha dicho (y un poco más): el eco llega con 1-3 s de retraso, y en una
         // explicación larga («construida para la defensa…») una «para» de hace 40 letras la cortaba.
@@ -3363,10 +3369,7 @@ object VoiceAssistant {
         // Solo lo reciente (~8 s de voz hacia atrás): antes era todo lo dicho, y en una explicación larga
         // con un «para» al principio tu «para» ya no cortaba nunca.
         val at = maxOf(pos, est)
-        val window = reply.substring((at - RECENT_ECHO_CHARS).coerceIn(0, reply.length), (at + 60).coerceIn(0, reply.length))
-        if (" ${VoiceCommands.normalize(window)} ".contains(" $w ")) return true
-        // «Canceló», «vasta», «detenta»…: si en lo que dice sale algo que suena a la misma orden, es su eco.
-        return w in VoiceCommands.stopKinds(window)
+        return reply.substring((at - RECENT_ECHO_CHARS).coerceIn(0, reply.length), (at + 60).coerceIn(0, reply.length))
     }
 
     /** Lo que falta por decir desde el principio de la frase (o trozo entre comas) en curso; null si nada. */

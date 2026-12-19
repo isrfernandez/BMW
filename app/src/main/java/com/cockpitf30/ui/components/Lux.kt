@@ -466,7 +466,7 @@ fun LuxSideContent(item: SideItem, lit: Boolean, focused: Boolean, modifier: Mod
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (item.art == SideArt.HOME) {
                 // Logo de Athoox animado solo en el Inicio (activo); en las demás pantallas, quieto.
-                LuxAthooxLogo(Modifier.size(62.dp), animate = active)
+                SceneLogo(Modifier.size(62.dp), animate = active)
             } else {
                 Canvas(Modifier.size(34.dp)) { luxIcon(item.art, color) }
                 Spacer(Modifier.height(8.dp))

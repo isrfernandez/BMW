@@ -454,7 +454,8 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     BackHandler(enabled = com.cockpitf30.ui.components.DemoTour.running) { com.cockpitf30.ui.components.DemoTour.stop() }
     LaunchedEffect(Unit) { MainActivity.requestedScreen.collect { s -> if (s != null) { MainActivity.requestedScreen.value = null; go(s) } } }
     DisposableEffect(Unit) {
-        val nav: (Screen) -> Unit = go
+        // «Pantalla principal», «inicio»: a la vista Athoox, como el botón Home.
+        val nav: (Screen) -> Unit = { if (it == Screen.HOME) ClusterIntro.showAthos(); go(it) }
         VoiceAssistant.navigator = nav
         onDispose { if (VoiceAssistant.navigator === nav) VoiceAssistant.navigator = null }
     }

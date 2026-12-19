@@ -89,9 +89,9 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     // filtro ninguno; solo al hablar se aplica el destello.
     val videoBg = if (light) VIDEO_DAY_BG else VIDEO_NIGHT_BG
     // 1.0.84: en el estilo iDrive Lux, el vídeo del poliedro de Israel (oscuro, de día y de noche).
-    val lux = com.cockpitf30.ui.theme.DriveModes.idriveStyle
+    val lux = DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE
     // 1.0.101: estilo Athoox con vídeos «Avanzado»: el emblema rubí de Israel (oscuro, de día y de noche).
-    val advanced = com.cockpitf30.ui.theme.DriveModes.advancedScene
+    val advanced = DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED
     val lightVideo = light && !lux && !advanced
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.

@@ -63,17 +63,19 @@ enum class DayTheme(val label: String) {
  */
 enum class UiStyle(val label: String, val subtitle: String) {
     ATHOOX("Athoox", "Metal y cristal"),
-    IDRIVE("iDrive Lux", "Obsidiana, cristal y oro"),
+    IDRIVE("iDrive", "Obsidiana, cristal y oro"),
 }
 
 /**
- * Vídeos del estilo Athoox (1.0.101). Original: la presentación de siempre (cristal en bucle y el
- * «cinematic boom») y el cristal con órbitas en la vista Athoox. Avanzado: la intro «Signature
- * Orbit Rubí Plasma» con su propia música y el emblema rubí en bucle en la vista Athoox.
+ * Vídeo de la intro, de la vista Athoox y logo del botón Home. 1.0.109: se elige aparte del estilo, y
+ * vale cualquiera con los dos (antes iDrive llevaba siempre el suyo). Athoox Original: la presentación de siempre (cristal en bucle y el
+ * «cinematic boom») y el cristal con órbitas en la vista Athoox. Athoox Avanzado: la intro «Signature
+ * Orbit Rubí Plasma» con su propia música y el emblema rubí en bucle. iDrive: el rótulo ATHOOX y el poliedro de cristal.
  */
-enum class AthooxScene(val label: String) {
-    ORIGINAL("Original"),
-    ADVANCED("Avanzado"),
+enum class VideoScene(val label: String) {
+    ORIGINAL("Athoox Original"),
+    ADVANCED("Athoox Avanzado"),
+    IDRIVE("iDrive"),
 }
 
 /**
@@ -178,17 +180,19 @@ object DriveModes {
 
     val idriveStyle: Boolean get() = uiStyle == UiStyle.IDRIVE
 
-    /** Vídeos del estilo Athoox (Ajustes › Pantalla). En iDrive Lux no cuenta. */
-    var athooxScene by mutableStateOf(AthooxScene.ORIGINAL)
+    /** Vídeo elegido (Ajustes › Pantalla), con cualquiera de los dos estilos. */
+    var videoScene by mutableStateOf(VideoScene.ORIGINAL)
         private set
 
-    /** Estilo Athoox con los vídeos «Avanzado». */
-    val advancedScene: Boolean get() = !idriveStyle && athooxScene == AthooxScene.ADVANCED
-
-    fun setAthooxScene(context: Context, scene: AthooxScene) {
-        athooxScene = scene
-        prefs(context).edit().putString(KEY_ATHOOX_SCENE, scene.name).apply()
+    fun setVideoScene(context: Context, scene: VideoScene) {
+        videoScene = scene
+        prefs(context).edit().putString(KEY_VIDEO_SCENE, scene.name).apply()
     }
+
+    /** Lo guardado; si aún no se ha elegido (antes de 1.0.109), el que se veía: iDrive con el suyo. */
+    internal fun savedScene(saved: String?, old: String?, style: UiStyle): VideoScene =
+        VideoScene.entries.firstOrNull { it.name == saved }
+            ?: if (style == UiStyle.IDRIVE) VideoScene.IDRIVE else VideoScene.entries.firstOrNull { it.name == old } ?: VideoScene.ORIGINAL
 
     fun setUiStyle(context: Context, style: UiStyle) {
         uiStyle = style
@@ -312,7 +316,7 @@ object DriveModes {
         textSize = runCatching { TextSize.valueOf(prefs.getString(KEY_TEXT_SIZE, null) ?: "") }.getOrDefault(TextSize.LARGE)
         homeLayout = runCatching { HomeLayout.valueOf(prefs.getString(KEY_HOME_LAYOUT, null) ?: "") }.getOrDefault(HomeLayout.CLASSIC)
         uiStyle = runCatching { UiStyle.valueOf(prefs.getString(KEY_UI_STYLE, null) ?: "") }.getOrDefault(UiStyle.ATHOOX)
-        athooxScene = runCatching { AthooxScene.valueOf(prefs.getString(KEY_ATHOOX_SCENE, null) ?: "") }.getOrDefault(AthooxScene.ORIGINAL)
+        videoScene = savedScene(prefs.getString(KEY_VIDEO_SCENE, null), prefs.getString(KEY_ATHOOX_SCENE, null), uiStyle)
         appContext = context.applicationContext
         // Arrancar ya en el tema que toca: antes empezaba siempre claro (aún no se sabía si era de
         // noche) y a los pocos segundos pasaba a oscuro. Se calcula con la última posición guardada
@@ -354,6 +358,8 @@ object DriveModes {
     private const val KEY_DAY_THEME = "day_theme"
     private const val KEY_TEXT_SIZE = "text_size"
     private const val KEY_UI_STYLE = "ui_style"
+    private const val KEY_VIDEO_SCENE = "video_scene"
+    /** Hasta 1.0.108 (solo para leer lo que había elegido). */
     private const val KEY_ATHOOX_SCENE = "athoox_scene"
     private const val KEY_HOME_LAYOUT = "home_layout"
     private const val KEY_LAT = "night_lat"

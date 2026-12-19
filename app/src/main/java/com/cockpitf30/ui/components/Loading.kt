@@ -130,10 +130,10 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     val firstFrame = remember { kotlinx.coroutines.CompletableDeferred<Unit>() }
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
     // 1.0.84: en el estilo iDrive Lux la presentación es el vídeo del rótulo ATHOOX de Israel.
-    val lux = remember { com.cockpitf30.ui.theme.DriveModes.idriveStyle }
+    val lux = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE }
     // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro «Signature» (11,6 s) trae su propia música,
     // así que no suena el logo; se ve entera una sola vez y la app carga detrás mientras tanto.
-    val advanced = remember { com.cockpitf30.ui.theme.DriveModes.advancedScene }
+    val advanced = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED }
     val enabled = remember { com.cockpitf30.system.AppSettings(ctx).startSound }
     LaunchedEffect(Unit) {
         val started = System.currentTimeMillis()

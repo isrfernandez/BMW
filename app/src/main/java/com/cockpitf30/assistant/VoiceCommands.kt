@@ -176,14 +176,16 @@ object VoiceCommands {
     /** Palabras para cortar al asistente mientras habla. */
     /** Cortar y callarse. */
     private val STOP_WORDS = listOf("para", "para ya", "detente", "cancela", "cancelar", "cancélalo", "cancela ya", "silencio", "calla", "callate", "cállate", "basta", "vale ya", "stop",
-        "deja de hablar", "no sigas", "suficiente", "no me interesa")
+        "deja de hablar", "no sigas", "suficiente", "no me interesa",
+        // 1.0.109: se corta por palabras, no por volumen.
+        "vale vale", "déjalo", "déjalo ya", "ya está bien")
     /** Pausar para luego seguir («continúa»). */
     private val PAUSE_WORDS = listOf("pausa", "haz una pausa")
     /** Retomar lo que estaba diciendo. */
     private val RESUME_WORDS = listOf("continua", "continúa", "sigue", "sigue hablando", "continua hablando", "continúa hablando", "sigue por favor")
     /** Cortar sin perder el hilo y escuchar lo que viene («espera, ¿y mañana?»). */
     // Sin «a ver», «oye» ni «perdona»: salen a menudo en sus propias respuestas y se cortaba sola.
-    private val HOLD_WORDS = listOf("espera", "un momento", "aclarame", "aclárame", "aclarame esto", "aclárame esto")
+    private val HOLD_WORDS = listOf("espera", "espérate", "un momento", "aclarame", "aclárame", "aclarame esto", "aclárame esto")
 
     /**
      * Palabras de relleno que se añaden a la gramática de interrupción. Con una gramática cerrada
@@ -250,6 +252,12 @@ object VoiceCommands {
         Regex("\\b(?:ya vale|vale ya)\\b") to "vale ya",
         Regex("\\b(?:ya es )?suficiente\\b") to "suficiente",
         Regex("\\bno me interesa\\b") to "no me interesa",
+        Regex("\\bvale vale\\b") to "vale vale",
+        Regex("\\bdejalo\\b") to "dejalo",
+        Regex("\\bya esta bien\\b") to "ya esta bien",
+        // Estas no la callan del todo: se para y te escucha, sin perder el hilo.
+        Regex("\\bespera(?:te)?\\b") to "espera",
+        Regex("\\bun momento\\b") to "un momento",
     )
 
     /** Todas las órdenes de corte inconfundibles que aparecen en [text] (en su forma canónica). */
@@ -257,6 +265,18 @@ object VoiceCommands {
         val t = normalize(text.replace("[unk]", " "))
         if (t.isEmpty()) return emptySet()
         return STRONG_STOPS.filter { it.first.containsMatchIn(t) }.mapTo(LinkedHashSet()) { it.second }
+    }
+
+    /**
+     * ¿Hay en [heard] palabras que no son de lo que ella está diciendo ([own])? Para saber, con su voz
+     * bajada, si quien se oye eres tú: al menos dos, y que sean la mayoría. Se comparan por la raíz
+     * (4 letras), porque su eco sale mal transcrito.
+     */
+    fun foreignSpeech(heard: String, own: String): Boolean {
+        val words = normalize(heard.replace("[unk]", " ")).split(' ').filter { it.length >= 3 }
+        val mine = normalize(own).split(' ').mapTo(HashSet()) { it.take(4) }
+        val foreign = words.count { it.take(4) !in mine }
+        return foreign >= 2 && foreign * 2 > words.size
     }
 
     /** Lo que pide una palabra dicha mientras habla el asistente. */
@@ -398,7 +418,7 @@ object VoiceCommands {
             (has("intro", "presentacion") && has("muestra", "muestrame", "pon", "ponme", "ver", "ensena", "ensename", "reproduce", "repite", "otra vez", "quiero"))) return Command.Intro
         if (t in setOf("pausa", "haz una pausa")) return Command.Pause
         if (t in setOf("continua", "sigue", "sigue hablando", "continua hablando", "sigue por favor", "continua por favor", "por donde ibas", "donde te habias quedado")) return Command.Resume
-        if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa")) return Command.Cancel
+        if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa", "vale vale", "dejalo", "dejalo ya", "ya esta bien")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
         silence(t, ::has)?.let { return it }
         // Ajustes por voz: antes que las pantallas («brillo», «ajustes de voz») y que la charla («habla más rápido»).

@@ -202,15 +202,16 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
     val phase by phaseState
 
     // Zona central deslizante: −1 = Athos, 0 = coche, 1 = mapa. Al arrancar la app se ve la vista
-    // Athos, después el coche y luego el mapa; más tarde el Inicio abre ya en el mapa (p. ej. al
-    // volver de otra pantalla). Deslizando u OK se pasa de una a otra y se queda donde se deje.
+    // Athoox, después el coche y otra vez Athoox (1.0.109, antes acababa en el mapa). Deslizando u OK
+    // se pasa de una a otra y se queda donde se deje, también al volver de otra pantalla.
     // Si se llega con el botón Home, se abre en la vista Athoox.
-    var target by remember { mutableIntStateOf(if (!ClusterIntro.done || ClusterIntro.takeAthosRequest()) -1 else 1) }
+    var target by remember { mutableIntStateOf(if (!ClusterIntro.done || ClusterIntro.takeAthosRequest()) -1 else ClusterIntro.lastPage) }
     val page = remember { Animatable(target.toFloat()) }
     val scope = rememberCoroutineScope()
     fun choose(to: Int) {
         val t = to.coerceIn(-1, 1)
         target = t
+        ClusterIntro.lastPage = t
         ClusterIntro.done = true
         scope.launch { page.animateTo(t.toFloat(), tween(450, easing = FastOutSlowInEasing)) }
     }
@@ -248,8 +249,9 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         delay(ClusterIntro.CAR_MS)
         if (!ClusterIntro.done) {
             ClusterIntro.done = true
-            target = 1
-            page.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+            ClusterIntro.lastPage = -1
+            target = -1
+            page.animateTo(-1f, tween(900, easing = FastOutSlowInEasing))
         }
     }
     // Modo demo: enseña cada vista del centro (sin el sonido de la vista Athos).
@@ -411,7 +413,10 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 // Ancho fijo: si no, la ficha de al lado bailaba cada vez que cambiaban las cifras de
                 // rpm o aparecía la flecha de cambio (era lo que movía la vista).
                 Box(Modifier.width(300.dp), contentAlignment = Alignment.CenterEnd) {
-                    TabValue(gearText ?: "--", shownRpm?.let { "$it rpm" } ?: "-- rpm", alignEnd = true, glow = RpmGlow, intensity = rpmGlow, shift = shift)
+                    // En el barrido, la cifra grande son las rpm, como la velocidad al otro lado: la marcha se
+                    // quedaba quieta («--») y parecía que las rpm no se movían.
+                    val sweeping by remember { derivedStateOf { sweep.value > 0f } }
+                    TabValue(if (sweeping) "$shownRpm" else gearText ?: "--", if (sweeping) "rpm" else shownRpm?.let { "$it rpm" } ?: "-- rpm", alignEnd = true, glow = RpmGlow, intensity = rpmGlow, shift = shift)
                 }
             }
         }
@@ -444,9 +449,9 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
     }
 }
 
-/** Presentación del Inicio: el coche se ve solo durante los primeros segundos tras arrancar la app. */
+/** Presentación del Inicio: Athoox, el coche unos segundos y otra vez Athoox. */
 object ClusterIntro {
-    /** Vista Athos al arrancar y después el coche, antes de pasar al mapa. */
+    /** Vista Athoox al arrancar y después el coche, antes de volver a ella. */
     const val ATHOS_MIN_MS = 10_000L
     const val ATHOS_MAX_MS = 35_000L
     /** Callado al menos esto (tras el mínimo) para pasar al coche. */
@@ -455,6 +460,8 @@ object ClusterIntro {
     /** Motor parado al menos esto para repetir el barrido al arrancarlo. */
     const val ENGINE_OFF_MS = 5_000L
     @Volatile var done = false
+    /** Vista en la que se quedó el cuadro, para volver a ella desde otra pantalla. */
+    @Volatile var lastPage = -1
     /** «Ver la intro»: cada vez que sube, el cuadro vuelve a empezar por la vista Athoox. */
     val replay = kotlinx.coroutines.flow.MutableStateFlow(0)
     @Volatile var replayHandled = 0
