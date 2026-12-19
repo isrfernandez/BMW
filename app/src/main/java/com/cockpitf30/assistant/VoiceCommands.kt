@@ -70,6 +70,17 @@ sealed interface Command {
     data class Passenger(val names: List<String>) : Command
     /** «Marta se ha bajado»; null = todos («ya voy solo»). */
     data class PassengerLeft(val name: String?) : Command
+    /** «Vamos a jugar», «otra partida»: preguntas y respuestas (ver Quiz). */
+    data object QuizStart : Command
+    /** Respuesta a la pregunta en el aire: 0..2, o null («no lo sé»). */
+    data class QuizAnswer(val choice: Int?) : Command
+    /** Se ha contestado algo que no es ninguna de las tres. */
+    data object QuizUnclear : Command
+    data object QuizRepeat : Command
+    data object QuizScore : Command
+    data object QuizPause : Command
+    data object QuizResume : Command
+    data object QuizStop : Command
     /** «¿Quién viene conmigo?». */
     data object AskPassengers : Command
     /** «Esta es mi casa»: guardar la posición actual como casa. */
@@ -428,6 +439,7 @@ object VoiceCommands {
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
         silence(t, ::has)?.let { return it }
         passenger(t, text)?.let { return it }
+        quiz(t)?.let { return it }
         // Ajustes por voz: antes que las pantallas («brillo», «ajustes de voz») y que la charla («habla más rápido»).
         VoiceSettings.parse(t, ::has, ::number)?.let { return it }
         // «Rendimiento», «radares», «ruta»…: el nombre de una pantalla, solo o con «abre / pon / la…».
@@ -686,6 +698,22 @@ object VoiceCommands {
     private val YES = setOf("si", "vale", "venga", "claro", "dale", "por favor", "adelante", "de acuerdo", "ok", "okey", "bueno", "vale vale", "si si", "claro que si", "vamos alla", "por supuesto")
     /** «Soy de Madrid», «soy un desastre»: no son nombres. */
     /** «Luis», «Ana María»: un nombre solo, como respuesta a «¿cómo te llamas?». */
+    private val QUIZ_START = Regex("^(?:oye |venga |pues )*(?:juguemos|jugamos|vamos a jugar|quiero jugar|queremos jugar|me apetece jugar|jugar|echamos una partida|empieza el juego|pon(?:nos|me)? (?:un|el) juego)(?: a algo| un rato| otra vez| contigo| todos| a (?:las |unas )?preguntas(?: y respuestas)?| al trivial)?(?: por favor)?$" +
+        "|^(?:el |un )?trivial$|^(?:(?:juego de|jugar a|hacemos|haznos) )?preguntas y respuestas$|^(?:echamos |jugamos )?(?:otra partida|la revancha|revancha)$")
+    private val QUIZ_STOP = Regex("\\b(?:termina|terminamos|terminad|acaba|acabamos|quita|cierra|para|fin|final|finaliza) (?:ya )?(?:del? |el |la |con el )(?:juego|partida|trivial)\\b|^(?:dejamos de jugar|deja de jugar|no quiero jugar mas|no jugamos mas|se acabo el juego)$")
+    private val QUIZ_PAUSE = Regex("^(?:pausa|pon en pausa|para un momento) (?:el juego|la partida)$|^el juego en pausa$")
+    private val QUIZ_RESUME = Regex("^(?:seguimos|sigamos|sigue|continua|continuamos|continuemos)(?: con)? (?:jugando|el juego|la partida)$")
+    private val QUIZ_SCORE = Regex("^(?:el )?marcador$|^(?:la )?puntuacion$|^(?:quien (?:va )?ganando|quien gana|quien va (?:por delante|primero)|cuantos puntos (?:llevo|llevamos|tengo|tenemos)|como va (?:el juego|la partida|el marcador))$")
+
+    private fun quiz(t: String): Command? = when {
+        QUIZ_STOP.containsMatchIn(t) -> Command.QuizStop
+        QUIZ_PAUSE.matches(t) -> Command.QuizPause
+        QUIZ_RESUME.matches(t) -> Command.QuizResume
+        QUIZ_SCORE.matches(t) -> Command.QuizScore
+        QUIZ_START.matches(t) -> Command.QuizStart
+        else -> null
+    }
+
     private val PASSENGER_IS = listOf(
         Regex("^(?:hola )?(?:hoy )?(?:mis?|nuestr[oa]s?|el|la|los|las) acompa[nñ]antes? (?:de hoy )?(?:es|son|se llaman?) (.+)$"),
         Regex("^(?:hoy )?(?:me acompa[nñ]an?|viene|vienen|va|van|viaja|viajan) (?:hoy )?conmigo (?:hoy )?(.+)$"),

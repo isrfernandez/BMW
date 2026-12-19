@@ -1452,6 +1452,7 @@ object VoiceAssistant {
         val more = (conversation.pending as? Pending.Confirm)?.yes == Command.Resume
         say(reply, listenAfter = when {
             !listen -> 0L
+            Quiz.playing && conversation.pending is Pending.Quiz -> QUIZ_LISTEN_MS
             more -> maxOf(followMs(), ASKED_MS)
             ends -> 0L
             screen -> maxOf(followMs(), SCREEN_FOLLOW_MS)
@@ -2082,7 +2083,17 @@ object VoiceAssistant {
             } else joke("Modo copiloto desactivado", "cancel")
         }
         Command.Pause -> if (pausedText != null) "Sigo en pausa. Di sigue cuando quieras" else Personality.line("ack")
-        Command.Resume -> {
+        Command.QuizStart -> {
+            val (g, text) = Quiz.start(listOf(Personality.userName?.takeIf { it.isNotBlank() } ?: "Piloto") + passengers())
+            quizOn(g, now); text
+        }
+        is Command.QuizAnswer -> Quiz.game.value?.takeIf { !it.over }?.let { g -> Quiz.answer(g.copy(paused = false), c.choice).let { (n, text) -> quizOn(n, now); text } } ?: QUIZ_NONE
+        Command.QuizUnclear -> Quiz.game.value?.let { quizOn(it, now); "No te he pillado. Di uno, dos o tres." } ?: QUIZ_NONE
+        Command.QuizRepeat, Command.QuizResume -> Quiz.game.value?.takeIf { !it.over }?.let { g -> g.copy(paused = false).let { quizOn(it, now); Quiz.ask(it) } } ?: QUIZ_NONE
+        Command.QuizScore -> Quiz.game.value?.let { g -> if (g.over) Quiz.score(g) else { quizOn(g.copy(paused = false), now); Quiz.score(g) + " Seguimos. " + Quiz.ask(g) } } ?: QUIZ_NONE
+        Command.QuizPause -> Quiz.game.value?.takeIf { !it.over }?.let { Quiz.game.value = it.copy(paused = true); "Juego en pausa. Di: seguimos jugando, cuando queráis." } ?: QUIZ_NONE
+        Command.QuizStop -> Quiz.game.value?.let { g -> Quiz.game.value = null; "Dejamos el juego. " + if (g.scores.sum() > 0) Quiz.score(g) else "Otro día más." } ?: QUIZ_NONE
+        Command.Resume -> if (pausedText == null && Quiz.game.value?.paused == true) perform(Command.QuizResume, now) else {
             val rest = pausedText?.takeIf { now - pausedAt < 10 * 60_000L }
             pausedText = null
             rest?.let { instalment(it, now).first } ?: "No me había quedado a medias. Pregúntame lo que quieras"
@@ -2418,10 +2429,72 @@ object VoiceAssistant {
         arrivalJob = scope.launch {
             while (isActive) {
                 delay(2_000)
+                runCatching { quizTick() }.onFailure { Log.w(TAG, "Juego", it) }
                 runCatching { arrivalTick() }.onFailure { Log.w(TAG, "Llegada", it) }
             }
         }
     }
+
+    // ---------------------------------------------------------------- juego de preguntas (ver [Quiz])
+
+    private const val QUIZ_LISTEN_MS = 10_000L
+    private const val QUIZ_NONE = "Ahora no estamos jugando. Di: vamos a jugar, y empezamos."
+    private var quizHush = 0
+    private var quizMisses = 0
+    private var quizIdle = 0
+
+    /** Guarda la partida y deja la pregunta en el aire (o, al acabar, «¿otra partida?»). */
+    private fun quizOn(g: QuizGame, now: Long) {
+        if (Quiz.game.value?.asked != g.asked) quizMisses = 0
+        Quiz.game.value = g
+        quizHush = hushSeq; quizIdle = 0
+        com.cockpitf30.nav.RouteAlerts.leisureHoldUntil = now + 60_000L
+        conversation.ask(if (g.over) Pending.Confirm(Command.QuizStart) else Pending.Quiz(g.options), now)
+    }
+
+    private fun quizSay(text: String) {
+        conversation.record(null, null, text, System.currentTimeMillis())
+        lastActivityAt = System.currentTimeMillis()
+        say(text, listenAfter = if (Quiz.playing) QUIZ_LISTEN_MS else if (conversation.pending != null && settings().assistantFollowUp) ASKED_MS else 0L)
+    }
+
+    /** Cada 2 s: si nadie contesta (o un aviso ha cortado la pregunta), la repite una vez; luego, pausa. */
+    private fun quizTick() {
+        val g = Quiz.game.value ?: return
+        if (!Quiz.playing) return
+        val now = System.currentTimeMillis()
+        // Mandarla callar («para», tocar la tarjeta del asistente) pausa el juego sin decir nada más.
+        if (hushSeq != quizHush) { Quiz.game.value = g.copy(paused = true); conversation.ask(null, now); logState("juego en pausa: la has mandado callar"); return }
+        val phase = _state.value.phase
+        // Sin el modelo de Vosk (NO_MODEL) también se juega: escucha Google y se puede tocar la respuesta.
+        if ((phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) || mapsTalking(3_000L)) { quizIdle = 0; return }
+        if (++quizIdle < 2) return
+        if (++quizMisses == 1) { quizOn(g, now); quizSay("¿Os repito la pregunta? " .takeIf { !g.solo }.orEmpty() + Quiz.ask(g)) }
+        else {
+            Quiz.game.value = g.copy(paused = true); conversation.ask(null, now)
+            quizSay("Dejo el juego en pausa. Di: seguimos jugando, cuando queráis.")
+        }
+    }
+
+    /** Respuesta tocada en la pantalla ([asked]: de qué pregunta, por si ya se ha pasado a otra). */
+    fun quizTap(asked: Int, choice: Int) {
+        val g = Quiz.game.value ?: return
+        if (g.asked != asked || !Quiz.playing) return
+        val (n, text) = Quiz.answer(g, choice)
+        logState("juego: respuesta ${choice + 1} tocada en pantalla")
+        quizOn(n, System.currentTimeMillis())
+        quizSay(text)
+    }
+
+    fun quizResume() { if (Quiz.game.value?.paused == true) quizSay(perform(Command.QuizResume)) }
+    fun quizEnd() {
+        val over = Quiz.game.value?.over == true
+        if (conversation.pending is Pending.Quiz || over) conversation.ask(null, System.currentTimeMillis())
+        if (over) Quiz.game.value = null else if (Quiz.game.value != null) quizSay(perform(Command.QuizStop))
+    }
+
+    /** Ajustes: empezar sin decirlo. */
+    fun quizStart(context: Context) { app = context.applicationContext; quizSay(perform(Command.QuizStart)) }
 
     // ---------------------------------------------------------------- acompañantes (ver [Passengers])
 
@@ -2506,6 +2579,8 @@ object VoiceAssistant {
             if (announceIfFree(Silence.endedLine())) lastCopilotAt = now
             return
         }
+        // Jugando, el copiloto no mete sus frases (los avisos importantes van por otro lado).
+        if (Quiz.playing) return
         val who = passengers(now)
         if (!force) {
             // Con el copiloto apagado, al acompañante se le habla igual (lo has presentado tú), a su ritmo.

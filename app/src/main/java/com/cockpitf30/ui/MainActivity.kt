@@ -552,6 +552,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             ParkingOverlay()
             com.cockpitf30.ui.components.ZeusPinDialog()
             com.cockpitf30.ui.components.NewKeyDialog()
+            com.cockpitf30.ui.components.QuizCard(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 36.dp))
             AssistantOverlay()
             // Arriba a la izquierda: abajo van los subtítulos del asistente y arriba a la derecha los avisos en ruta.
             com.cockpitf30.ui.components.DemoTourBanner(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 150.dp, top = 10.dp))

@@ -10,6 +10,8 @@ sealed interface Pending {
     data object Name : Pending
     /** «¿Cómo se llama?» tu acompañante. */
     data object PassengerName : Pending
+    /** Pregunta del juego en el aire, con sus tres opciones. */
+    data class Quiz(val options: List<String>) : Pending
     /** Hay varios contactos con ese nombre: la siguiente frase es el nombre completo o «el segundo». */
     data class ChooseContact(val names: List<String>) : Pending
     /** Ha preguntado algo de charla («¿y tú qué tal?»): lo que se conteste sin sentido de orden se comenta. */
@@ -105,6 +107,18 @@ class Conversation {
             Pending.PassengerName -> {
                 if (parsed is Command.Passenger || parsed == Command.Cancel || parsed == Command.No) return parsed
                 VoiceCommands.passengerNames(text.replace(",", " y ").replace(Regex("(?i)^\\s*(?:se llaman?|es|son)\\s+"), ""), text)?.let { return Command.Passenger(it) }
+            }
+            is Pending.Quiz -> {
+                if (parsed is Command.QuizStop || parsed is Command.QuizPause || parsed is Command.QuizScore) return parsed
+                if (parsed == Command.Pause || parsed == Command.Cancel) return Command.QuizPause
+                if (Regex("\\b(?:no (?:lo )?se|ni idea|paso|pasamos|me rindo|siguiente pregunta|no tengo ni idea)\\b").containsMatchIn(t)) return Command.QuizAnswer(null)
+                if (t == "como vamos") return Command.QuizScore
+                val again = parsed == Command.Repeat || Regex("^(?:repite.*|repitela|como|que|otra vez|cuales eran|que opciones .*|las opciones)$").matches(t)
+                if (again) return Command.QuizRepeat
+                // Una orden de verdad y larga («el tiempo en Sevilla») no es la respuesta «Sevilla».
+                val own = parsed is Command.Unknown || parsed is Command.Chat || parsed is Command.InfoAbout || parsed is Command.Yes || parsed is Command.No || parsed is Command.Another
+                if (own || t.split(' ').size < 4) com.cockpitf30.assistant.Quiz.match(p.options, text)?.let { return Command.QuizAnswer(it) }
+                if (own) return Command.QuizUnclear
             }
             is Pending.ChooseContact -> {
                 ordinal(t)?.let { i -> p.names.getOrNull(i)?.let { return Command.Call(VoiceCommands.normalize(it)) } }

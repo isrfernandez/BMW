@@ -1,0 +1,145 @@
+package com.cockpitf30.assistant
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.random.Random
+
+/** Pregunta con tres respuestas; la primera de [options] es la buena (al hacerla se barajan). */
+data class QuizItem(val q: String, val options: List<String>, val note: String? = null)
+
+/** Partida en curso. [options] ya barajadas y [right] la posición de la buena. El jugador 0 es el conductor. */
+data class QuizGame(
+    val players: List<String>,
+    val scores: List<Int>,
+    val total: Int,
+    /** Preguntas hechas, contando la que está en el aire. */
+    val asked: Int,
+    val question: String,
+    val options: List<String>,
+    val right: Int,
+    val note: String?,
+    val paused: Boolean = false,
+    val over: Boolean = false,
+    /** Resultado de la anterior, para la pantalla: true acierto, false fallo. */
+    val lastOk: Boolean? = null,
+    val lastText: String? = null,
+) {
+    val turn get() = (asked - 1) % players.size
+    val who get() = players[turn]
+    val solo get() = players.size == 1
+}
+
+/**
+ * 1.0.111: «vamos a jugar»: preguntas y respuestas con marcador entre el conductor y sus acompañantes (o
+ * en solitario). Todo de viva voz: lee la pregunta y tres opciones, y se contesta «la dos» o la propia
+ * respuesta. El acompañante también puede tocarla en pantalla. Sin Internet. Lógica pura (con tests): la
+ * dice y la escucha [VoiceAssistant].
+ */
+object Quiz {
+    const val PER_PLAYER = 5
+    const val SOLO = 8
+
+    val game = MutableStateFlow<QuizGame?>(null)
+    /** Hay una pregunta en el aire. */
+    val playing: Boolean get() = game.value?.let { !it.paused && !it.over } == true
+
+    private val NUM = listOf("uno", "dos", "tres")
+    private fun pick(l: List<String>, r: Random) = Personality.recent.choose(l, r) ?: l.first()
+
+    fun start(players: List<String>, random: Random = Random.Default): Pair<QuizGame, String> {
+        val n = players.size
+        val g = next(QuizGame(players, List(n) { 0 }, if (n == 1) SOLO else PER_PLAYER * n, 0, "", emptyList(), 0, null), random)
+        val intro = if (n == 1) "Vamos a jugar. Ocho preguntas, tres opciones cada una. Contesta uno, dos o tres."
+            else "Empieza el juego: ${Passengers.joined(players)}. Cinco preguntas por cabeza. Contestad uno, dos o tres, cada cual en su turno."
+        return g to "$intro ${ask(g)}"
+    }
+
+    private fun next(g: QuizGame, random: Random): QuizGame {
+        val q = Personality.recent.choose(QuizBank.ITEMS.map { it.q }, random)!!
+        val item = QuizBank.ITEMS.first { it.q == q }
+        val mixed = item.options.shuffled(random)
+        return g.copy(asked = g.asked + 1, question = item.q, options = mixed, right = mixed.indexOf(item.options[0]), note = item.note)
+    }
+
+    /** La pregunta con sus opciones, para leerla. */
+    fun ask(g: QuizGame): String =
+        (if (g.solo) "" else "${g.who}, te toca. ") + g.question + " " + g.options.mapIndexed { i, o -> "${NUM[i].replaceFirstChar { it.uppercase() }}, $o." }.joinToString(" ")
+
+    private val GOOD = listOf("¡Correcto!", "¡Eso es!", "¡Muy bien!", "¡Bingo!", "Exacto.", "Punto conseguido.", "¡Clavado!")
+    private val BAD = listOf("No.", "Casi, pero no.", "Esta vez no.", "Lástima.", "Uy, no.")
+
+    /** Respuesta [choice] (0..2; null = «no lo sé»): lo que se dice, con la siguiente pregunta o el final. */
+    fun answer(g: QuizGame, choice: Int?, random: Random = Random.Default): Pair<QuizGame, String> {
+        val ok = choice == g.right
+        val scores = if (ok) g.scores.mapIndexed { i, s -> if (i == g.turn) s + 1 else s } else g.scores
+        val good = "la ${NUM[g.right]}, ${g.options[g.right]}"
+        val result = (if (ok) pick(GOOD, random) else (if (choice == null) "Era $good." else "${pick(BAD, random)} Era $good.")) + (g.note?.let { " $it" } ?: "")
+        val done = g.copy(scores = scores, lastOk = ok, lastText = if (ok) "${g.who}: ¡correcto!" else "Era ${g.options[g.right]}")
+        if (g.asked >= g.total) return done.copy(over = true) to "$result ${finalText(done)}"
+        // El marcador, solo al acabar cada ronda: en cada pregunta cansaba.
+        val round = !g.solo && g.asked % g.players.size == 0
+        val n = next(done, random)
+        return n to "$result ${if (round) score(done) + " " else ""}${ask(n)}"
+    }
+
+    fun score(g: QuizGame): String {
+        if (g.solo) return "Llevas ${points(g.scores[0])}."
+        if (g.scores.all { it == g.scores[0] }) return if (g.scores[0] == 0) "De momento, nadie ha puntuado." else "Empate a ${g.scores[0]}."
+        return g.players.indices.sortedByDescending { g.scores[it] }.joinToString(", ") { "${g.players[it]}, ${g.scores[it]}" } + "."
+    }
+
+    private fun points(n: Int) = if (n == 1) "un punto" else "$n puntos"
+
+    fun finalText(g: QuizGame): String {
+        val best = g.scores.max()
+        if (g.solo) return "Se acabó: $best de ${g.total}. " + when {
+            best >= g.total - 1 -> "Impresionante."
+            best * 2 >= g.total -> "Nada mal."
+            else -> "Yo no se lo cuento a nadie."
+        } + " ¿Otra partida?"
+        val win = g.players.filterIndexed { i, _ -> g.scores[i] == best }
+        val head = when {
+            best == 0 -> "Se acabó, y nadie ha puntuado. Histórico."
+            win.size > 1 -> "Se acabó. Empate entre ${Passengers.joined(win)}, con ${points(best)}."
+            else -> "Se acabó. Gana ${win[0]}, con ${points(best)}. ${score(g)}"
+        }
+        return "$head ¿Otra partida?"
+    }
+
+    // ---------------------------------------------------------------- entender la respuesta
+
+    private val INDEX = listOf(
+        setOf("uno", "una", "1", "primero", "primera", "a"), setOf("dos", "2", "segundo", "segunda", "b", "be"), setOf("tres", "3", "tercero", "tercera", "c", "ce"),
+    )
+    private val SMALL = setOf("los", "las", "una", "uno", "unos", "unas", "del", "que", "por", "con", "san", "the")
+
+    private val FILLER = setOf("la", "el", "opcion", "letra", "numero", "respuesta", "creo", "diria", "que", "es", "por", "favor", "pues", "yo")
+
+    private fun words(t: String) = VoiceCommands.normalize(t).split(' ').filter { it.isNotBlank() }
+
+    /** Qué opción es [heard] («la dos», «Canberra», «creo que los romanos»); null si no se sabe. */
+    fun match(options: List<String>, heard: String): Int? {
+        val h = words(heard)
+        if (h.isEmpty()) return null
+        // Opciones que son números («206», «ocho»): se compara el número, dicho o escrito.
+        if (options.all { it.toIntOrNull() != null || (' ' !in it && VoiceCommands.number(it) != null) }) {
+            val nums = options.map { it.toIntOrNull() ?: VoiceCommands.number(it) }
+            val said = h.firstNotNullOfOrNull { it.toIntOrNull() } ?: VoiceCommands.number(heard)
+            nums.indexOf(said).takeIf { it >= 0 && said != null }?.let { return it }
+        } else {
+            // «La segunda» a secas es la opción dos, aunque otra diga «ocho segundos».
+            val bare = h.filter { it !in FILLER }
+            if (bare.size == 1) INDEX.indexOfFirst { bare[0] in it }.takeIf { it >= 0 }?.let { return it }
+            // Por el texto: cuántas palabras de cada opción se han dicho (por la raíz, que Google puede variar).
+            val hits = options.map { o ->
+                val w = words(o).filter { it.length >= 3 && it !in SMALL }
+                if (w.isEmpty()) 0f else w.count { x -> h.any { it == x || (x.length >= 5 && it.length >= 5 && it.take(5) == x.take(5)) } } / w.size.toFloat()
+            }
+            val best = hits.max()
+            if (best > 0f && hits.count { it == best } == 1) return hits.indexOf(best)
+        }
+        // Por el número de la opción. «A» suelta solo si es toda la respuesta («la a»): es también preposición.
+        val short = h.size <= 2 || "opcion" in h || "letra" in h
+        val idx = INDEX.indices.filter { i -> h.any { it in INDEX[i] && (it.length > 1 || it[0].isDigit() || short) && !(it == "una" && !short) } }
+        return idx.singleOrNull()
+    }
+}
