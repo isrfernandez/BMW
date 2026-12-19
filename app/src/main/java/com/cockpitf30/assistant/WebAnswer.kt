@@ -133,17 +133,37 @@ object WebAnswer {
         serpKey: String? = null, allowSerp: Boolean = true, onSerpSearch: () -> Unit = {}, serpBudgetLeft: Int = 0,
     ): Answer? {
         val q = query.trim().trimEnd('?', '.', ' ').ifEmpty { return null }
+        lastError = null; serpError = null
+        serpNote = "no hizo falta"
         // Con clave de Gemini, Gemini con búsqueda de Google va primero: una sola llamada (2–4 s), frente a
         // SerpApi + resumen (dos o tres llamadas seguidas). SerpApi queda de reserva y gasta menos cupo.
         if (key != null) {
             gemini(q, key, model)?.let { return Answer(it, "Gemini") }
         }
+        // A Google y a la Wikipedia, solo el tema: con la frase entera («háblame acerca del Everest»), el
+        // filtro de resultados exigía también «háblame» y «acerca» y los tiraba todos (fallo de la 1.0.105).
+        val topic = searchText(q)
         if (serpKey != null && allowSerp) {
-            val facts = runCatching { serp(q, serpKey, onSerpSearch, serpBudgetLeft > 10 && key == null) }.getOrElse { serpError = it.message; null }
-            if (facts != null) return Answer(clean(facts), "Google")
-        }
-        return wikipedia(q)?.let { Answer(it, "Wikipedia") }
+            val facts = runCatching { serp(topic, serpKey, onSerpSearch, serpBudgetLeft > 10 && key == null) }.getOrElse { serpError = it.message; null }
+            if (facts != null) { serpNote = "ha contestado"; return Answer(clean(facts), "Google") }
+            serpNote = serpError ?: "buscó, pero nada útil"
+        } else serpNote = if (serpKey == null) "sin clave" else "tope del mes gastado"
+        return wikipedia(topic)?.let { Answer(it, "Wikipedia") }
     }
+
+    /** Qué pasó con SerpApi en la última pregunta (sin clave, tope gastado, nada útil…), para Diagnóstico. */
+    @Volatile var serpNote: String = ""
+        private set
+
+    /** Lo que se busca: el tema de «háblame de X» / «información sobre X»; las preguntas, enteras. */
+    internal fun searchText(q: String): String = VoiceCommands.infoTopic(q) ?: q
+
+    /**
+     * ¿Basta con lo que Gemini ya sabe? «Háblame del Everest» es de enciclopedia: sin búsqueda contesta antes
+     * y no gasta el cupo de búsquedas. Si suena a actualidad, o es una pregunta concreta, primero con búsqueda.
+     */
+    internal fun encyclopedic(q: String): Boolean = VoiceCommands.infoTopic(q) != null && !CURRENT.containsMatchIn(VoiceCommands.normalize(q))
+    private val CURRENT = Regex("\\b(?:hoy|ayer|ahora|actual|actuales|actualidad|actualmente|ultim[oa]s?|noticias?|reciente|recientes|semana|mes|temporada|partido|resultados?|elecciones|precios?|horarios?|20[2-9]\\d)\\b")
 
     /**
      * SerpApi (Google de verdad): la Vista creada con IA si viene, si no el cuadro de respuesta, la ficha
@@ -254,7 +274,7 @@ object WebAnswer {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
-            grounding@ for (grounded in groundings(m)) {
+            grounding@ for (grounded in groundings(m).let { if (encyclopedic(q)) it.sorted() else it }) {
                 for (think in thinkModes(m)) {
                     val left = until - System.currentTimeMillis()
                     if (left < 2_500) return null

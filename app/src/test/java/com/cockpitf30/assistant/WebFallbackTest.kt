@@ -18,6 +18,21 @@ class WebFallbackTest {
         assertEquals("Google no ha contestado; según la Wikipedia: ", fallbackLead("Google", "Wikipedia"))
     }
 
+    /** 1.0.105: con la frase entera se descartaban los resultados buenos de Google. */
+    @Test fun aGoogleVaSoloElTema() {
+        val everest = "Monte Everest: la montaña más alta de la Tierra, con 8848 metros"
+        for (f in listOf("háblame acerca del Everest", "dame información sobre el Everest")) {
+            assertTrue(f, WebAnswer.relevant(WebAnswer.searchText(f), everest, 0.5))
+        }
+        assertEquals("qué altura tiene el Everest", WebAnswer.searchText("qué altura tiene el Everest"))
+    }
+
+    @Test fun enciclopediaSinBusqueda() {
+        assertTrue(WebAnswer.encyclopedic("háblame acerca del Everest"))
+        assertTrue(!WebAnswer.encyclopedic("háblame de las últimas elecciones"))
+        assertTrue(!WebAnswer.encyclopedic("a qué hora cierra el Prado"))
+    }
+
     @Test fun sinRespuestaNoAvisa() {
         assertEquals("", fallbackLead("Gemini", null))
     }

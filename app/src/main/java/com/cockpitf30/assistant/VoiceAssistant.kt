@@ -2506,7 +2506,7 @@ object VoiceAssistant {
         val job = scope.launch {
             val a = withContext(Dispatchers.IO) { runCatching { webAnswer(q) }.getOrNull() }
             val secs = (System.currentTimeMillis() - started) / 1000
-            logState("respuesta web en $secs s (${a?.source ?: "nada"}${WebAnswer.serpError?.let { ", SerpApi: $it" } ?: ""}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""})")
+            logState("respuesta web en $secs s (${a?.source ?: "nada"}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""}, SerpApi: ${WebAnswer.serpNote})")
             // Si ha tardado, se avisa de que es la respuesta a lo de antes (puede que ya estuvieras a otra cosa).
             val lead = (if (secs >= 6) READY.random() + " " else "") + fallbackLead(who, a?.source)
             sayLater(a?.text?.let { lead + it } ?: noAnswer(who), seq)
