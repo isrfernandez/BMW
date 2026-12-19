@@ -188,6 +188,10 @@ object Copilot {
         fun mark(id: String, now: Long) { said[id] = now }
     }
 
+    /** ¿Hay algo urgente que decirle al conductor ahora? (entonces no es turno del acompañante). */
+    fun hasUrgent(s: CopilotSnapshot, mem: Memory): Boolean =
+        TOPICS.any { it.urgent && mem.ok(it.id, if (s.demo) it.gapMin * 60_000L / 4 else it.gapMin * 60_000L, s.now) && it.make(s) != null }
+
     /** Lo próximo que debería decir el copiloto, o null si no hay nada. */
     fun next(s: CopilotSnapshot, mem: Memory, knowsName: Boolean = false, random: Random = Random.Default): CopilotLine? {
         // En demo los temas se repiten antes (cada 2 min), para poder verlo todo.

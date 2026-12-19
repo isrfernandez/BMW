@@ -35,6 +35,9 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
             minutes = options[it]; settings.copilotMinutes = minutes
         }
         ActionRow("Probar el copiloto", null, "Probar") { VoiceAssistant.copilotNow(ctx) }
+        var company by remember { mutableStateOf(VoiceAssistant.passengersText(ctx)) }
+        if (company == null) Hint("¿Viene alguien? Dile «mi acompañante es Marta»: le saluda y reparte los turnos entre los dos. Solo para este viaje.")
+        else ActionRow("Acompañante: $company", "Se olvida solo al terminar el viaje, o di «ya voy solo».", "Se baja") { VoiceAssistant.clearPassengers(ctx); company = null }
     }
     SettingGroup("Al arrancar y al parar") {
         var sound by remember { mutableStateOf(settings.startSound) }

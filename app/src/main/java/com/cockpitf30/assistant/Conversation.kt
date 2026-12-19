@@ -8,6 +8,8 @@ sealed interface Pending {
     data class Confirm(val yes: Command, val no: Command = Command.No) : Pending
     /** Ha preguntado «¿cómo te llamas?» al identificar al conductor: basta el nombre solo. */
     data object Name : Pending
+    /** «¿Cómo se llama?» tu acompañante. */
+    data object PassengerName : Pending
     /** Hay varios contactos con ese nombre: la siguiente frase es el nombre completo o «el segundo». */
     data class ChooseContact(val names: List<String>) : Pending
     /** Ha preguntado algo de charla («¿y tú qué tal?»): lo que se conteste sin sentido de orden se comenta. */
@@ -99,6 +101,10 @@ class Conversation {
                 if (parsed is Command.SetName) return parsed
                 if (parsed == Command.Cancel || parsed == Command.No) return Command.Guest
                 VoiceCommands.bareName(t)?.let { return Command.SetName(it) }
+            }
+            Pending.PassengerName -> {
+                if (parsed is Command.Passenger || parsed == Command.Cancel || parsed == Command.No) return parsed
+                VoiceCommands.passengerNames(text.replace(",", " y ").replace(Regex("(?i)^\\s*(?:se llaman?|es|son)\\s+"), ""), text)?.let { return Command.Passenger(it) }
             }
             is Pending.ChooseContact -> {
                 ordinal(t)?.let { i -> p.names.getOrNull(i)?.let { return Command.Call(VoiceCommands.normalize(it)) } }

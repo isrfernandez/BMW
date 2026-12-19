@@ -32,7 +32,7 @@ object ChatBrain {
     /** Una frase de la conversación: lo que dijo el conductor (null si habló Athoox solo) y la respuesta. */
     data class Turn(val heard: String?, val reply: String)
 
-    fun prompt(heard: String, history: List<Turn>, humor: Int, name: String?, now: LocalTime = LocalTime.now()): String {
+    fun prompt(heard: String, history: List<Turn>, humor: Int, name: String?, now: LocalTime = LocalTime.now(), passengers: List<String> = emptyList()): String {
         val sb = StringBuilder()
         sb.append("Eres Athoox, el copiloto de voz del coche del conductor (un BMW Serie 3). ")
         sb.append("Hablas en español de España, de tú, cercano y natural, como un buen copiloto con personalidad propia, al estilo de TARS en Interstellar. ")
@@ -41,6 +41,9 @@ object ChatBrain {
         sb.append("Sigue el hilo de la conversación y no repitas lo que ya has dicho. A veces, si encaja, termina con una pregunta corta para seguir charlando, pero no siempre. ")
         sb.append("No inventes datos del coche, del tráfico, de la ruta ni del tiempo; si te piden hacer algo que no puedes, dilo con naturalidad y sigue la charla. ")
         if (!name.isNullOrBlank()) sb.append("El conductor se llama $name; usa su nombre solo de vez en cuando. ")
+        if (passengers.isNotEmpty()) sb.append(
+            "En el coche también ${if (passengers.size > 1) "van" else "va"} ${Passengers.joined(passengers)} de acompañante: puede que quien te hable ahora no sea el conductor, " +
+                "así que no des por hecho quién es ni su género, e incluye al acompañante en la charla cuando venga a cuento. ")
         sb.append("Son las %02d:%02d.\n\n".format(now.hour, now.minute))
         val recent = history.takeLast(MAX_TURNS)
         if (recent.isNotEmpty()) {

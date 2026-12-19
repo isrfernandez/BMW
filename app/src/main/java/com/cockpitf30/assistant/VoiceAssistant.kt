@@ -398,6 +398,7 @@ object VoiceAssistant {
         muted = false
         copilotJob?.cancel()
         copilotJob = null
+        arrivalJob?.cancel()
         stopAudio()
         dropRecognizer()
         stopSpeaking()
@@ -1470,7 +1471,7 @@ object VoiceAssistant {
         val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return false
         if (!online()) return false
         val seq = hushSeq
-        val prompt = ChatBrain.prompt(text, conversation.recent(now), humor(), Personality.userName)
+        val prompt = ChatBrain.prompt(text, conversation.recent(now), humor(), Personality.userName, passengers = passengers())
         scope.launch {
             val started = System.currentTimeMillis()
             val answer = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel) }.getOrNull() }
@@ -1892,12 +1893,14 @@ object VoiceAssistant {
      * para que se intente un poco después (y no corte lo que se está diciendo).
      */
     /** Llegada a casa: la frase en cuanto no esté escuchando ni hablando (hasta un minuto). Se dice aunque Maps esté delante. */
-    fun greetHome() {
+    fun greetHome() = sayOnArrival(Personality.line("home.arrived") + (arrivedLine()?.let { " $it" } ?: ""))
+
+    private fun sayOnArrival(text: String) {
         scope.launch {
             repeat(30) {
                 val phase = _state.value.phase
                 if (phase != AssistantPhase.LISTENING && phase != AssistantPhase.ANSWERING) {
-                    announce(Personality.line("home.arrived"), urgent = true, important = false)
+                    announce(text, urgent = true, important = false)
                     return@launch
                 }
                 delay(2_000)
@@ -2040,6 +2043,33 @@ object VoiceAssistant {
         is Command.UserPrefs -> userPrefs(c.name)
         is Command.Parking -> parking(c.send)
         Command.SetHome -> if (com.cockpitf30.nav.HomeArrival.setHere(app)) "Hecho, aquí es casa. Cuando volvamos te lo diré." else "Aún no tengo buena señal de GPS. Prueba en un momento."
+        is Command.Passenger -> {
+            val fresh = c.names.filter { n -> passengers().none { VoiceCommands.normalize(it) == VoiceCommands.normalize(n) } }
+            when {
+                c.names.isEmpty() -> { conversation.ask(Pending.PassengerName, now); "Qué bien, compañía. ¿Cómo se llama?" }
+                c.names.any { VoiceCommands.normalize(it) == VoiceCommands.normalize(Personality.userName.orEmpty()) } -> "Ese es tu nombre. Dime el de quien te acompaña: mi acompañante es, y su nombre."
+                fresh.isEmpty() -> "Sí, ya lo sé. Me alegro de que siga aquí, ${Passengers.joined(c.names)}."
+                else -> {
+                    savePassengers(Passengers.add(passengerSession(), fresh, now))
+                    passengerTurn = false
+                    Passengers.hello(fresh, Personality.userName, humor())
+                }
+            }
+        }
+        is Command.PassengerLeft -> {
+            val before = passengers()
+            val after = Passengers.remove(passengerSession(), c.name)
+            val gone = before.filter { it !in after.names || c.name == null }
+            when {
+                before.isEmpty() -> if (c.name == null) "Aquí estamos, tú y yo. Como siempre." else "No tenía apuntado a nadie con ese nombre."
+                gone.isEmpty() -> "No tengo apuntado a ${c.name}. Conmigo vienen ${Passengers.joined(before)}."
+                else -> { savePassengers(after); Passengers.bye(gone) }
+            }
+        }
+        Command.AskPassengers -> passengers().let { p ->
+            if (p.isEmpty()) "Que yo sepa, vamos tú y yo. Si viene alguien, dime: mi acompañante es, y su nombre."
+            else "Hoy ${if (p.size > 1) "vienen" else "viene"} ${Passengers.joined(p)}. Y yo, claro."
+        }
         Command.AskName -> Personality.chat(if (Personality.userName.isNullOrBlank()) "name.unknown" else "name.ask", humor())
         is Command.Copilot -> {
             val on = c.on ?: true
@@ -2384,6 +2414,63 @@ object VoiceAssistant {
                 runCatching { copilotTick(force = false) }.onFailure { Log.w(TAG, "Copiloto", it) }
             }
         }
+        arrivalJob?.cancel()
+        arrivalJob = scope.launch {
+            while (isActive) {
+                delay(2_000)
+                runCatching { arrivalTick() }.onFailure { Log.w(TAG, "Llegada", it) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- acompañantes (ver [Passengers])
+
+    private var arrivalJob: Job? = null
+    private val arrival = ArrivalWatch()
+    private var arrivalSaidAt = 0L
+    /** El próximo turno del copiloto es para un acompañante (si lo hay). */
+    private var passengerTurn = false
+    private var passengerNext = 0
+    private var passengerKind: String? = null
+    private var session: Passengers.Session? = null
+
+    private fun passengerSession(): Passengers.Session = session ?: Passengers.load(settings().passengers).also { session = it }
+    private fun savePassengers(s: Passengers.Session) { session = s; settings().passengers = s.save() }
+
+    /** Los que van en el coche ahora (vacío si el viaje en que se dijeron ya terminó). */
+    private fun passengers(now: Long = System.currentTimeMillis()): List<String> {
+        val s = Passengers.moved(passengerSession(), TripComputer.state.value.current?.lastMoveMillis)
+        if (s.names.isNotEmpty() && s.over(now)) { savePassengers(Passengers.Session()); logState("acompañantes olvidados: el viaje terminó") ; return emptyList() }
+        // Se guarda como mucho una vez por minuto mientras se mueve.
+        if (s.moved - passengerSession().moved >= 60_000L || (s.moved > 0 && passengerSession().moved == 0L)) savePassengers(s)
+        return s.names
+    }
+
+    /** Para Ajustes: quién viene (texto) o null. */
+    fun passengersText(context: Context): String? {
+        app = context.applicationContext
+        return passengers().takeIf { it.isNotEmpty() }?.let(Passengers::joined)
+    }
+
+    /** Ajustes: se bajan todos. */
+    fun clearPassengers(context: Context) { app = context.applicationContext; savePassengers(Passengers.Session()) }
+
+    /** Al llegar al destino, con acompañante: se despide y le hace un guiño al conductor. */
+    private fun arrivalTick() {
+        val km = com.cockpitf30.nav.DestinationProgress.state.value.remainingKm
+        if (!arrival.step(km, VehicleRepository.state.value.speedKmh ?: RouteTracker.state.value.fix?.speedKmh?.toInt(), System.currentTimeMillis())) return
+        logState("destino alcanzado")
+        arrivedLine()?.let { sayOnArrival(it) }
+    }
+
+    /** La frase de llegada para los acompañantes, o null si no los hay o ya se ha dicho hace poco. */
+    private fun arrivedLine(): String? {
+        val now = System.currentTimeMillis()
+        val who = passengers(now)
+        if (who.isEmpty() || now - arrivalSaidAt < 10 * 60_000L) return null
+        arrivalSaidAt = now
+        val trip = TripComputer.state.value.current
+        return Passengers.arrived(who, Personality.userName, trip?.distanceKm, trip?.movingMillis)
     }
 
     /** Diagnóstico: olvidar el nombre del conductor, la conversación y las frases ya dichas. */
@@ -2419,8 +2506,10 @@ object VoiceAssistant {
             if (announceIfFree(Silence.endedLine())) lastCopilotAt = now
             return
         }
+        val who = passengers(now)
         if (!force) {
-            if (!resumed || !st.copilotEnabled || !st.assistantEnabled) return
+            // Con el copiloto apagado, al acompañante se le habla igual (lo has presentado tú), a su ritmo.
+            if (!resumed || !(st.copilotEnabled || who.isNotEmpty()) || !st.assistantEnabled) return
             if (phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) return
             // Con Google Maps hablando, el copiloto espera su turno.
             if (mapsTalking(5_000L)) return
@@ -2429,14 +2518,31 @@ object VoiceAssistant {
             // Solo con el coche en marcha (en demo, siempre).
             if (!demo && TripComputer.state.value.current == null) return
             val factor = com.cockpitf30.drive.DriveCoach.state.value.rhythm?.intervalFactor ?: 1f
-            if (now - maxOf(lastActivityAt, lastCopilotAt) < (Copilot.intervalMs(st.copilotMinutes, demo) * factor).toLong()) return
+            if (now - maxOf(lastActivityAt, lastCopilotAt) < (Copilot.intervalMs(st.copilotMinutes, demo) * factor * (if (st.copilotEnabled) 1 else 2)).toLong()) return
         } else if (phase == AssistantPhase.LISTENING || phase == AssistantPhase.ANSWERING) return
-        val line = Copilot.next(copilotSnapshot(now), copilotMemory, knowsName = !Personality.userName.isNullOrBlank()) ?: return
+        val snap = copilotSnapshot(now)
+        // Los turnos se reparten; lo urgente (descanso, combustible, hielo…) no espera, y en ciudad no hay charla.
+        val theirs = who.isNotEmpty() && (passengerTurn || !st.copilotEnabled) && !Copilot.hasUrgent(snap, copilotMemory) &&
+            snap.rhythm != com.cockpitf30.drive.Rhythm.CIUDAD
+        if (theirs) {
+            val l = Passengers.line(who[passengerNext++ % who.size], snap, humor(), passengerKind)
+            passengerTurn = false; passengerKind = l.kind; lastCopilotAt = now
+            val asks = l.text.trimEnd().endsWith("?") || l.yes != null || l.riddle != null
+            conversation.ask(l.riddle?.let { Pending.Guess(it) } ?: l.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { asks }, now)
+            conversation.record(null, null, l.text, now)
+            saveRecent()
+            say(l.text, listenAfter = if (asks && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
+            return
+        }
+        if (!st.copilotEnabled && !force && !Copilot.hasUrgent(snap, copilotMemory)) return
+        val line = Copilot.next(snap, copilotMemory, knowsName = !Personality.userName.isNullOrBlank()) ?: return
         lastCopilotAt = now
+        passengerTurn = true
         val question = line.text.contains('?')
         // Descanso y madrugada: a veces con la Primera Ley (no permitir, por inacción, que te pase nada).
         val law = if (line.id == "rest" || line.id == "late") Asimov.inaction()?.let { "$it " } else null
-        val text = (law ?: "") + if (question) line.text else Personality.spice(line.text, humor(), "copilot")
+        val help = who.firstOrNull()?.let { Passengers.helpWith(line.id, it) }?.let { "$it " } ?: ""
+        val text = help + (law ?: "") + if (question) line.text else Personality.spice(line.text, humor(), "copilot")
         // Una pregunta sin propuesta («¿qué tal vas?»): lo que contestes se comenta en vez de no entenderse.
         conversation.ask(line.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { line.text.trimEnd().endsWith("?") }, now)
         conversation.record(null, null, text, now)

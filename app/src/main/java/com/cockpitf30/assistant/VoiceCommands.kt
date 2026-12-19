@@ -66,6 +66,12 @@ sealed interface Command {
     data class SetName(val name: String, val confirmed: Boolean = false) : Command
     /** «¿Cómo me llamo?». */
     data object AskName : Command
+    /** «Mi acompañante es Marta», «vienen conmigo Marta y Luis»; sin nombres, hay que preguntarlo. */
+    data class Passenger(val names: List<String>) : Command
+    /** «Marta se ha bajado»; null = todos («ya voy solo»). */
+    data class PassengerLeft(val name: String?) : Command
+    /** «¿Quién viene conmigo?». */
+    data object AskPassengers : Command
     /** «Esta es mi casa»: guardar la posición actual como casa. */
     data object SetHome : Command
     /** «Borra el usuario Luis»; [confirmed] tras el «sí». */
@@ -421,6 +427,7 @@ object VoiceCommands {
         if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa", "vale vale", "dejalo", "dejalo ya", "ya esta bien")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
         silence(t, ::has)?.let { return it }
+        passenger(t, text)?.let { return it }
         // Ajustes por voz: antes que las pantallas («brillo», «ajustes de voz») y que la charla («habla más rápido»).
         VoiceSettings.parse(t, ::has, ::number)?.let { return it }
         // «Rendimiento», «radares», «ruta»…: el nombre de una pantalla, solo o con «abre / pon / la…».
@@ -679,6 +686,59 @@ object VoiceCommands {
     private val YES = setOf("si", "vale", "venga", "claro", "dale", "por favor", "adelante", "de acuerdo", "ok", "okey", "bueno", "vale vale", "si si", "claro que si", "vamos alla", "por supuesto")
     /** «Soy de Madrid», «soy un desastre»: no son nombres. */
     /** «Luis», «Ana María»: un nombre solo, como respuesta a «¿cómo te llamas?». */
+    private val PASSENGER_IS = listOf(
+        Regex("^(?:hola )?(?:hoy )?(?:mis?|nuestr[oa]s?|el|la|los|las) acompa[nñ]antes? (?:de hoy )?(?:es|son|se llaman?) (.+)$"),
+        Regex("^(?:hoy )?(?:me acompa[nñ]an?|viene|vienen|va|van|viaja|viajan) (?:hoy )?conmigo (?:hoy )?(.+)$"),
+        Regex("^(?:hoy )?me acompa[nñ]an? (?:hoy )?(.+)$"),
+        Regex("^te presento a (.+)$"),
+    )
+    private val PASSENGER_LOOSE = listOf(
+        Regex("^(?:hoy )?(?:voy|viajo) (?:hoy )?con (.+)$"),
+        Regex("^(?:hoy )?(.+) (?:viene|vienen|va|van|viaja|viajan) (?:hoy )?conmigo$"),
+    )
+    private val NO_NAME_PASSENGER = Regex("^(?:hoy )?(?:llevo|tengo|voy con|viajo con|viene conmigo) (?:a )?(?:un |una |mi )?(?:acompa[nñ]antes?|compa[nñ]ia|pasajer[oa])$")
+    private val PASSENGER_GONE = Regex("^(?:ya )?(.+?) (?:ya )?(?:se ha bajado|se han bajado|se baja|se bajan|se queda aqui|se quedan aqui)(?: del coche| aqui| ya)?$")
+    private val ALONE = Regex("^(?:ya |ahora )?(?:voy|viajo|estoy|me he quedado|me quedo) (?:ya )?sol[oa]$|^ya no (?:llevo|tengo|hay) (?:a )?(?:ningun )?(?:acompa[nñ]antes?|pasajer[oa]s?|compa[nñ]ia)$")
+    private val WHO_COMES = Regex("^(?:quien|quienes) (?:es|son|viene|vienen|va|van|viaja|viajan) (?:conmigo|mis? acompa[nñ]antes?)$|^como se llaman? mis? acompa[nñ]antes?$")
+    /** «Voy con prisa», «viene conmigo alguien»: no son nombres. */
+    private val NOT_PASSENGER = setOf("prisa", "prisas", "sueno", "sueño", "hambre", "sed", "calor", "frio", "retraso", "tiempo", "cuidado", "ganas", "miedo", "calma",
+        "alguien", "nadie", "gente", "amigos", "ninos", "niños", "mi", "mis", "unos", "unas", "los", "las", "todo", "todos", "ella", "ellos", "cadenas", "remolque", "poca", "poco", "mucha", "mucho", "quien", "quienes", "sin", "con", "a", "en", "por")
+
+    /** Acompañantes de este viaje. [raw]: la frase tal cual, para recuperar las tildes del nombre. */
+    private fun passenger(t: String, raw: String): Command? {
+        if (WHO_COMES.matches(t)) return Command.AskPassengers
+        if (ALONE.matches(t)) return Command.PassengerLeft(null)
+        if (NO_NAME_PASSENGER.matches(t)) return Command.Passenger(emptyList())
+        PASSENGER_GONE.find(t)?.let { m ->
+            val who = m.groupValues[1]
+            if (Regex("^(?:mis? |el |los )?(?:acompa[nñ]antes?|pasajer[oa]s?)$").matches(who) || who == "todos") return Command.PassengerLeft(null)
+            return bareName(who)?.let { Command.PassengerLeft(accents(it, raw)) }
+        }
+        // Las comas separan nombres («Marta, Luis y Ana») y al normalizar se pierden.
+        val withCommas = normalize(raw.replace(",", " y "))
+        PASSENGER_IS.firstNotNullOfOrNull { it.find(withCommas) }?.let { passengerNames(it.groupValues[1], raw) }?.let { return Command.Passenger(it) }
+        // «Voy con Marta» sí, «voy con gasolina justa» no: en estas solo vale si Google lo ha escrito con mayúscula.
+        return PASSENGER_LOOSE.firstNotNullOfOrNull { it.find(withCommas) }?.let { passengerNames(it.groupValues[1], raw) }
+            ?.takeIf { names -> names.all { n -> Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b").containsMatchIn(raw.trim().replaceFirstChar { c -> if (normalize(raw).startsWith(normalize(n))) c else c.lowercaseChar() }) } }
+            ?.let { Command.Passenger(it) }
+    }
+
+    /** Los nombres de «marta y luis»; null si algo no parece un nombre. */
+    fun passengerNames(list: String, raw: String = list): List<String>? {
+        val parts = normalize(list).replace(Regex(" (?:hoy|en este viaje|por favor)$"), "").split(Regex("(?: (?:y|e))+ ")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty() || parts.size > Passengers.MAX) return null
+        return parts.map { p ->
+            if (p.split(' ').any { it in NOT_PASSENGER }) return null
+            accents(bareName(p) ?: return null, raw)
+        }
+    }
+
+    /** «Jose» → «José» si en la frase oída lleva tilde. */
+    private fun accents(name: String, raw: String): String {
+        val words = raw.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+        return name.split(' ').joinToString(" ") { n -> words.firstOrNull { normalize(it) == normalize(n) }?.replaceFirstChar { c -> c.uppercase() } ?: n }
+    }
+
     fun bareName(t: String): String? {
         val w = t.trim().removePrefix("me llamo ").removePrefix("soy ").trim().split(' ').filter { it.isNotBlank() }
         if (w.isEmpty() || w.size > 3 || w.any { !it.matches(Regex("[a-zñ]{2,20}")) } || w.first() in NOT_NAMES) return null

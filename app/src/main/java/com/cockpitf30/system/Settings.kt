@@ -200,6 +200,11 @@ class AppSettings(context: Context) {
         get() = prefs.getString("assistant_user_name", null)
         set(value) = prefs.edit().putString("assistant_user_name", value).apply()
 
+    /** Acompañantes de este viaje (ver Passengers): sobreviven a apagar la radio para repostar. */
+    var passengers: String?
+        get() = prefs.getString("passengers", null)
+        set(value) = prefs.edit().putString("passengers", value).apply()
+
     /** Últimas frases dichas por el asistente, para no repetirlas (ver RecentLines). */
     var assistantRecentLines: String?
         get() = prefs.getString("assistant_recent_lines", null)
