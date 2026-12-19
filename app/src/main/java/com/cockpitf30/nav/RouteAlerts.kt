@@ -100,6 +100,13 @@ object RouteAlerts {
      */
     @Volatile var holdUntil = 0L
 
+    /**
+     * 1.0.107: hasta cuándo esperan solo turismo y restaurantes: se colaban entre «se lo pregunto a Gemini»
+     * y la respuesta. Seguridad, viento, combustible y lo demás se avisan igual.
+     */
+    @Volatile var leisureHoldUntil = 0L
+    internal fun leisureHeld(c: AlertCategory, now: Long) = now < leisureHoldUntil && (c == AlertCategory.TOURISM || c == AlertCategory.FOOD)
+
     fun hide() { _current.value = null }
     fun show(a: RouteAlert) { _current.value = a }
     fun visible(a: RouteAlert?, now: Long) = a != null && now - a.at < VISIBLE_MS
@@ -109,11 +116,11 @@ object RouteAlerts {
         val st = AppSettings(ctx)
         // En ciudad, solo lo práctico: ni turismo ni restaurantes (ver [com.cockpitf30.drive.Rhythm]).
         val city = com.cockpitf30.drive.DriveCoach.state.value.rhythm == com.cockpitf30.drive.Rhythm.CIUDAD
+        val now = System.currentTimeMillis()
         val on = AlertCategory.entries.filter {
-            st.alertOn(it) && it != AlertCategory.RADAR && it != AlertCategory.ROAD &&
+            st.alertOn(it) && !leisureHeld(it, now) && it != AlertCategory.RADAR && it != AlertCategory.ROAD &&
                 !(city && (it == AlertCategory.TOURISM || it == AlertCategory.FOOD))
         }.toSet()
-        val now = System.currentTimeMillis()
         if (on.isEmpty()) { pending = null; return }
         if (now < holdUntil) return
         val demo = VehicleRepository.status.value.sourceName == "Demo"
@@ -127,7 +134,7 @@ object RouteAlerts {
 
         pending?.let { p ->
             if (now - p.at > 30_000) pending = null
-            else { if (send(p, now)) pending = null; return }
+            else if (!leisureHeld(p.category, now)) { if (send(p, now)) pending = null; return }
         }
 
         val movingMs = TripComputer.state.value.current?.movingMillis

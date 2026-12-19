@@ -1358,7 +1358,7 @@ object VoiceAssistant {
         val waitingAnswer = conversation.pending != null
         val command = webRoute(conversation.resolve(text, now), text, inFollowUp)
         Log.i(TAG, "«$text» -> $command")
-        logState("«${text.take(40)}» → ${command.javaClass.simpleName}")
+        logState("«${text.take(40)}» → ${command.toString().substringBefore('(')}")
         val words = VoiceCommands.normalize(text).split(' ').count { it.isNotBlank() }
         // En la escucha seguida se descarta lo suelto (ruido, la radio); una frase de verdad se contesta.
         // Lo oído justo después de hablar puede ser el final de su propia voz (en una tablet el altavoz
@@ -1760,21 +1760,16 @@ object VoiceAssistant {
     private fun instalment(text: String, now: Long): Pair<String, Boolean> {
         if (text.length <= INSTALMENT_MIN) return text to false
         val parts = SpeechChunks.split(text)
-        val first = StringBuilder()
-        var i = 0
-        while (i < parts.size && (i == 0 || first.length + parts[i].length <= INSTALMENT_CHARS)) {
-            if (first.isNotEmpty()) first.append(' ')
-            first.append(parts[i]); i++
-        }
+        val i = firstInstalment(parts)
         if (i >= parts.size || parts.drop(i).sumOf { it.length } < 60) return text to false
         pausedText = parts.drop(i).joinToString(" ")
         pausedAt = now
         conversation.ask(Pending.Confirm(Command.Resume), now)
-        return "$first ${MORE_PROMPT.random()}" to true
+        return "${parts.take(i).joinToString(" ")} ${MORE_PROMPT.random()}" to true
     }
 
     private const val INSTALMENT_MIN = 320
-    private const val INSTALMENT_CHARS = 230
+    private const val ANSWER_HOLD_MS = 30_000L
     private val MORE_PROMPT = listOf("¿Sigo?", "¿Te cuento más?", "¿Quieres que siga?")
 
     /**
@@ -2496,6 +2491,8 @@ object VoiceAssistant {
         com.cockpitf30.nav.TrafficInfo.roadQuestion(q)?.let { return askTraffic(it) }
         val seq = hushSeq
         val started = System.currentTimeMillis()
+        // Mientras llega la respuesta, los avisos de turismo y restaurantes esperan (radares y seguridad, no).
+        com.cockpitf30.nav.RouteAlerts.leisureHoldUntil = started + ANSWER_HOLD_MS
         // A quién se pregunta primero (se dice en voz alta y sirve para avisar si al final contesta otro).
         val st = settings()
         val who = when {
@@ -2509,7 +2506,9 @@ object VoiceAssistant {
             logState("respuesta web en $secs s (${a?.source ?: "nada"}${WebAnswer.lastError?.let { ", Gemini: $it" } ?: ""}, SerpApi: ${WebAnswer.serpNote})")
             // Si ha tardado, se avisa de que es la respuesta a lo de antes (puede que ya estuvieras a otra cosa).
             val lead = (if (secs >= 6) READY.random() + " " else "") + fallbackLead(who, a?.source)
-            sayLater(a?.text?.let { lead + it } ?: noAnswer(who), seq)
+            val text = a?.text?.let { lead + it } ?: noAnswer(who)
+            com.cockpitf30.nav.RouteAlerts.leisureHoldUntil = System.currentTimeMillis() + 3_000 + text.length.coerceAtMost(INSTALMENT_MIN) * 80L
+            sayLater(text, seq)
         }
         // Si tarda mucho, una sola vez: que sepas que sigue en ello.
         scope.launch {
@@ -3442,4 +3441,16 @@ internal fun googleError(error: Int?): String = when (error) {
     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ocupado (8)"
     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "sin permiso (9)"
     else -> "error $error"
+}
+
+/**
+ * Cuántos trozos de [parts] van en la primera entrega de una explicación larga: hasta 230 letras, pero como
+ * poco 120. Antes «Gemini no ha contestado; según Google:» iba en el primer trozo y la respuesta, larga, no
+ * cabía detrás: decía solo eso y «¿Quieres que siga?».
+ */
+internal fun firstInstalment(parts: List<String>, floor: Int = 120, max: Int = 230): Int {
+    var i = 0
+    var len = 0
+    while (i < parts.size && (len < floor || len + parts[i].length <= max)) { len += parts[i].length + 1; i++ }
+    return i
 }

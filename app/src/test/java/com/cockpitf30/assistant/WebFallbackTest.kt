@@ -33,6 +33,41 @@ class WebFallbackTest {
         assertTrue(!WebAnswer.encyclopedic("a qué hora cierra el Prado"))
     }
 
+    /** Lo que pasó con el monte Athos: «…según Google: ¿Quieres que siga?» sin decir nada. */
+    @Test fun laPrimeraEntregaLlevaRespuesta() {
+        val answer = "El monte Athos es una montaña y una península del norte de Grecia, en la región de Macedonia Central, " +
+            "conocida como la Montaña Sagrada y hogar de veinte monasterios ortodoxos bajo un gobierno propio. " +
+            "Forma parte del Patrimonio de la Humanidad desde 1988. La entrada está prohibida a las mujeres desde hace siglos y solo se llega por mar."
+        val parts = SpeechChunks.split("Ya está. Gemini no ha contestado; según Google: $answer")
+        assertTrue(parts.take(firstInstalment(parts)).joinToString(" ").contains("El monte Athos es una montaña"))
+    }
+
+    @Test fun siUnoTardaContestaElOtro() {
+        val t0 = System.nanoTime()
+        assertEquals("ligero", WebAnswer.race(50, 3_000, { Thread.sleep(2_500); "lento" }, { "ligero" }))
+        assertTrue((System.nanoTime() - t0) / 1_000_000 < 2_000)
+        assertEquals("primero", WebAnswer.race(1_000, 3_000, { "primero" }, { "ligero" }))
+        // El primero falla: se prueba el otro enseguida. Y si falla el ligero, vale el lento.
+        assertEquals("ligero", WebAnswer.race(2_000, 3_000, { error("503") }, { "ligero" }))
+        assertEquals("lento", WebAnswer.race(50, 3_000, { Thread.sleep(300); "lento" }, { null }))
+        assertEquals(null, WebAnswer.race<String>(50, 200, { Thread.sleep(2_000); "tarde" }, { null }))
+    }
+
+    @Test fun elModeloColgadoPasaAlFinal() {
+        WebAnswer.markSlow("modelo-a", now = 1_000)
+        assertEquals(listOf("modelo-b", "modelo-a"), WebAnswer.slowLast(listOf("modelo-a", "modelo-b"), now = 2_000))
+        assertEquals(listOf("modelo-a", "modelo-b"), WebAnswer.slowLast(listOf("modelo-a", "modelo-b"), now = 3_600_000))
+    }
+
+    @Test fun soloEsperanTurismoYRestaurantes() {
+        val r = com.cockpitf30.nav.RouteAlerts
+        r.leisureHoldUntil = 10_000
+        assertTrue(r.leisureHeld(com.cockpitf30.nav.AlertCategory.TOURISM, 5_000))
+        assertTrue(!r.leisureHeld(com.cockpitf30.nav.AlertCategory.SAFETY, 5_000))
+        assertTrue(!r.leisureHeld(com.cockpitf30.nav.AlertCategory.TOURISM, 11_000))
+        r.leisureHoldUntil = 0
+    }
+
     @Test fun sinRespuestaNoAvisa() {
         assertEquals("", fallbackLead("Gemini", null))
     }

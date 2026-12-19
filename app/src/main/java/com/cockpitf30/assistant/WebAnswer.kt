@@ -33,7 +33,41 @@ object WebAnswer {
         // El último que contestó va delante: así no se repiten cada vez los intentos que fallan.
         val first = if (model == DEFAULT_MODEL) listOfNotNull(lastModel, suggested) + found + model
             else listOf(model) + listOfNotNull(lastModel, suggested) + found
-        return (first + SPARE_MODELS).distinct().filter { it !in gone }.take(6)
+        return slowLast((first + SPARE_MODELS).distinct().filter { it !in gone }).take(6)
+    }
+
+    /**
+     * 1.0.107: modelos que se han quedado colgados, y hasta cuándo se dejan para el final. Antes, si el
+     * primero no contestaba, se volvía a esperar por él en cada pregunta.
+     */
+    private val slowUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    internal fun markSlow(m: String, now: Long = System.currentTimeMillis()) { slowUntil[m] = now + SLOW_MS }
+    internal fun slowLast(names: List<String>, now: Long = System.currentTimeMillis()): List<String> =
+        names.sortedBy { if ((slowUntil[it] ?: 0L) > now) 1 else 0 }
+
+    /** Los ligeros (Flash-Lite), que contestan antes: para no quedarse esperando a uno que no llega. */
+    private fun liteModels(): List<String> =
+        slowLast((listed + SPARE_MODELS).distinct().filter { "lite" in it && it !in gone }).take(3)
+
+    /**
+     * Pide a [first] y, si en [hedgeMs] no ha contestado (o ha fallado), también a [second]: vale el primero
+     * que llegue. null si ninguno contesta en [totalMs].
+     */
+    internal fun <T : Any> race(hedgeMs: Long, totalMs: Long, first: () -> T?, second: () -> T?): T? {
+        val results = java.util.concurrent.LinkedBlockingQueue<java.util.Optional<T>>()
+        val until = System.nanoTime() + totalMs * 1_000_000
+        fun left() = (until - System.nanoTime()) / 1_000_000
+        fun launch(f: () -> T?) = Thread({ results.put(java.util.Optional.ofNullable(runCatching(f).getOrNull())) }, "gemini").apply { isDaemon = true }.start()
+        fun await(ms: Long) = results.poll(ms.coerceAtLeast(0), java.util.concurrent.TimeUnit.MILLISECONDS)
+        launch(first)
+        val a = await(minOf(hedgeMs, totalMs))
+        if (a != null && a.isPresent) return a.get()
+        launch(second)
+        repeat(if (a == null) 2 else 1) {
+            val r = await(left()) ?: return null
+            if (r.isPresent) return r.get()
+        }
+        return null
     }
 
     /** Modelo que Google sugiere en un 404 («Please update your code to use models/gemini-…»). */
@@ -98,7 +132,13 @@ object WebAnswer {
     private val noGroundingUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun groundings(m: String) = if ((noGroundingUntil[m] ?: 0L) > System.currentTimeMillis()) listOf(false) else listOf(true, false)
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
-    private const val GEMINI_DEADLINE_MS = 15_000L
+    private const val GEMINI_DEADLINE_MS = 12_000L
+    /** De enciclopedia no hay que buscar: si en esto no ha llegado, ya no merece la pena esperar. */
+    private const val KNOWN_DEADLINE_MS = 9_000L
+    private const val HEDGE_MS = 3_000L
+    private const val SEARCH_HEDGE_MS = 5_000L
+    private const val CHAT_HEDGE_MS = 2_500L
+    private const val SLOW_MS = 10 * 60_000L
     private const val CHAT_DEADLINE_MS = 6_000L
     private const val MAX_CALLS = 3
     /** Espera de una llamada: así, si una se cuelga, aún queda tiempo para otra más ligera (sin búsqueda). */
@@ -138,7 +178,7 @@ object WebAnswer {
         // Con clave de Gemini, Gemini con búsqueda de Google va primero: una sola llamada (2–4 s), frente a
         // SerpApi + resumen (dos o tres llamadas seguidas). SerpApi queda de reserva y gasta menos cupo.
         if (key != null) {
-            gemini(q, key, model)?.let { return Answer(it, "Gemini") }
+            askGemini(q, key, model)?.let { lastError = null; return Answer(it, "Gemini") }
         }
         // A Google y a la Wikipedia, solo el tema: con la frase entera («háblame acerca del Everest»), el
         // filtro de resultados exigía también «háblame» y «acerca» y los tiraba todos (fallo de la 1.0.105).
@@ -267,14 +307,26 @@ object WebAnswer {
             "Se va a leer en voz alta: sin listas, sin asteriscos, sin enlaces, sin citar fuentes y con los números como se dicen. " +
             "Si no lo sabes con seguridad, dilo en una frase.\nPregunta: $q"
 
-    private fun gemini(q: String, key: String, model: String): String? {
-        val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0; var spent = 0
+    /** El modelo de siempre y, si tarda, a la vez uno ligero: el primero que conteste. */
+    private fun askGemini(q: String, key: String, model: String): String? {
+        val known = encyclopedic(q)
+        val total = if (known) KNOWN_DEADLINE_MS else GEMINI_DEADLINE_MS
+        val hedge = if (known) HEDGE_MS else SEARCH_HEDGE_MS
+        // El ligero, con búsqueda si la pregunta la necesita: sin ella podría contestar con datos viejos.
+        return race(hedge, total,
+            { gemini(q, key, models(model, key), total, if (known) listOf(false, true) else listOf(true, false)) },
+            { gemini(q, key, liteModels(), total - hedge, listOf(!known)) })?.let { (m, text) -> lastModel = m; text }
+    }
+
+    /** Modelo y respuesta, o null. [order]: con búsqueda de Google (true) o sin ella, en el orden en que se prueba. */
+    private fun gemini(q: String, key: String, names: List<String>, deadlineMs: Long, order: List<Boolean>): Pair<String, String>? {
+        val until = System.currentTimeMillis() + deadlineMs
+        val queue = ArrayDeque(names); val tried = HashSet<String>(); var quota429 = 0; var spent = 0
         models@ while (queue.isNotEmpty()) {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
-            grounding@ for (grounded in groundings(m).let { if (encyclopedic(q)) it.sorted() else it }) {
+            grounding@ for (grounded in order.filter { it in groundings(m) }) {
                 for (think in thinkModes(m)) {
                     val left = until - System.currentTimeMillis()
                     if (left < 2_500) return null
@@ -284,10 +336,10 @@ object WebAnswer {
                         Result(if (it is java.net.SocketTimeoutException) TIMEOUT else 0, null, if (it is java.net.SocketTimeoutException) "timeout" else it.message)
                     }
                     if (r.code != 404 && r.code != 400) spent++
-                    if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
+                    if (r.text != null) return m to clean(r.text)
                     lastError = (if (r.code == TIMEOUT) "sin respuesta a tiempo" else "HTTP ${r.code}") + " ($m${if (grounded) ", con búsqueda" else ""})${r.error?.let { ": ${it.take(220)}" } ?: ""}"
                     // Se ha colgado: con búsqueda, el mismo modelo sin ella (mucho más rápido); sin ella, el siguiente modelo.
-                    if (r.code == TIMEOUT) { if (grounded) continue@grounding else continue@models }
+                    if (r.code == TIMEOUT) { if (grounded) continue@grounding else { if (left > 4_000) markSlow(m); continue@models } }
                     // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
                     if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
                     // 429 con búsqueda: suele ser el cupo de «búsqueda de Google», aparte; se prueba el mismo modelo sin ella.
@@ -317,10 +369,14 @@ object WebAnswer {
      * 1.0.105: charla (no búsqueda): [prompt] ya lleva la personalidad y la conversación. Sin búsqueda
      * de Google y pensando lo mínimo, para que conteste en 1–3 s; null si no llega antes de [deadlineMs].
      */
-    fun chat(prompt: String, key: String, model: String = DEFAULT_MODEL, deadlineMs: Long = CHAT_DEADLINE_MS): String? {
+    fun chat(prompt: String, key: String, model: String = DEFAULT_MODEL, deadlineMs: Long = CHAT_DEADLINE_MS): String? =
+        race(CHAT_HEDGE_MS, deadlineMs, { chatWith(prompt, key, models(model, key), deadlineMs) }, { chatWith(prompt, key, liteModels(), deadlineMs - CHAT_HEDGE_MS) })
+            ?.also { chatError = null }
+
+    private fun chatWith(prompt: String, key: String, names: List<String>, deadlineMs: Long): String? {
         val until = System.currentTimeMillis() + deadlineMs
         var spent = 0
-        for (m in models(model, key)) {
+        for (m in names) {
             if (m in gone) continue
             for (think in thinkModes(m)) {
                 val left = until - System.currentTimeMillis()
@@ -329,7 +385,8 @@ object WebAnswer {
                     Result(if (it is java.net.SocketTimeoutException) TIMEOUT else 0, null, it.message)
                 }
                 if (r.code != 400 && r.code != 404) spent++
-                if (r.text != null) { chatError = null; return clean(r.text) }
+                if (r.text != null) return clean(r.text)
+                if (r.code == TIMEOUT && left > 3_000) markSlow(m)
                 chatError = (if (r.code == TIMEOUT) "sin respuesta a tiempo" else "HTTP ${r.code}") + " ($m)${r.error?.let { ": ${it.take(160)}" } ?: ""}"
                 if (r.code == 400 && think != Think.DEFAULT) { refuse(m, think); continue }
                 if (r.code == 404) gone += m
