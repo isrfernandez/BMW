@@ -100,8 +100,9 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     // SurfaceView no se ve a través de ella: entonces el vídeo va en TextureView, como sin «ligero».
     val look by com.cockpitf30.system.PanelTuning.look.collectAsState()
     val surface = lightSetting && look.neutral
-    // 1.0.112: directo a la pantalla, a 60 fps. A 1280×320 el decodificador hace el mismo trabajo que con
-    // 1920×480 a 30, y el movimiento es el doble de suave. Si aun así pierde fotogramas, se vuelve a 30 solo.
+    // Directo a la pantalla, a 60 fps y 960×240 (1.0.113): la mitad de píxeles por segundo que el antiguo
+    // 1920×480 a 30, que es lo que la radio mueve con holgura. Si aun así pierde fotogramas, se pasa solo al de
+    // reserva, que es también el de la tablet: 1280×320 a 30 (igual de ligero).
     val bad60 = AthooxVideoMode.bad60.value ?: remember { com.cockpitf30.system.AppSettings(ctx).video60Bad }.also { AthooxVideoMode.bad60.value = it }
     val fast = surface && !bad60
     LaunchedEffect(visible, resumed, lightVideo, surface) {
