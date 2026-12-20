@@ -542,6 +542,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
                 Screen.RADIO -> com.cockpitf30.ui.screens.RadioScreen()
                 Screen.TOURISM -> com.cockpitf30.ui.screens.TourismScreen()
                 Screen.CONNECTIONS -> com.cockpitf30.ui.screens.ConnectionsScreen()
+                Screen.QUIZ -> com.cockpitf30.ui.screens.QuizScreen()
             }
         }
             com.cockpitf30.ui.components.MapsGuidanceBanner(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 14.dp))
@@ -552,8 +553,10 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             ParkingOverlay()
             com.cockpitf30.ui.components.ZeusPinDialog()
             com.cockpitf30.ui.components.NewKeyDialog()
-            com.cockpitf30.ui.components.QuizCard(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 36.dp))
-            AssistantOverlay()
+            // En la pantalla del juego lo que dice y oye va en ella, en grande: la burbuja taparía las respuestas.
+            val quizHere by com.cockpitf30.assistant.Quiz.onScreen.collectAsState()
+            val quiz by com.cockpitf30.assistant.Quiz.game.collectAsState()
+            if (!(quizHere && quiz != null)) AssistantOverlay()
             // Arriba a la izquierda: abajo van los subtítulos del asistente y arriba a la derecha los avisos en ruta.
             com.cockpitf30.ui.components.DemoTourBanner(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 150.dp, top = 10.dp))
         }

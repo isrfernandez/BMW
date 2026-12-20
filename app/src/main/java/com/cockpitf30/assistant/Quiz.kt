@@ -22,7 +22,10 @@ data class QuizGame(
     /** Resultado de la anterior, para la pantalla: true acierto, false fallo. */
     val lastOk: Boolean? = null,
     val lastText: String? = null,
+    /** Aciertos y fallos en orden (la respuesta n es del jugador n % jugadores). */
+    val log: List<Boolean> = emptyList(),
 ) {
+    fun answersOf(player: Int) = log.filterIndexed { i, _ -> i % players.size == player }
     val turn get() = (asked - 1) % players.size
     val who get() = players[turn]
     val solo get() = players.size == 1
@@ -39,6 +42,10 @@ object Quiz {
     const val SOLO = 8
 
     val game = MutableStateFlow<QuizGame?>(null)
+    /** La pantalla del juego está delante (entonces la burbuja del asistente sobra). */
+    val onScreen = MutableStateFlow(false)
+    private val ITEMS: List<QuizItem> by lazy { QuizBank.ITEMS + QuizBankMore.ITEMS }
+    val size get() = ITEMS.size
     /** Hay una pregunta en el aire. */
     val playing: Boolean get() = game.value?.let { !it.paused && !it.over } == true
 
@@ -54,8 +61,8 @@ object Quiz {
     }
 
     private fun next(g: QuizGame, random: Random): QuizGame {
-        val q = Personality.recent.choose(QuizBank.ITEMS.map { it.q }, random)!!
-        val item = QuizBank.ITEMS.first { it.q == q }
+        val q = Personality.recent.choose(ITEMS.map { it.q }, random)!!
+        val item = ITEMS.first { it.q == q }
         val mixed = item.options.shuffled(random)
         return g.copy(asked = g.asked + 1, question = item.q, options = mixed, right = mixed.indexOf(item.options[0]), note = item.note)
     }
@@ -73,7 +80,7 @@ object Quiz {
         val scores = if (ok) g.scores.mapIndexed { i, s -> if (i == g.turn) s + 1 else s } else g.scores
         val good = "la ${NUM[g.right]}, ${g.options[g.right]}"
         val result = (if (ok) pick(GOOD, random) else (if (choice == null) "Era $good." else "${pick(BAD, random)} Era $good.")) + (g.note?.let { " $it" } ?: "")
-        val done = g.copy(scores = scores, lastOk = ok, lastText = if (ok) "${g.who}: ¡correcto!" else "Era ${g.options[g.right]}")
+        val done = g.copy(scores = scores, log = g.log + ok, lastOk = ok, lastText = if (ok) "${g.who}: ¡correcto!" else "Era ${g.options[g.right]}")
         if (g.asked >= g.total) return done.copy(over = true) to "$result ${finalText(done)}"
         // El marcador, solo al acabar cada ronda: en cada pregunta cansaba.
         val round = !g.solo && g.asked % g.players.size == 0
@@ -91,7 +98,8 @@ object Quiz {
 
     fun finalText(g: QuizGame): String {
         val best = g.scores.max()
-        if (g.solo) return "Se acabó: $best de ${g.total}. " + when {
+        val won = " Logro: ${award(g).title.replaceFirstChar { it.lowercase() }}."
+        if (g.solo) return "Se acabó: $best de ${g.total}.$won " + when {
             best >= g.total - 1 -> "Impresionante."
             best * 2 >= g.total -> "Nada mal."
             else -> "Yo no se lo cuento a nadie."
@@ -100,17 +108,51 @@ object Quiz {
         val head = when {
             best == 0 -> "Se acabó, y nadie ha puntuado. Histórico."
             win.size > 1 -> "Se acabó. Empate entre ${Passengers.joined(win)}, con ${points(best)}."
-            else -> "Se acabó. Gana ${win[0]}, con ${points(best)}. ${score(g)}"
+            else -> "Se acabó. Gana ${win[0]}, con ${points(best)}. ${score(g)}$won"
         }
         return "$head ¿Otra partida?"
     }
+
+    /** Logro de la partida: [title] y por qué. [gold]: hay alguien a quien celebrar (medalla de oro y confeti). */
+    class Award(val title: String, val headline: String, val why: String, val gold: Boolean)
+
+    fun award(g: QuizGame): Award {
+        val per = g.total / g.players.size
+        val best = g.scores.max()
+        val win = g.players.indices.filter { g.scores[it] == best }
+        val w = win.first()
+        val mine = g.answersOf(w)
+        val streak = mine.fold(0 to 0) { (cur, top), ok -> (if (ok) cur + 1 else 0).let { it to maxOf(top, it) } }.second
+        if (g.solo) return when {
+            best == g.total -> Award("Pleno", "$best de ${g.total}", "Ni un fallo. Histórico.", true)
+            best >= 6 -> Award("Cerebro a bordo", "$best de ${g.total}", "Mejor racha: $streak seguidas", true)
+            best >= 4 -> Award("Buen nivel", "$best de ${g.total}", "Más de la mitad del camino", false)
+            else -> Award("Espíritu deportivo", "$best de ${g.total}", "Lo importante es el viaje", false)
+        }
+        if (best == 0) return Award("Carretera cortada", "Nadie ha puntuado", "Esto pide revancha", false)
+        if (win.size > 1) return Award("Empate técnico", joinedNames(g, win), "Con ${points(best)} cada cual", true)
+        val second = g.scores.filterIndexed { i, _ -> i != w }.max()
+        // A mitad de partida, ¿iba por detrás?
+        val half = per / 2
+        val behind = g.players.indices.any { i -> i != w && g.answersOf(i).take(half).count { it } > mine.take(half).count { it } }
+        val name = g.players[w]
+        return when {
+            best == per -> Award("Pleno", name, "No ha fallado ni una", true)
+            behind -> Award("Remontada", name, "Iba por detrás y ha acabado ganando", true)
+            best - second >= 3 -> Award("Paliza", name, "$best a $second. Sin discusión", true)
+            streak >= 3 -> Award("Racha imparable", name, "$streak aciertos seguidos", true)
+            best - second == 1 -> Award("Por los pelos", name, "Un solo punto de diferencia", true)
+            else -> Award("Medalla de oro", name, "Con ${points(best)}", true)
+        }
+    }
+    private fun joinedNames(g: QuizGame, who: List<Int>) = Passengers.joined(who.map { g.players[it] })
 
     // ---------------------------------------------------------------- entender la respuesta
 
     private val INDEX = listOf(
         setOf("uno", "una", "1", "primero", "primera", "a"), setOf("dos", "2", "segundo", "segunda", "b", "be"), setOf("tres", "3", "tercero", "tercera", "c", "ce"),
     )
-    private val SMALL = setOf("los", "las", "una", "uno", "unos", "unas", "del", "que", "por", "con", "san", "the")
+    private val SMALL = setOf("los", "las", "una", "uno", "unos", "unas", "del", "que", "por", "con", "san", "the", "de", "la", "el", "en", "al", "un", "lo", "da")
 
     private val FILLER = setOf("la", "el", "opcion", "letra", "numero", "respuesta", "creo", "diria", "que", "es", "por", "favor", "pues", "yo")
 
@@ -131,7 +173,7 @@ object Quiz {
             if (bare.size == 1) INDEX.indexOfFirst { bare[0] in it }.takeIf { it >= 0 }?.let { return it }
             // Por el texto: cuántas palabras de cada opción se han dicho (por la raíz, que Google puede variar).
             val hits = options.map { o ->
-                val w = words(o).filter { it.length >= 3 && it !in SMALL }
+                val w = words(o).filter { it.length >= 2 && it !in SMALL }
                 if (w.isEmpty()) 0f else w.count { x -> h.any { it == x || (x.length >= 5 && it.length >= 5 && it.take(5) == x.take(5)) } } / w.size.toFloat()
             }
             val best = hits.max()

@@ -10,18 +10,21 @@ import kotlin.random.Random
 
 class QuizTest {
     @Test fun todasLasPreguntasSeEntienden() {
-        val items = QuizBank.ITEMS
-        assertTrue(items.size >= 90)
+        val items = QuizBank.ITEMS + QuizBankMore.ITEMS
+        assertTrue("${items.size}", items.size >= 600 && items.size == Quiz.size)
+        assertTrue(items.all { it.options.size == 3 && it.q.startsWith("¿") && it.q.endsWith("?") })
         assertEquals("preguntas repetidas", items.size, items.map { it.q }.distinct().size)
+        val bad = ArrayList<String>()
         for (it in items) for (shift in 0..2) {
             val o = List(3) { i -> it.options[(i + shift) % 3] }
             assertEquals(it.q, 3, o.distinct().size)
             o.forEachIndexed { i, text ->
-                for (heard in listOf(text, text.lowercase(), "creo que es $text", "$text por favor")) assertEquals("${it.q} «$heard» en $o", i, Quiz.match(o, heard))
+                for (heard in listOf(text, text.lowercase(), "creo que es $text", "$text por favor")) if (Quiz.match(o, heard) != i) bad += "${it.q} «$heard» en $o"
             }
             for ((i, forms) in listOf(listOf("uno", "la uno", "1", "la primera", "la a"), listOf("dos", "la dos", "2", "la segunda", "la b", "creo que la dos"), listOf("tres", "la tres", "3", "la tercera", "la c")).withIndex())
-                for (f in forms) assertEquals("${it.q} «$f» en $o", i, Quiz.match(o, f))
+                for (f in forms) if (Quiz.match(o, f) != i) bad += "${it.q} «$f» en $o"
         }
+        assertTrue(bad.map { it.substringBefore("?") }.distinct().size.toString() + " · " + bad.distinctBy { it.substringBefore("?") }.joinToString(" ## "), bad.isEmpty())
     }
 
     @Test fun respuestasParcialesYRaras() {
@@ -59,6 +62,41 @@ class QuizTest {
         // Respuestas que sueltas serían otra cosa.
         assertEquals(Command.QuizAnswer(0), heard("gasolina", listOf("Gasolina", "Diésel", "Gas")))
         assertEquals(Command.QuizAnswer(2), heard("la temperatura", listOf("Las vueltas del motor", "La velocidad", "La temperatura")))
+    }
+
+    /** «Vamos a jugar…» acabó poniendo ruta a un sitio llamado Jugar, a 8000 km. */
+    @Test fun jugarNoEsUnDestino() {
+        for (t in listOf("vamos a jugar un poco", "venga vamos a jugar con Pablo", "Athoox vamos a jugar a un juego", "ahora queremos jugar", "vamos a jugar al juego de preguntas"))
+            assertEquals(t, Command.QuizStart, VoiceCommands.parse(t))
+        for (t in listOf("vamos a comer", "vamos a jugar al fútbol", "vamos a ver", "vamos a descansar", "ir a trabajar")) assertFalse(t, VoiceCommands.parse(t) is Command.Navigate)
+        for (d in listOf("Cádiz", "Santander", "Gibraltar", "Jerez")) assertEquals(Command.Navigate(VoiceCommands.normalize(d)), VoiceCommands.parse("vamos a $d"))
+    }
+
+    @Test fun noRepiteEntrePartidas() {
+        Personality.recent.clear()
+        val seen = HashSet<String>()
+        repeat(40) { k ->
+            var g = Quiz.start(listOf("Capi", "Marta"), Random(k)).first
+            while (!g.over) { assertTrue("repetida: ${g.question}", seen.add(g.question)); g = Quiz.answer(g, 0, Random(k * 100 + g.asked)).first }
+            // Como al apagar y encender la radio: se guarda y se vuelve a leer.
+            Personality.recent.load(Personality.recent.save())
+        }
+        assertEquals(400, seen.size)
+    }
+
+    @Test fun logros() {
+        fun game(a: String, b: String) = QuizGame(listOf("Capi", "Marta"), listOf(a.count { it == '1' }, b.count { it == '1' }), 10, 10, "", listOf("a", "b", "c"), 0, null, over = true,
+            log = a.indices.flatMap { listOf(a[it] == '1', b[it] == '1') })
+        fun title(a: String, b: String) = Quiz.award(game(a, b)).let { "${it.title}/${it.headline}" }
+        assertEquals("Pleno/Capi", title("11111", "11011"))
+        assertEquals("Remontada/Marta", title("11000", "00111"))
+        assertEquals("Paliza/Capi", title("11101", "10000"))
+        assertEquals("Racha imparable/Capi", title("11100", "10000"))
+        assertEquals("Por los pelos/Marta", title("01010", "11010"))
+        assertEquals("Empate técnico/Capi y Marta", title("11000", "00011"))
+        assertEquals("Carretera cortada/Nadie ha puntuado", title("00000", "00000"))
+        assertTrue(Quiz.finalText(game("11000", "00111")).contains("Logro: remontada"))
+        assertEquals(listOf(true, true, false, false, false), game("11000", "00111").answersOf(0))
     }
 
     @Test fun partidaCompleta() {

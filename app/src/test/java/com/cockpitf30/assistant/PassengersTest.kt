@@ -21,17 +21,38 @@ class PassengersTest {
         assertEquals(Command.AskPassengers, VoiceCommands.parse("quién viene conmigo"))
     }
 
+    /** Lo que pasó en el coche: «Pablo Lourdes Inés» acabó siendo una sola persona. */
+    @Test fun nombresSeguidosSinComas() {
+        fun names(t: String) = (VoiceCommands.parse(t) as Command.Passenger).names
+        assertEquals(listOf("Lourdes", "Pablo", "Inés"), names("ahora me acompañan Lourdes Pablo e Inés"))
+        assertEquals(listOf("Lourdes", "Pablo", "Inés"), names("me acompañan Lourdes Pablo Inés"))
+        assertEquals(listOf("José Luis", "Lourdes", "Pablo"), names("me acompañan José Luis Lourdes Pablo"))
+        assertEquals(listOf("Lourdes", "María José"), names("mis acompañantes son Lourdes María José"))
+        assertEquals(listOf("María Carmen", "Luis"), names("vienen conmigo María del Carmen y Luis"))
+        assertEquals(listOf("Marta García"), names("mi acompañante es Marta García"))
+    }
+
+    @Test fun losNuevosSustituyenALosDeAntes() {
+        var s = Passengers.set(Passengers.Session(), listOf("Lourdes"), 1_000)
+        s = Passengers.set(s, listOf("Pablo", "Inés"), 2_000)
+        assertEquals(listOf("Pablo", "Inés"), s.names)
+        assertEquals(Command.Passenger(listOf("Ana"), add = true), VoiceCommands.parse("también viene Ana"))
+        assertEquals(listOf("Pablo", "Inés", "Ana"), Passengers.set(s, listOf("Ana"), 3_000, keep = true).names)
+        assertEquals(1_000L, s.since)
+    }
+
     @Test fun noSonNombres() {
         for (t in listOf("voy con prisa", "voy con gasolina justa", "voy con mucho sueño", "voy con el coche lleno", "soy Luis", "copiloto", "pon la radio", "la ventanilla se baja"))
             assertFalse(t, VoiceCommands.parse(t).let { it is Command.Passenger || it is Command.PassengerLeft })
     }
 
     @Test fun baja() {
-        assertEquals(Command.PassengerLeft("Marta"), VoiceCommands.parse("Marta se ha bajado"))
-        for (t in listOf("ya voy solo", "voy sola", "mi acompañante se ha bajado", "ya no llevo acompañante")) assertEquals(t, Command.PassengerLeft(null), VoiceCommands.parse(t))
-        val s = Passengers.add(Passengers.Session(), listOf("Marta", "Luis"), 0)
-        assertEquals(listOf("Luis"), Passengers.remove(s, "marta").names)
-        assertTrue(Passengers.remove(s, null).names.isEmpty())
+        for (t in listOf("Marta se ha bajado", "se baja Marta", "Marta se queda aquí", "dejamos a Marta aquí")) assertEquals(t, Command.PassengerLeft(listOf("Marta")), VoiceCommands.parse(t))
+        assertEquals(Command.PassengerLeft(listOf("Lourdes", "Pablo")), VoiceCommands.parse("se bajan Lourdes y Pablo"))
+        for (t in listOf("ya voy solo", "voy sola", "mi acompañante se ha bajado", "ya no llevo acompañante")) assertEquals(t, Command.PassengerLeft(emptyList()), VoiceCommands.parse(t))
+        val s = Passengers.set(Passengers.Session(), listOf("Marta", "Luis"), 0)
+        assertEquals(listOf("Luis"), Passengers.remove(s, listOf("marta")).names)
+        assertTrue(Passengers.remove(s, emptyList()).names.isEmpty())
     }
 
     @Test fun preguntaElNombreSiNoLoDices() {
@@ -43,7 +64,7 @@ class PassengersTest {
     }
 
     @Test fun soloEsteViaje() {
-        var s = Passengers.add(Passengers.Session(), listOf("Marta"), 1_000)
+        var s = Passengers.set(Passengers.Session(), listOf("Marta"), 1_000)
         assertFalse("antes de arrancar", s.over(30 * min))
         assertTrue("nunca se arrancó", s.over(2 * 60 * min))
         s = Passengers.moved(s, 20 * min)
@@ -53,9 +74,9 @@ class PassengersTest {
         assertFalse(loaded.over(28 * min))
         assertTrue(loaded.over(31 * min))
         // Un movimiento anterior a presentarlo no cuenta.
-        assertEquals(0L, Passengers.moved(Passengers.add(Passengers.Session(), listOf("Ana"), 50 * min), 20 * min).moved)
+        assertEquals(0L, Passengers.moved(Passengers.set(Passengers.Session(), listOf("Ana"), 50 * min), 20 * min).moved)
         // Quien venía en un viaje terminado no vuelve al añadir a otra persona.
-        assertEquals(listOf("Ana"), Passengers.add(loaded, listOf("Ana"), 60 * min).names)
+        assertEquals(listOf("Ana"), Passengers.set(loaded, listOf("Ana"), 60 * min, keep = true).names)
         assertTrue(Passengers.load(null).names.isEmpty() && Passengers.load("basura").names.isEmpty())
     }
 

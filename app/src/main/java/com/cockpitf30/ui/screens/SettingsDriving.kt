@@ -35,7 +35,7 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
             minutes = options[it]; settings.copilotMinutes = minutes
         }
         ActionRow("Probar el copiloto", null, "Probar") { VoiceAssistant.copilotNow(ctx) }
-        ActionRow("Juego de preguntas", "Di «vamos a jugar»: preguntas por turnos, con marcador, de viva voz. El acompañante también puede tocar la respuesta.", "Jugar") { VoiceAssistant.quizStart(ctx) }
+        ActionRow("Juego de preguntas", "Di «vamos a jugar»: más de 600 preguntas, por turnos y con marcador, de viva voz. El acompañante también puede tocar la respuesta.", "Jugar") { VoiceAssistant.quizStart(ctx) }
         var company by remember { mutableStateOf(VoiceAssistant.passengersText(ctx)) }
         if (company == null) Hint("¿Viene alguien? Dile «mi acompañante es Marta»: le saluda y reparte los turnos entre los dos. Solo para este viaje.")
         else ActionRow("Acompañante: $company", "Se olvida solo al terminar el viaje, o di «ya voy solo».", "Se baja") { VoiceAssistant.clearPassengers(ctx); company = null }

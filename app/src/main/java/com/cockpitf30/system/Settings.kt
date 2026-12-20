@@ -466,9 +466,19 @@ class AppSettings(context: Context) {
         get() = prefs.getLong("last_briefing_at", 0L)
         set(value) = prefs.edit().putLong("last_briefing_at", value).apply()
 
+    /** Pantalla apaisada y baja (1920×720): la radio. Ahí el vídeo va directo de serie; en la tablet, no. */
+    private fun radioScreen(): Boolean = android.content.res.Resources.getSystem().displayMetrics.let { m ->
+        maxOf(m.widthPixels, m.heightPixels) >= 2.3f * minOf(m.widthPixels, m.heightPixels)
+    }
+
+    /** El decodificador de este aparato no llega a 60 fotogramas con el vídeo de Athoox: se queda en 30. */
+    var video60Bad: Boolean
+        get() = prefs.getBoolean("video60_bad", false)
+        set(value) = prefs.edit().putBoolean("video60_bad", value).apply()
+
     /** Vídeo de la vista Athoox directo a la pantalla (SurfaceView), sin capa ni recorte: para la GPU de la radio. */
     var athooxVideoLight: Boolean
-        get() = prefs.getBoolean("athoox_video_light", false)
+        get() = prefs.getBoolean("athoox_video_light", radioScreen())
         set(value) = prefs.edit().putBoolean("athoox_video_light", value).apply()
 
     /** Halo de luz ambiente en los bordes de la pantalla. */

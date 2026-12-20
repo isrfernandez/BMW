@@ -57,6 +57,17 @@ object ChatBrain {
         return sb.toString()
     }
 
+    /**
+     * 1.0.112: una frase nueva del copiloto, para que las de siempre no cansen. [who]: el acompañante a quien
+     * va, o null si es para el conductor. [avoid]: lo último que se ha dicho, para no repetir la idea.
+     */
+    fun copilotPrompt(who: String?, driver: String?, humor: Int, context: String, avoid: List<String>): String =
+        "Eres Athoox, el copiloto de voz de un BMW Serie 3, al estilo de TARS en Interstellar. Hablas en español de España, de tú. Humor al ${humor.coerceIn(0, 100)} por ciento. " +
+            "Rompe el silencio con UNA sola frase original, de como mucho 25 palabras, para decir en voz alta durante el viaje: un comentario ingenioso o una pregunta fácil de contestar. " +
+            (if (who != null) "Va dirigida a $who, que viaja de acompañante: empieza por su nombre y no des por hecho su género. " else "Va dirigida al conductor${driver?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""}. ") +
+            "No des datos ni cifras, no inventes nada del coche ni del viaje, nada de consejos de seguridad, sin emojis ni comillas. Contexto: $context." +
+            (if (avoid.isEmpty()) "" else " No repitas estas ideas: " + avoid.joinToString(" / ") { it.take(90) } + ".") + " Frase:"
+
     /** Lo que devuelve Gemini a veces lleva el «Athoox:» delante o comillas: fuera. */
     fun tidy(text: String): String = text.trim()
         .removePrefix("Athoox:").trim()

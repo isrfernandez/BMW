@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1511,6 +1512,7 @@ object VoiceAssistant {
         Screen.FUEL -> "Gasolineras"
         Screen.TOURISM -> "Turismo"
         Screen.CONNECTIONS -> "Conexiones"
+        Screen.QUIZ -> "Juego"
         Screen.PHONE -> "Teléfono"
         Screen.APPS -> "Aplicaciones"
         Screen.SETTINGS -> "Ajustes"
@@ -1954,6 +1956,7 @@ object VoiceAssistant {
                 Screen.RADIO -> "Abro la radio"
                 Screen.TOURISM -> "Lo más interesante de la zona, dónde comer y dónde dormir"
                 Screen.CONNECTIONS -> "Wi-Fi, Bluetooth, cobertura y GPS"
+                Screen.QUIZ -> "El juego de preguntas"
             }
         }
         is Command.Info -> info(c.topic, now)
@@ -1975,13 +1978,26 @@ object VoiceAssistant {
             }
         }
         is Command.Navigate -> {
-            afterSpeaking { navigateTo(c.destination) }
+            // Un sitio que solo existe a miles de kilómetros casi siempre es algo mal entendido: se pregunta.
+            val far = if (c.sure) null else scope.async { farAway(c.destination) }
+            val seq = hushSeq
+            afterSpeaking {
+                scope.launch {
+                    val km = far?.let { kotlinx.coroutines.withTimeoutOrNull(2_500) { it.await() } }
+                    if (km == null) navigateTo(c.destination)
+                    else if (seq == hushSeq) {
+                        logState("destino «${c.destination}» a $km km: se pregunta antes")
+                        conversation.ask(Pending.Confirm(Command.Navigate(c.destination, sure = true)), System.currentTimeMillis())
+                        say("El ${c.destination.replaceFirstChar { it.uppercase() }} que encuentro está a unos ${km / 100 * 100} kilómetros. ¿Vamos igualmente?", listenAfter = ASKED_MS)
+                    }
+                }
+            }
             // La ruta pedida queda fijada también en «Radares y rutas» (tiempo en ruta hasta el destino).
             // El geocodificador es a nivel de ciudad: solo se fija si el resultado casa con lo pedido, para
             // no anunciar el tiempo de un sitio distinto al que Google Maps lleva de verdad.
             scope.launch {
                 runCatching { com.cockpitf30.weather.WeatherRepository.search(c.destination) }.getOrNull()?.firstOrNull()
-                    ?.takeIf { placeMatchesQuery(it.name, c.destination) }
+                    ?.takeIf { placeMatchesQuery(it.name, c.destination) && (c.sure || distanceKm(it) < FAR_KM) }
                     ?.let { com.cockpitf30.weather.RouteWeather.setDestination(app, it) }
             }
             joke("Vamos a ${c.destination}", "nav")
@@ -2045,13 +2061,15 @@ object VoiceAssistant {
         is Command.Parking -> parking(c.send)
         Command.SetHome -> if (com.cockpitf30.nav.HomeArrival.setHere(app)) "Hecho, aquí es casa. Cuando volvamos te lo diré." else "Aún no tengo buena señal de GPS. Prueba en un momento."
         is Command.Passenger -> {
-            val fresh = c.names.filter { n -> passengers().none { VoiceCommands.normalize(it) == VoiceCommands.normalize(n) } }
+            val before = passengers()
+            val fresh = c.names.filter { n -> before.none { VoiceCommands.normalize(it) == VoiceCommands.normalize(n) } }
             when {
                 c.names.isEmpty() -> { conversation.ask(Pending.PassengerName, now); "Qué bien, compañía. ¿Cómo se llama?" }
                 c.names.any { VoiceCommands.normalize(it) == VoiceCommands.normalize(Personality.userName.orEmpty()) } -> "Ese es tu nombre. Dime el de quien te acompaña: mi acompañante es, y su nombre."
-                fresh.isEmpty() -> "Sí, ya lo sé. Me alegro de que siga aquí, ${Passengers.joined(c.names)}."
+                fresh.isEmpty() && (c.add || c.names.size == before.size) -> "Sí, ya lo tengo apuntado: ${Passengers.joined(before)}."
+                fresh.isEmpty() -> { savePassengers(Passengers.set(passengerSession(), c.names, now)); "Apuntado. Hoy ${if (c.names.size > 1) "vienen" else "viene"} ${Passengers.joined(c.names)}." }
                 else -> {
-                    savePassengers(Passengers.add(passengerSession(), fresh, now))
+                    savePassengers(Passengers.set(passengerSession(), c.names, now, keep = c.add))
                     passengerTurn = false
                     Passengers.hello(fresh, Personality.userName, humor())
                 }
@@ -2059,11 +2077,11 @@ object VoiceAssistant {
         }
         is Command.PassengerLeft -> {
             val before = passengers()
-            val after = Passengers.remove(passengerSession(), c.name)
-            val gone = before.filter { it !in after.names || c.name == null }
+            val after = Passengers.remove(passengerSession(), c.names)
+            val gone = before.filter { it !in after.names }
             when {
-                before.isEmpty() -> if (c.name == null) "Aquí estamos, tú y yo. Como siempre." else "No tenía apuntado a nadie con ese nombre."
-                gone.isEmpty() -> "No tengo apuntado a ${c.name}. Conmigo vienen ${Passengers.joined(before)}."
+                before.isEmpty() -> if (c.names.isEmpty()) "Aquí estamos, tú y yo. Como siempre." else "No tenía apuntado a nadie con ese nombre."
+                gone.isEmpty() -> "No tengo apuntado a ${Passengers.joined(c.names)}. Conmigo vienen ${Passengers.joined(before)}."
                 else -> { savePassengers(after); Passengers.bye(gone) }
             }
         }
@@ -2085,14 +2103,14 @@ object VoiceAssistant {
         Command.Pause -> if (pausedText != null) "Sigo en pausa. Di sigue cuando quieras" else Personality.line("ack")
         Command.QuizStart -> {
             val (g, text) = Quiz.start(listOf(Personality.userName?.takeIf { it.isNotBlank() } ?: "Piloto") + passengers())
-            quizOn(g, now); text
+            quizOn(g, now); open(Screen.QUIZ); text
         }
         is Command.QuizAnswer -> Quiz.game.value?.takeIf { !it.over }?.let { g -> Quiz.answer(g.copy(paused = false), c.choice).let { (n, text) -> quizOn(n, now); text } } ?: QUIZ_NONE
         Command.QuizUnclear -> Quiz.game.value?.let { quizOn(it, now); "No te he pillado. Di uno, dos o tres." } ?: QUIZ_NONE
-        Command.QuizRepeat, Command.QuizResume -> Quiz.game.value?.takeIf { !it.over }?.let { g -> g.copy(paused = false).let { quizOn(it, now); Quiz.ask(it) } } ?: QUIZ_NONE
+        Command.QuizRepeat, Command.QuizResume -> Quiz.game.value?.takeIf { !it.over }?.let { g -> g.copy(paused = false).let { if (g.paused) open(Screen.QUIZ); quizOn(it, now); Quiz.ask(it) } } ?: QUIZ_NONE
         Command.QuizScore -> Quiz.game.value?.let { g -> if (g.over) Quiz.score(g) else { quizOn(g.copy(paused = false), now); Quiz.score(g) + " Seguimos. " + Quiz.ask(g) } } ?: QUIZ_NONE
         Command.QuizPause -> Quiz.game.value?.takeIf { !it.over }?.let { Quiz.game.value = it.copy(paused = true); "Juego en pausa. Di: seguimos jugando, cuando queráis." } ?: QUIZ_NONE
-        Command.QuizStop -> Quiz.game.value?.let { g -> Quiz.game.value = null; "Dejamos el juego. " + if (g.scores.sum() > 0) Quiz.score(g) else "Otro día más." } ?: QUIZ_NONE
+        Command.QuizStop -> Quiz.game.value?.let { g -> Quiz.game.value = null; if (Quiz.onScreen.value) open(Screen.HOME); "Dejamos el juego. " + if (g.scores.sum() > 0) Quiz.score(g) else "Otro día más." } ?: QUIZ_NONE
         Command.Resume -> if (pausedText == null && Quiz.game.value?.paused == true) perform(Command.QuizResume, now) else {
             val rest = pausedText?.takeIf { now - pausedAt < 10 * 60_000L }
             pausedText = null
@@ -2237,6 +2255,20 @@ object VoiceAssistant {
      * significativa (≥4 letras). Evita fijar en «Radares y rutas» una ciudad que no es la pedida
      * cuando se pide una dirección o un POI que el geocodificador de ciudades no encuentra bien.
      */
+    /** Más lejos que esto no se va en coche sin preguntar (de Cádiz a Helsinki hay unos 3600 km en línea recta). */
+    private const val FAR_KM = 3_000
+
+    private fun distanceKm(p: com.cockpitf30.weather.Place): Int {
+        val pos = RouteTracker.state.value.position ?: return 0
+        return (RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(p.lat, p.lon)) / 1000.0).toInt()
+    }
+
+    /** Kilómetros al sitio más cercano que se llama así, si todos están lejísimos; null si no, o si no se sabe. */
+    private suspend fun farAway(q: String): Int? {
+        val named = runCatching { WeatherRepository.search(q) }.getOrNull().orEmpty().filter { VoiceCommands.normalize(it.name) == VoiceCommands.normalize(q) }
+        return named.minOfOrNull { distanceKm(it) }?.takeIf { it >= FAR_KM }
+    }
+
     private fun placeMatchesQuery(place: String, query: String): Boolean {
         fun words(s: String) = VoiceCommands.normalize(s).split(' ').filter { it.length >= 4 }.toSet()
         val q = words(query)
@@ -2454,6 +2486,8 @@ object VoiceAssistant {
 
     private fun quizSay(text: String) {
         conversation.record(null, null, text, System.currentTimeMillis())
+        // Se guardan las preguntas hechas: al contestar tocando no se guardaban y podían repetirse otro día.
+        saveRecent()
         lastActivityAt = System.currentTimeMillis()
         say(text, listenAfter = if (Quiz.playing) QUIZ_LISTEN_MS else if (conversation.pending != null && settings().assistantFollowUp) ASKED_MS else 0L)
     }
@@ -2490,7 +2524,7 @@ object VoiceAssistant {
     fun quizEnd() {
         val over = Quiz.game.value?.over == true
         if (conversation.pending is Pending.Quiz || over) conversation.ask(null, System.currentTimeMillis())
-        if (over) Quiz.game.value = null else if (Quiz.game.value != null) quizSay(perform(Command.QuizStop))
+        if (over) { Quiz.game.value = null; if (Quiz.onScreen.value) open(Screen.HOME) } else if (Quiz.game.value != null) quizSay(perform(Command.QuizStop))
     }
 
     /** Ajustes: empezar sin decirlo. */
@@ -2534,6 +2568,17 @@ object VoiceAssistant {
         if (!arrival.step(km, VehicleRepository.state.value.speedKmh ?: RouteTracker.state.value.fix?.speedKmh?.toInt(), System.currentTimeMillis())) return
         logState("destino alcanzado")
         arrivedLine()?.let { sayOnArrival(it) }
+    }
+
+    /** El motor se ha parado al acabar un trayecto: con acompañantes, se despide. true si dice algo (el resumen espera). */
+    fun farewellAtStop(): Boolean {
+        if (!::app.isInitialized || !settings().assistantEnabled || Silence.active()) return false
+        val now = System.currentTimeMillis()
+        val who = passengers(now)
+        if (who.isEmpty() || now - arrivalSaidAt < 10 * 60_000L) return false
+        arrivalSaidAt = now
+        sayOnArrival(Passengers.stopped(who))
+        return true
     }
 
     /** La frase de llegada para los acompañantes, o null si no los hay o ya se ha dicho hace poco. */
@@ -2603,16 +2648,16 @@ object VoiceAssistant {
             val l = Passengers.line(who[passengerNext++ % who.size], snap, humor(), passengerKind)
             passengerTurn = false; passengerKind = l.kind; lastCopilotAt = now
             val asks = l.text.trimEnd().endsWith("?") || l.yes != null || l.riddle != null
-            conversation.ask(l.riddle?.let { Pending.Guess(it) } ?: l.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { asks }, now)
-            conversation.record(null, null, l.text, now)
-            saveRecent()
-            say(l.text, listenAfter = if (asks && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
+            val name = l.text.substringBefore(',')
+            if (l.kind == "talk" && freshLine(name, snap) { t -> copilotSay(t ?: l.text, Pending.Reply.takeIf { (t ?: l.text).trimEnd().endsWith("?") }) }) return
+            copilotSay(l.text, l.riddle?.let { Pending.Guess(it) } ?: l.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { asks })
             return
         }
         if (!st.copilotEnabled && !force && !Copilot.hasUrgent(snap, copilotMemory)) return
         val line = Copilot.next(snap, copilotMemory, knowsName = !Personality.userName.isNullOrBlank()) ?: return
         lastCopilotAt = now
         passengerTurn = true
+        if (line.id.startsWith("idle.") && line.yes == null && freshLine(null, snap) { t -> copilotSay(t ?: line.text, Pending.Reply.takeIf { (t ?: line.text).trimEnd().endsWith("?") }) }) return
         val question = line.text.contains('?')
         // Descanso y madrugada: a veces con la Primera Ley (no permitir, por inacción, que te pase nada).
         val law = if (line.id == "rest" || line.id == "late") Asimov.inaction()?.let { "$it " } else null
@@ -2624,6 +2669,41 @@ object VoiceAssistant {
         saveRecent()
         say(text, listenAfter = if (question && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
     }
+
+    private fun copilotSay(text: String, pending: Pending?) {
+        val now = System.currentTimeMillis()
+        conversation.ask(pending, now)
+        conversation.record(null, null, text, now)
+        saveRecent()
+        say(text, listenAfter = if (pending != null && settings().assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
+    }
+
+    /**
+     * Más o menos la mitad de las veces que el copiloto habla por hablar, pide a Gemini una frase nueva en vez
+     * de tirar de las de siempre. true si se encarga ([then] recibe la frase, o null si no ha llegado: entonces
+     * la de siempre). Si entretanto hablas, la mandas callar o empieza un juego, no dice nada.
+     */
+    private fun freshLine(who: String?, s: CopilotSnapshot, then: (String?) -> Unit): Boolean {
+        val st = settings()
+        val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return false
+        if (kotlin.random.Random.nextDouble() >= FRESH_SHARE || !online()) return false
+        val context = listOfNotNull(
+            "son las ${s.hour} horas", s.weatherText?.let { "tiempo: ${it.lowercase()}" }, s.movingMs?.takeIf { it > 10 * 60_000L }?.let { "llevan ${Copilot.duration(it)} de viaje" },
+            s.rhythm?.let { "ritmo de ${it.name.lowercase()}" },
+        ).joinToString(", ")
+        val prompt = ChatBrain.copilotPrompt(who, Personality.userName, humor(), context, conversation.recent(s.now, 8).map { it.reply })
+        val seq = hushSeq
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel) }.getOrNull() }
+                ?.let(ChatBrain::tidy)?.takeIf { it.length in 8..260 }
+            val p = _state.value.phase
+            if (seq != hushSeq || Quiz.playing || (p != AssistantPhase.WAITING && p != AssistantPhase.NO_MODEL) || mapsTalking(3_000L)) return@launch
+            logState("copiloto: " + if (text != null) "frase nueva de Gemini" else "sin Gemini (${WebAnswer.chatError ?: "?"}), una de las de siempre")
+            then(text)
+        }
+        return true
+    }
+    private const val FRESH_SHARE = 0.5
 
     private fun copilotSnapshot(now: Long): CopilotSnapshot {
         val car = VehicleRepository.state.value

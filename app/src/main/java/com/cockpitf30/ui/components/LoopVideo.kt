@@ -54,6 +54,7 @@ internal object SharedLoop {
         /** Parado unos segundos entre vuelta y vuelta (ver [pauseMs] en [LoopVideo]). */
         var holding = false
         var retries = 0
+        var badDrops = 0
         val endHold = Runnable { holding = false; update() }
         val releaseIdle = Runnable { if (owners.isEmpty()) release() }
         fun update() { player.playWhenReady = !holding && wants.values.any { it } }
@@ -95,6 +96,21 @@ internal object SharedLoop {
                     main.postDelayed({ if (entries[id] === e) { e.player.prepare(); e.update() } }, 600L * e.retries)
                 }
                 override fun onRenderedFirstFrame() { e.retries = 0 }
+            })
+            e.player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onDroppedVideoFrames(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, dropped: Int, elapsedMs: Long) {
+                    val perSecond = dropped * 1000f / elapsedMs.coerceAtLeast(1)
+                    val name = runCatching { ctx.resources.getResourceEntryName(id) }.getOrDefault("?")
+                    if (perSecond >= 1f) note("$name: $dropped fotogramas perdidos en ${"%.1f".format(elapsedMs / 1000f)} s")
+                    // Los primeros segundos (arranque, cambio de vista) no cuentan; dos avisos malos seguidos, sí.
+                    if ("core60" !in name) return
+                    if (elapsedMs > 1_000 && perSecond >= BAD_DROPS) e.badDrops++ else e.badDrops = 0
+                    if (e.badDrops >= 2 && AthooxVideoMode.bad60.value != true) {
+                        note("$name: este aparato no llega a 60 fps; el vídeo pasa a 30")
+                        com.cockpitf30.system.AppSettings(ctx).video60Bad = true
+                        AthooxVideoMode.bad60.value = true
+                    }
+                }
             })
             // Con pausa: al acabar vuelve al fotograma 0 (enlaza con el último, así que no se nota
             // el salto), se queda quieto [pauseMs] y sigue.
@@ -163,6 +179,8 @@ internal object SharedLoop {
     }
 
     private const val IDLE_RELEASE_MS = 20_000L
+    /** Fotogramas perdidos por segundo a partir de los cuales 60 fps se ve peor que 30. */
+    private const val BAD_DROPS = 8f
 }
 
 /**

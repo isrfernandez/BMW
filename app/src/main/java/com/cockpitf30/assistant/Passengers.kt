@@ -30,14 +30,15 @@ object Passengers {
 
     private fun key(n: String) = VoiceCommands.normalize(n)
 
-    fun add(s: Session, names: List<String>, now: Long): Session {
+    /** Los que vienen ahora. Sustituye a los de antes, salvo con [keep] («también viene Ana»). */
+    fun set(s: Session, names: List<String>, now: Long, keep: Boolean = false): Session {
         val old = if (s.over(now)) Session(since = now) else s
-        return old.copy(names = (old.names + names).distinctBy(::key).takeLast(MAX))
+        return old.copy(names = ((if (keep) old.names else emptyList()) + names).distinctBy(::key).takeLast(MAX))
     }
 
-    /** Quita a [name] (o a todos con null). */
-    fun remove(s: Session, name: String?): Session =
-        if (name == null) Session() else s.copy(names = s.names.filter { key(it) != key(name) && key(it).substringBefore(' ') != key(name) })
+    /** Quita a [names] (vacío = a todos). Vale el primer nombre: «José» quita a «José Luis». */
+    fun remove(s: Session, names: List<String>): Session =
+        if (names.isEmpty()) Session() else s.copy(names = s.names.filter { n -> names.none { key(n) == key(it) || key(n).substringBefore(' ') == key(it) } })
 
     fun moved(s: Session, lastMove: Long?): Session =
         if (s.names.isEmpty() || lastMove == null || lastMove < s.since || lastMove <= s.moved) s else s.copy(moved = lastMove)
@@ -71,8 +72,8 @@ object Passengers {
     fun hello(names: List<String>, driver: String?, humor: Int, random: Random = Random.Default): String = when {
         names.size > 1 -> fill(pick(HELLO_MANY, random), joined(names), driver)
         humor < 30 -> "Hola, ${names.first()}. Soy Athoox. Buen viaje."
-        driver.isNullOrBlank() -> fill(pick(HELLO, random), names.first(), driver)
-        else -> fill(pick(HELLO + HELLO_DRIVER, random), names.first(), driver)
+        driver.isNullOrBlank() -> fill(pick(HELLO + LinesPlus.PASSENGER_HELLO, random), names.first(), driver)
+        else -> fill(pick(HELLO + HELLO_DRIVER + LinesPlus.PASSENGER_HELLO, random), names.first(), driver)
     }
 
     private val BYE = listOf(
@@ -85,7 +86,7 @@ object Passengers {
         "Adiós, {p}. No os olvidéis nada en el coche.",
     )
     fun bye(names: List<String>, random: Random = Random.Default): String =
-        fill(pick(if (names.size > 1) BYE_MANY else BYE, random), joined(names), null)
+        fill(pick(if (names.size > 1) BYE_MANY else BYE + LinesPlus.PASSENGER_BYE, random), joined(names), null)
 
     /** Frase para un acompañante; [yes] si un «sí» hace algo y [riddle] si es una adivinanza. */
     class Line(val kind: String, val text: String, val yes: Command? = null, val riddle: Riddle? = null)
@@ -123,8 +124,8 @@ object Passengers {
             "riddle" -> Personality.riddle(random).let { Line(kind, "$who, esta es para ti. ${it.question}", riddle = it) }
             "sights" -> Line(kind, "$who, tú que puedes mirar por la ventanilla: por esta zona está ${s.sightsNear.first()}. ¿Quieres que te cuente algo?", yes = Command.Nearby)
             "dest" -> Line(kind, "$who, para cuando preguntes si falta mucho: quedan unos ${s.destKm!!.toInt()} kilómetros" + (s.destName?.let { " para $it" } ?: "") + ".")
-            "errand" -> Line(kind, fill(pick(ERRANDS, random), who, null))
-            else -> Line("talk", fill(pick(TALK, random), who, null))
+            "errand" -> Line(kind, fill(pick(ERRANDS + LinesPlus.PASSENGER_ERRANDS, random), who, null))
+            else -> Line("talk", fill(pick(TALK + LinesPlus.PASSENGER_TALK, random), who, null))
         }
     }
 
@@ -151,12 +152,16 @@ object Passengers {
         "{d}, cuando quieras volver, ya sabes dónde estoy.",
     )
 
+    /** Al parar el motor: se despide sin dar por hecho que se bajan (puede ser un descanso). */
+    fun stopped(names: List<String>, random: Random = Random.Default): String =
+        fill(pick(if (names.size > 1) LinesPlus.PASSENGER_STOP_MANY else LinesPlus.PASSENGER_STOP, random), joined(names), null)
+
     /** Al llegar al destino: algo para el acompañante y un guiño al conductor. El resumen del viaje va aparte. */
     fun arrived(names: List<String>, driver: String?, tripKm: Double?, movingMs: Long?, random: Random = Random.Default): String {
-        val first = fill(pick(if (names.size > 1) ARRIVED_MANY else ARRIVED, random), joined(names), null)
+        val first = fill(pick(if (names.size > 1) ARRIVED_MANY else ARRIVED + LinesPlus.PASSENGER_ARRIVED, random), joined(names), null)
         val data = if (tripKm != null && movingMs != null && tripKm >= 10)
             " ${if (names.size > 1) "Os lleváis" else "Te llevas"} ${tripKm.toInt()} kilómetros en ${Copilot.duration(movingMs)} sin tocar un pedal." else ""
-        val last = if (driver.isNullOrBlank()) "Y yo sigo aquí, como siempre." else fill(pick(STILL_HERE, random), "", driver)
+        val last = if (driver.isNullOrBlank()) "Y yo sigo aquí, como siempre." else fill(pick(STILL_HERE + LinesPlus.STILL_HERE, random), "", driver)
         return "$first$data $last"
     }
 }

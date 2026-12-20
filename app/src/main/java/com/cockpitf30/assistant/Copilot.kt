@@ -176,7 +176,7 @@ object Copilot {
         CopilotLine("idle.landscape", "Disfruta del paisaje. Yo me encargo de los números."),
         CopilotLine("idle.stretch", "Si llevas rato sentado, en la próxima parada estira un poco las piernas."),
         CopilotLine("idle.humor", "Si mis bromas te parecen pocas, súbeme el humor. Si te parecen muchas, también puedes bajarlo."),
-    )
+    ) + LinesPlus.IDLE
 
     /** Lo único que se cuenta en ciudad (además de lo urgente). */
     private val CITY_TOPICS = setOf("dest", "cameras", "time")

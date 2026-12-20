@@ -142,7 +142,7 @@ object Personality {
      */
     fun spice(plain: String, humor: Int, key: String?, vararg extra: String, random: Random = Random.Default): String {
         if (random.nextDouble() >= jokeChance(humor)) return plain
-        val specific = (key?.let { Lines.QUIPS[it] }.orEmpty()) + extra
+        val specific = (key?.let { Lines.QUIPS[it].orEmpty() + LinesPlus.QUIPS[it].orEmpty() }.orEmpty()) + extra
         val pool = if (key != null && (specific.isEmpty() || random.nextDouble() < GENERIC_SHARE)) specific + Lines.GENERIC else specific
         val q = choose(pool, humor, random) ?: return plain
         return if (q.startsWith("=")) q.drop(1) else "${plain.trimEnd('.')}. $q"
