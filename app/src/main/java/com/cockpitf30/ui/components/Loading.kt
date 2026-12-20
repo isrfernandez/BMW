@@ -196,6 +196,8 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
             LoopVideo(
                 when { lux -> com.cockpitf30.R.raw.athoox_intro_lux; advanced -> com.cockpitf30.R.raw.athoox_intro_adv; else -> com.cockpitf30.R.raw.athos_intro },
                 aspect = 1920f / 720f, playing = playing, surface = true,
+                // 1.0.115: el vídeo del cuadro, ya preparado detrás, se colaba por encima de la intro.
+                onTop = true,
                 once = advanced, volume = if (advanced && enabled) 1f else 0f,
                 modifier = Modifier.fillMaxSize(),
                 onFirstFrame = { firstFrame.complete(Unit) },

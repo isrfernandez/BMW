@@ -222,6 +222,8 @@ fun LoopVideo(
     pauseMs: Long = 0,
     once: Boolean = false,
     volume: Float = 0f,
+    /** Con [surface]: por encima de otro vídeo que también vaya directo a la pantalla (la intro sobre el del cuadro). */
+    onTop: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val owner = remember { Any() }
@@ -253,7 +255,7 @@ fun LoopVideo(
         // Más grande que el hueco: se coloca desde la esquina (unbounded) y el sobrante se recorta.
         AndroidView(
             factory = { c ->
-                val v: android.view.View = if (surface) android.view.SurfaceView(c) else TextureView(c).also(onView)
+                val v: android.view.View = if (surface) android.view.SurfaceView(c).apply { if (onTop) setZOrderMediaOverlay(true) } else TextureView(c).also(onView)
                 v.also { holder[0] = it; if (attached) SharedLoop.attach(player, it) }
             },
             modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
