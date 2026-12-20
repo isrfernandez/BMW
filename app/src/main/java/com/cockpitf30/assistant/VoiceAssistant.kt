@@ -114,6 +114,8 @@ data class AssistantState(
     val followUp: Boolean = false,
     /** En pausa («pausa»): «sigue» retoma lo que estaba diciendo. */
     val paused: Boolean = false,
+    /** Te ha oído y está pensando la respuesta (Gemini): el panel sigue a la vista y la radio, baja. */
+    val thinking: Boolean = false,
 )
 
 /**
@@ -1184,6 +1186,7 @@ object VoiceAssistant {
         // 1.0.102: para Diagnóstico, cuánto sonido le llega a Google y si llegó a darnos algo.
         var peakDb = -99f
         var partials = 0
+        var lastPartial: String? = null
         val askedAt = System.currentTimeMillis()
         // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda en abrirse).
         var readyAt = askedAt
@@ -1196,8 +1199,10 @@ object VoiceAssistant {
             if (fresh) dropRecognizer() else stopGoogle()
             startGoogle(followUp, ms, attempt + 1, cueOnReady = cue)
         }
-        fun finish(text: String?, error: Int?) {
+        fun finish(result: String?, error: Int?) {
             if (!live()) return
+            // Google a veces falla al cerrar la frase (mala cobertura, ruido) cuando ya la había transcrito: vale lo oído.
+            val text = result?.takeIf { it.isNotBlank() } ?: lastPartial?.also { logState("Google sin final (${googleError(error)}): uso lo ya oído") }
             if (text.isNullOrBlank()) logState(
                 "Google sin texto: ${googleError(error)} · nivel máx ${peakDb.toInt()} dB · " +
                     (if (started) "oyó empezar a hablar" else "no oyó voz") + " · $partials parciales · ${System.currentTimeMillis() - readyAt} ms",
@@ -1214,6 +1219,13 @@ object VoiceAssistant {
                 !text.isNullOrBlank() -> {
                     val cmd = VoiceCommands.afterWakeWord(text)?.ifBlank { null } ?: text
                     execute(cmd, followUp)
+                }
+                // Había una pregunta en el aire y se te oyó hablar: antes se iba sin decir nada. Se pide repetir una vez.
+                followUp && started && !repeatAsked && !Quiz.playing && settings().assistantFollowUp &&
+                    (conversation.pending == Pending.Reply || conversation.pending is Pending.Confirm) -> {
+                    repeatAsked = true
+                    logState("seguida: hablaste y no se entendió; pide repetir")
+                    say(Personality.recent.choose(Talk.AGAIN) ?: Talk.AGAIN.first(), listenAfter = maxOf(followMs(), ASKED_MS))
                 }
                 followUp -> logState("seguida: fin (${error?.let { "Google $it" } ?: "sin nada"})")
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == null ->
@@ -1269,7 +1281,7 @@ object VoiceAssistant {
                     return
                 }
                 // Conversación seguida: ha oído algo sin palabras (ruido, la cola de su voz) y queda tiempo.
-                if (followUp && error == SpeechRecognizer.ERROR_NO_MATCH && left() > 1_500 && attempt < GOOGLE_RETRIES) {
+                if (followUp && lastPartial == null && error == SpeechRecognizer.ERROR_NO_MATCH && left() > 1_500 && attempt < GOOGLE_RETRIES) {
                     again("sin palabras", fresh = false, ms = left(), cue = true)
                     return
                 }
@@ -1282,6 +1294,7 @@ object VoiceAssistant {
                 if (!live()) return
                 val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
                 partials++
+                lastPartial = t
                 if (heardBeganAt == 0L) heardBeganAt = System.currentTimeMillis()
                 _state.update { it.copy(heard = t) }
                 // «Rendimiento», «radares», «ruta»: en cuanto el parcial lo dice y se queda quieto, se
@@ -1362,6 +1375,9 @@ object VoiceAssistant {
     /** Frases sueltas ignoradas seguidas en la escucha seguida (eco, ruido). */
     private var ignoredInFollowUp = 0
 
+    /** Ya se ha pedido repetir esta respuesta (solo una vez por pregunta). */
+    private var repeatAsked = false
+
     /** Estamos contestando dentro de una conversación seguida: cambia el «no te he entendido» por charla. */
     @Volatile private var replyingInFollowUp = false
 
@@ -1373,6 +1389,8 @@ object VoiceAssistant {
         replyingInFollowUp = inFollowUp
         val now = System.currentTimeMillis()
         val waitingAnswer = conversation.pending != null
+        val question = if (conversation.pending == Pending.Reply) conversation.lastReply else null
+        repeatAsked = false
         val command = webRoute(conversation.resolve(text, now), text, inFollowUp)
         Log.i(TAG, "«$text» -> $command")
         logState("«${text.take(40)}» → ${command.toString().substringBefore('(')}")
@@ -1421,11 +1439,13 @@ object VoiceAssistant {
         }
         ignoredInFollowUp = 0
         if (wasAuto) echoRef.trueAlarm()
-        _state.update { it.copy(heard = text, followUp = false, paused = false) }
+        // Otra orden: lo que estuviera pensando para la anterior ya no se dice.
+        thinkingId++
+        _state.update { it.copy(heard = text, followUp = false, paused = false, thinking = false) }
         if (command == Command.Cancel || command == Command.Quiet || command == Command.No || command is Command.Shutdown) hush("«$text»")
         lastActivityAt = now
         // 1.0.105: charla con Gemini (sigue el hilo), en vez de una frase hecha.
-        if (ChatBrain.wants(command, words, inFollowUp) && chatWithGemini(text, command, now, listen)) return
+        if (ChatBrain.wants(command, words, inFollowUp) && chatWithGemini(text, command, now, listen, question)) return
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
         val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
         var reply = perform(command, now)
@@ -1468,31 +1488,70 @@ object VoiceAssistant {
      * false (y se contesta como siempre) si no hay clave o conexión. Si Gemini no llega a tiempo, la
      * frase hecha de siempre. Si mientras tanto has dado otra orden o la has mandado callar, no dice nada.
      */
-    private fun chatWithGemini(text: String, command: Command, now: Long, listen: Boolean): Boolean {
+    private fun chatWithGemini(text: String, command: Command, now: Long, listen: Boolean, question: String? = null): Boolean {
         val st = settings()
         val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return false
-        if (!online()) return false
+        if (!online()) {
+            // Contestabas a su pregunta: mejor decir que no hay conexión que una frase al azar.
+            if (question == null) return false
+            sayNoAnswer(text, command)
+            return true
+        }
         val seq = hushSeq
-        val prompt = ChatBrain.prompt(text, conversation.recent(now), humor(), Personality.userName, passengers = passengers())
+        val mine = ++thinkingId
+        val prompt = ChatBrain.prompt(text, conversation.recent(now), humor(), Personality.userName, passengers = passengers(),
+            answering = question, trip = tripContext(copilotSnapshot(now)))
+        _state.update { it.copy(thinking = true) }
         scope.launch {
-            val started = System.currentTimeMillis()
-            val answer = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel) }.getOrNull() }
-                ?.let(ChatBrain::tidy)?.takeIf { it.isNotBlank() }
-            logState("charla con Gemini: " + if (answer != null) "en ${System.currentTimeMillis() - started} ms" else "sin respuesta (${WebAnswer.chatError ?: "?"}), frase hecha")
-            if (seq != hushSeq) return@launch
-            val phase = _state.value.phase
-            if (phase != AssistantPhase.WAITING && phase != AssistantPhase.NO_MODEL) { logState("charla descartada (ocupado: $phase)"); return@launch }
-            val reply = answer ?: perform(command, System.currentTimeMillis())
-            conversation.record(text, command, reply, System.currentTimeMillis())
-            saveRecent()
-            val asked = conversation.pending != null || reply.trimEnd().endsWith("?")
-            say(reply, listenAfter = when {
-                !listen || !settings().assistantFollowUp -> 0L
-                asked -> maxOf(followMs(), ASKED_MS)
-                else -> followMs()
-            })
+            try {
+                val started = System.currentTimeMillis()
+                // 1.0.115: si tarda, dice algo corto («Mmm, déjame pensar») y el panel sigue a la vista. Antes
+                // desaparecía hasta seis segundos y parecía que se había ido sin contestar.
+                val filler = launch {
+                    delay(THINK_FILLER_MS)
+                    if (seq == hushSeq && mine == thinkingId && idle() && settings().assistantSpeaks) {
+                        say(Personality.recent.choose(Talk.THINKING) ?: Talk.THINKING.first(), plain = true)
+                        _state.update { it.copy(thinking = true) }
+                    }
+                }
+                val answer = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel, CHAT_WAIT_MS) }.getOrNull() }
+                    ?.let(ChatBrain::tidy)?.takeIf { it.isNotBlank() }
+                filler.cancel()
+                logState("charla con Gemini: " + if (answer != null) "en ${System.currentTimeMillis() - started} ms" else "sin respuesta (${WebAnswer.chatError ?: "?"})")
+                // Si está diciendo algo (el «mmm» o un radar), la respuesta espera: antes se tiraba.
+                var w = 0L
+                while (seq == hushSeq && mine == thinkingId && _state.value.phase == AssistantPhase.ANSWERING && w < ANNOUNCE_WAIT_MS) { delay(80); w += 80 }
+                if (seq != hushSeq || mine != thinkingId) return@launch
+                if (!idle()) { logState("charla descartada (ocupado: ${_state.value.phase})"); return@launch }
+                if (answer == null && (question != null || command is Command.Unknown || command == Command.Chat("chat.answer"))) { sayNoAnswer(text, command); return@launch }
+                val at = System.currentTimeMillis()
+                val reply = answer ?: perform(command, at)
+                conversation.record(text, command, reply, at)
+                saveRecent()
+                // Si repregunta, lo siguiente que digas es la respuesta: antes un «sí» o un «bien» se tiraban como ruido.
+                if (conversation.pending == null && Talk.asks(reply)) conversation.ask(Pending.Reply, at)
+                say(reply, listenAfter = when {
+                    !listen || !settings().assistantFollowUp -> 0L
+                    conversation.pending != null -> maxOf(followMs(), ASKED_MS) + COPILOT_EXTRA_MS
+                    else -> followMs()
+                })
+            } finally {
+                if (mine == thinkingId) _state.update { it.copy(thinking = false) }
+            }
         }
         return true
+    }
+
+    private var thinkingId = 0
+    private const val THINK_FILLER_MS = 1_600L
+    private const val CHAT_WAIT_MS = 9_000L
+    private fun idle() = _state.value.phase.let { it == AssistantPhase.WAITING || it == AssistantPhase.NO_MODEL }
+
+    private fun sayNoAnswer(heard: String, command: Command) {
+        val reply = Personality.recent.choose(Talk.NO_ANSWER) ?: Talk.NO_ANSWER.first()
+        conversation.record(heard, command, reply, System.currentTimeMillis())
+        saveRecent()
+        say(reply)
     }
 
     /** Órdenes que hacen algo (abrir, poner un modo, la radio…): llevan «Entendido, Capi» delante. */
@@ -1735,7 +1794,7 @@ object VoiceAssistant {
                 // Antes se descartaba en esos casos y el halo se ponía rojo sin aviso hablado.
                 logState("aviso urgente: «${text.take(40)}»" + if (!resumed) " (app detrás)" else "")
                 conversation.record(null, null, text, System.currentTimeMillis())
-                say(text)
+                say(text, plain = true)
                 urgentReplyId = replyId
                 onSaid?.invoke()
                 return@launch
@@ -1750,7 +1809,7 @@ object VoiceAssistant {
                     val rest = remainingText(_state.value.reply.orEmpty(), spokenPos)
                     noteCut("aviso urgente: «${text.take(40)}»")
                     conversation.record(null, null, text, System.currentTimeMillis())
-                    say(text)
+                    say(text, plain = true)
                     urgentReplyId = replyId
                     if (rest != null) sayWhenFree(rest, replyId)
                     return@launch
@@ -2200,7 +2259,7 @@ object VoiceAssistant {
             "lonely", "happy" -> offer(Personality.chat(key, h), "offer.chat", Command.Chat("question"))
             else -> Personality.chat(key, h)
         }
-        if (conversation.pending == null && reply.trimEnd().endsWith("?")) conversation.ask(Pending.Reply, now)
+        if (conversation.pending == null && Talk.asks(reply)) conversation.ask(Pending.Reply, now)
         return reply
     }
 
@@ -2636,7 +2695,7 @@ object VoiceAssistant {
             return
         }
         // Jugando, el copiloto no mete sus frases (los avisos importantes van por otro lado).
-        if (Quiz.playing) return
+        if (Quiz.playing || _state.value.thinking) return
         val who = passengers(now)
         if (!force) {
             // Con el copiloto apagado, al acompañante se le habla igual (lo has presentado tú), a su ritmo.
@@ -2658,9 +2717,9 @@ object VoiceAssistant {
         if (theirs) {
             val l = Passengers.line(who[passengerNext++ % who.size], snap, humor(), passengerKind)
             passengerTurn = false; passengerKind = l.kind; lastCopilotAt = now
-            val asks = l.text.trimEnd().endsWith("?") || l.yes != null || l.riddle != null
+            val asks = Talk.asks(l.text) || l.yes != null || l.riddle != null
             val name = l.text.substringBefore(',')
-            if (l.kind == "talk" && freshLine(name, snap) { t -> copilotSay(t ?: l.text, Pending.Reply.takeIf { (t ?: l.text).trimEnd().endsWith("?") }) }) return
+            if (l.kind == "talk" && freshLine(name, snap) { t -> copilotSay(t ?: l.text, Pending.Reply.takeIf { Talk.asks(t ?: l.text) }) }) return
             copilotSay(l.text, l.riddle?.let { Pending.Guess(it) } ?: l.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { asks })
             return
         }
@@ -2668,14 +2727,15 @@ object VoiceAssistant {
         val line = Copilot.next(snap, copilotMemory, knowsName = !Personality.userName.isNullOrBlank()) ?: return
         lastCopilotAt = now
         passengerTurn = true
-        if (line.id.startsWith("idle.") && line.yes == null && freshLine(null, snap) { t -> copilotSay(t ?: line.text, Pending.Reply.takeIf { (t ?: line.text).trimEnd().endsWith("?") }) }) return
-        val question = line.text.contains('?')
+        if (line.id.startsWith("idle.") && line.yes == null && freshLine(null, snap) { t -> copilotSay(t ?: line.text, Pending.Reply.takeIf { Talk.asks(t ?: line.text) }) }) return
+        val question = line.yes != null || Talk.asks(line.text)
         // Descanso y madrugada: a veces con la Primera Ley (no permitir, por inacción, que te pase nada).
         val law = if (line.id == "rest" || line.id == "late") Asimov.inaction()?.let { "$it " } else null
         val help = who.firstOrNull()?.let { Passengers.helpWith(line.id, it) }?.let { "$it " } ?: ""
         val text = help + (law ?: "") + if (question) line.text else Personality.spice(line.text, humor(), "copilot")
         // Una pregunta sin propuesta («¿qué tal vas?»): lo que contestes se comenta en vez de no entenderse.
-        conversation.ask(line.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { line.text.trimEnd().endsWith("?") }, now)
+        conversation.ask(line.yes?.let { Pending.Confirm(it) } ?: Pending.Reply.takeIf { question }, now)
+        repeatAsked = false
         conversation.record(null, null, text, now)
         saveRecent()
         say(text, listenAfter = if (question && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
@@ -2683,6 +2743,7 @@ object VoiceAssistant {
 
     private fun copilotSay(text: String, pending: Pending?) {
         val now = System.currentTimeMillis()
+        repeatAsked = false
         conversation.ask(pending, now)
         conversation.record(null, null, text, now)
         saveRecent()
@@ -2698,11 +2759,8 @@ object VoiceAssistant {
         val st = settings()
         val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return false
         if (kotlin.random.Random.nextDouble() >= FRESH_SHARE || !online()) return false
-        val context = listOfNotNull(
-            "son las ${s.hour} horas", s.weatherText?.let { "tiempo: ${it.lowercase()}" }, s.movingMs?.takeIf { it > 10 * 60_000L }?.let { "llevan ${Copilot.duration(it)} de viaje" },
-            s.rhythm?.let { "ritmo de ${it.name.lowercase()}" },
-        ).joinToString(", ")
-        val prompt = ChatBrain.copilotPrompt(who, Personality.userName, humor(), context, conversation.recent(s.now, 8).map { it.reply })
+        val context = "son las ${s.hour} horas" + tripContext(s).let { if (it.isEmpty()) "" else ", $it" }
+        val prompt = ChatBrain.copilotPrompt(who, Personality.userName, humor(), context, conversation.recent(s.now, 8).map { it.reply }, Talk.TOPICS.random())
         val seq = hushSeq
         scope.launch {
             val text = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel) }.getOrNull() }
@@ -2715,6 +2773,12 @@ object VoiceAssistant {
         return true
     }
     private const val FRESH_SHARE = 0.5
+
+    /** Lo del viaje que se le cuenta a Gemini para charlar: tiempo, rato de viaje y ritmo (nunca dónde estás ni a dónde vas). */
+    private fun tripContext(s: CopilotSnapshot): String = listOfNotNull(
+        s.weatherText?.let { "tiempo: ${it.lowercase()}" }, s.movingMs?.takeIf { it > 10 * 60_000L }?.let { "llevan ${Copilot.duration(it)} de viaje" },
+        s.rhythm?.let { "ritmo de ${it.name.lowercase()}" },
+    ).joinToString(", ")
 
     private fun copilotSnapshot(now: Long): CopilotSnapshot {
         val car = VehicleRepository.state.value
@@ -2946,6 +3010,20 @@ object VoiceAssistant {
                     if (errorCode == TextToSpeech.ERROR_NETWORK || errorCode == TextToSpeech.ERROR_NETWORK_TIMEOUT ||
                         runCatching { tts?.voice?.isNetworkConnectionRequired == true }.getOrDefault(false)) {
                         netVoiceOffUntil = System.currentTimeMillis() + 10 * 60_000L
+                        val i = chunkIndex(utteranceId)
+                        // Los trozos que iban detrás también fallan: ya se están diciendo con la otra voz.
+                        if (i != null && netRetryId == replyId) return
+                        if (i != null) {
+                            // Antes la frase que fallaba se perdía entera: se dice con la voz del coche.
+                            val rid = replyId
+                            netRetryId = rid
+                            scope.launch {
+                                applyVoice()
+                                val t2 = tts
+                                if (replyId == rid && t2 != null && i < plainChunks.size) speakPlain(t2, plainChunks, i, if (replyPlain) null else voiceNotice())
+                            }
+                            return
+                        }
                         scope.launch { applyVoice() }
                     }
                     @Suppress("DEPRECATION") onError(utteranceId)
@@ -3137,6 +3215,51 @@ object VoiceAssistant {
     @Volatile private var cloudReply: String? = null
     @Volatile private var cloudOffUntil = 0L
 
+    /** 1.0.115: avisa cuando se pierde la voz de Google y cuando vuelve. */
+    private val voiceWatch = VoiceWatch()
+    @Volatile private var replyPlain = false
+    @Volatile private var plainChunks: List<String> = emptyList()
+    /** Frase que ya se ha vuelto a decir con la voz del coche tras fallar la de red. */
+    @Volatile private var netRetryId: String? = null
+
+    private fun wantsCloud() = settings().assistantCloudVoice && settings().assistantCloudKey != null
+    private fun netSpeaking() = runCatching { tts?.voice?.isNetworkConnectionRequired == true }.getOrDefault(false) && online()
+
+    private fun voiceNotice(): String? {
+        val st = settings()
+        if (!st.assistantSpeaks) return null
+        val cloud = wantsCloud()
+        return voiceWatch.notice(
+            wanted = cloud || (st.assistantNetVoice && !st.assistantRobotVoice),
+            good = if (cloud) useCloud() else netSpeaking(),
+            capped = cloud && st.cloudCharsThisMonth >= st.cloudMonthlyCap,
+            now = System.currentTimeMillis(),
+            pick = { Personality.recent.choose(it) ?: it.first() },
+        )?.also { logState("voz: «${it.take(50)}»") }
+    }
+
+    private var probeJob: Job? = null
+
+    /** Prueba la voz en la nube por detrás, sin sonar, para volver a ella en cuanto responda (antes, 5 min fijos). */
+    private fun probeCloud() {
+        if (probeJob?.isActive == true) return
+        probeJob = scope.launch {
+            var wait = 20_000L
+            while (isActive) {
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(5 * 60_000L)
+                val st = settings()
+                val key = st.assistantCloudKey
+                if (!st.assistantCloudVoice || key == null || st.cloudCharsThisMonth >= st.cloudMonthlyCap) return@launch
+                cloudOffUntil = maxOf(cloudOffUntil, System.currentTimeMillis() + wait + 15_000L)
+                if (!online()) continue
+                val f = java.io.File(app.cacheDir, "cloudprobe.wav")
+                val ok = withContext(Dispatchers.IO) { CloudTts.synthesize(key, "Hola.", st.assistantCloudVoiceName, 1f, f).also { f.delete() } }
+                if (ok) { st.addCloudChars(5); cloudOffUntil = 0L; logState("voz en la nube recuperada"); return@launch }
+            }
+        }
+    }
+
     /** ¿Esta frase con la voz en la nube? Con clave, datos y sin fallo reciente. */
     private fun useCloud(): Boolean = settings().assistantCloudVoice && settings().assistantCloudKey != null &&
         System.currentTimeMillis() > cloudOffUntil && settings().cloudCharsThisMonth < settings().cloudMonthlyCap && online()
@@ -3225,12 +3348,16 @@ object VoiceAssistant {
      */
     @Volatile private var hushSeq = 0
 
-    private fun hush(why: String) { hushSeq++; logState("callado: $why") }
+    private fun hush(why: String) { hushSeq++; _state.update { it.copy(thinking = false) }; logState("callado: $why") }
 
     /** Lo último que dijo (para no tomar su eco por una orden). */
     private var lastSaid = ""
 
-    private fun say(text: String, listenAfter: Long = 0L) {
+    /** [plain]: sin el aviso de que ha cambiado la voz (radares, el «mmm» mientras piensa). */
+    private fun say(phrase: String, listenAfter: Long = 0L, plain: Boolean = false) {
+        replyPlain = plain || Quiz.playing
+        refreshNetVoice()
+        val text = (if (replyPlain) null else voiceNotice())?.let { "$it $phrase" } ?: phrase
         noteCut("otra frase: «${text.take(40)}»")
         // Al hablar se acaba cualquier escucha. Antes, si la explicación llegaba durante la escucha
         // seguida (p. ej. «información turística» tras «un momento»), el reconocedor de Google seguía
@@ -3242,7 +3369,7 @@ object VoiceAssistant {
         listenAfterReply = listenAfter
         spokenPos = 0
         replyId = REPLY_ID + (++replySeq)
-        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0) }
+        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false) }
         SpeechPulse.speaking(true)
         unmuteJob?.cancel()
         stopSpeaking(newSpeech = true)
@@ -3261,7 +3388,7 @@ object VoiceAssistant {
         if (t != null && ttsReady && settings().assistantSpeaks && chunks.isNotEmpty()) {
             // No escuchar mientras habla la radio: se oiría a sí misma.
             muted = true
-            refreshNetVoice()
+            plainChunks = chunks
             val filter = settings().assistantRobotVoice && settings().assistantRobotStrength.filter
             if (useCloud() && startRobot(t, chunks, cloud = true)) {
                 // Voz en la nube: por el mismo camino de audio que la TARS (con su filtro si toca).
@@ -3292,14 +3419,16 @@ object VoiceAssistant {
     }
 
     /** Dice con la voz normal los trozos desde [from] (en cola, uno tras otro). */
-    private fun speakPlain(t: TextToSpeech, chunks: List<String>, from: Int) {
+    private fun speakPlain(t: TextToSpeech, chunks: List<String>, from: Int, lead: String? = null) {
+        if (!wantsCloud() && netSpeaking()) voiceWatch.goodSpoken()
+        if (lead != null) t.speak(lead, TextToSpeech.QUEUE_FLUSH, volumeParams(), "$replyId#aviso")
         val gaps = chunks.drop(from).sumOf { it.length } >= LONG_REPLY_CHARS
         for (i in from until chunks.size) {
-            t.speak(chunks[i], if (i == from) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, volumeParams(), "$replyId#$i")
+            t.speak(chunks[i], if (i == from && lead == null) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, volumeParams(), "$replyId#$i")
             if (gaps && i < chunks.lastIndex) t.playSilentUtterance(GAP_MS.toLong(), TextToSpeech.QUEUE_ADD, "$replyId#gap$i")
         }
         // El aviso real es onDone del último trozo; esto es solo por si el motor no lo manda.
-        val left = chunks.drop(from).sumOf { it.length }
+        val left = chunks.drop(from).sumOf { it.length } + (lead?.length ?: 0)
         unmuteJob?.cancel()
         unmuteJob = finishWhenSilent(4_000L + left * 140L, "tiempo estimado")
     }
@@ -3322,7 +3451,10 @@ object VoiceAssistant {
             scope.launch(Dispatchers.IO) {
                 for (i in chunks.indices) {
                     if (robotReady[ids[i]] == true) continue
-                    val ok = CloudTts.synthesize(key, chunks[i], voice, rate, robotFile(ids[i]))
+                    val t0 = System.currentTimeMillis()
+                    var ok = CloudTts.synthesize(key, chunks[i], voice, rate, robotFile(ids[i]))
+                    // Un fallo rápido (microcorte) se reintenta una vez antes de cambiar de voz.
+                    if (!ok && System.currentTimeMillis() - t0 < 2_500 && online()) { delay(250); ok = CloudTts.synthesize(key, chunks[i], voice, rate, robotFile(ids[i])) }
                     if (ok) settings().addCloudChars(chunks[i].length)
                     robotReady[ids[i]] = ok
                 }
@@ -3374,6 +3506,8 @@ object VoiceAssistant {
                         // La nube no responde (sin datos, clave…): 5 min con la voz de la radio.
                         Log.w(TAG, "Voz en la nube: ${CloudTts.lastError}")
                         cloudOffUntil = System.currentTimeMillis() + 5 * 60_000L
+                        logState("voz en la nube caída (${CloudTts.lastError ?: "?"}): sigo con la de la radio")
+                        probeCloud()
                     } else {
                         Log.w(TAG, "Voz robot no disponible en el trozo $i; voz normal")
                         robotBroken = true
@@ -3381,7 +3515,8 @@ object VoiceAssistant {
                     track?.let { tr -> waitPlayed(tr, written) }
                     if (replyId != rid) return
                     stopPlayer()
-                    tts?.let { speakPlain(it, chunks, i) } ?: doneSpeaking("sin voz TARS")
+                    val lead = if (replyPlain) null else voiceNotice()
+                    tts?.let { speakPlain(it, chunks, i, lead) } ?: doneSpeaking("sin voz TARS")
                     return
                 }
                 if (track == null || pcm.rate != rate) {
@@ -3407,6 +3542,7 @@ object VoiceAssistant {
                     SpeechPulse.robotTrack(track, rate)
                 }
                 if (i == 0) markSpeechStarted()
+                if (cloudReply == rid) voiceWatch.goodSpoken()
                 // Mientras suena este trozo, todo él cuenta como «ya dicho» (para no tomar su eco por una orden).
                 spokenPos = speechOffsets.getOrNull(i + 1) ?: (_state.value.reply?.length ?: 0)
                 val tr = track

@@ -32,7 +32,8 @@ object ChatBrain {
     /** Una frase de la conversación: lo que dijo el conductor (null si habló Athoox solo) y la respuesta. */
     data class Turn(val heard: String?, val reply: String)
 
-    fun prompt(heard: String, history: List<Turn>, humor: Int, name: String?, now: LocalTime = LocalTime.now(), passengers: List<String> = emptyList()): String {
+    fun prompt(heard: String, history: List<Turn>, humor: Int, name: String?, now: LocalTime = LocalTime.now(), passengers: List<String> = emptyList(),
+        /** Lo que Athoox acababa de preguntar, si esto es la respuesta. */ answering: String? = null, trip: String = ""): String {
         val sb = StringBuilder()
         sb.append("Eres Athoox, el copiloto de voz del coche del conductor (un BMW Serie 3). ")
         sb.append("Hablas en español de España, de tú, cercano y natural, como un buen copiloto con personalidad propia, al estilo de TARS en Interstellar. ")
@@ -44,7 +45,13 @@ object ChatBrain {
         if (passengers.isNotEmpty()) sb.append(
             "En el coche también ${if (passengers.size > 1) "van" else "va"} ${Passengers.joined(passengers)} de acompañante: puede que quien te hable ahora no sea el conductor, " +
                 "así que no des por hecho quién es ni su género, e incluye al acompañante en la charla cuando venga a cuento. ")
+        if (trip.isNotBlank()) sb.append("Contexto del viaje, por si viene a cuento: $trip. ")
         sb.append("Son las %02d:%02d.\n\n".format(now.hour, now.minute))
+        if (!answering.isNullOrBlank()) sb.append(
+            "Acabas de preguntar: «${answering.trim().takeLast(300)}». Lo último que dice el conductor es su respuesta a esa pregunta. " +
+                "Reacciona a lo que ha contestado en concreto, nombrándolo, como quien está escuchando de verdad: opina, bromea o cuenta algo relacionado, y si da pie, repregunta sobre eso mismo. " +
+                "Nada de frases comodín como «interesante» o «me lo apunto», y no cambies de tema. " +
+                "Viene de un reconocedor de voz: si alguna palabra está mal transcrita, interpreta lo más lógico; si no se entiende, dilo y pregunta.\n\n")
         val recent = history.takeLast(MAX_TURNS)
         if (recent.isNotEmpty()) {
             sb.append("Conversación reciente:\n")
@@ -61,9 +68,11 @@ object ChatBrain {
      * 1.0.112: una frase nueva del copiloto, para que las de siempre no cansen. [who]: el acompañante a quien
      * va, o null si es para el conductor. [avoid]: lo último que se ha dicho, para no repetir la idea.
      */
-    fun copilotPrompt(who: String?, driver: String?, humor: Int, context: String, avoid: List<String>): String =
+    fun copilotPrompt(who: String?, driver: String?, humor: Int, context: String, avoid: List<String>, topic: String? = null): String =
         "Eres Athoox, el copiloto de voz de un BMW Serie 3, al estilo de TARS en Interstellar. Hablas en español de España, de tú. Humor al ${humor.coerceIn(0, 100)} por ciento. " +
-            "Rompe el silencio con UNA sola frase original, de como mucho 25 palabras, para decir en voz alta durante el viaje: un comentario ingenioso o una pregunta fácil de contestar. " +
+            "Rompe el silencio con UNA sola frase original, de como mucho 25 palabras, para decir en voz alta durante el viaje: una pregunta fácil de contestar o un comentario simpático. " +
+            "Tiene que entenderse a la primera y tener sentido por sí sola: lenguaje de la calle, nada poético, ni absurdo, ni enrevesado. " +
+            (topic?.let { "Tema: $it. " } ?: "") +
             (if (who != null) "Va dirigida a $who, que viaja de acompañante: empieza por su nombre y no des por hecho su género. " else "Va dirigida al conductor${driver?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""}. ") +
             "No des datos ni cifras, no inventes nada del coche ni del viaje, nada de consejos de seguridad, sin emojis ni comillas. Contexto: $context." +
             (if (avoid.isEmpty()) "" else " No repitas estas ideas: " + avoid.joinToString(" / ") { it.take(90) } + ".") + " Frase:"

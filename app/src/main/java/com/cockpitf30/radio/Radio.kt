@@ -118,7 +118,7 @@ object Radio {
                     when (st.phase) {
                         com.cockpitf30.assistant.AssistantPhase.LISTENING -> AssistantActivity.LISTENING
                         com.cockpitf30.assistant.AssistantPhase.ANSWERING -> AssistantActivity.SPEAKING
-                        else -> AssistantActivity.IDLE
+                        else -> if (st.thinking) AssistantActivity.LISTENING else AssistantActivity.IDLE
                     }
                 }
                 .distinctUntilChanged()

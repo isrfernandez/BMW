@@ -126,7 +126,10 @@ class Conversation {
             }
             // Una pregunta de verdad no es «contestar a la charla»: antes «¿qué tal el día?» → «¿quién ganó la liga?»
             // se comentaba con una frase hecha.
-            Pending.Reply -> if (parsed is Command.Unknown && t.isNotBlank() && !VoiceCommands.isRealQuestion(t)) return Command.Chat("chat.answer")
+            Pending.Reply -> {
+                if (parsed is Command.Unknown && t.isNotBlank() && !VoiceCommands.isRealQuestion(t)) return Command.Chat("chat.answer")
+                if (Talk.isAnswer(t, parsed)) return Command.Chat("chat.answer")
+            }
             is Pending.Guess -> {
                 val giveUp = parsed == Command.Cancel || parsed == Command.No ||
                     Regex("\\b(?:me rindo|no se|ni idea|no lo se|dimelo|dime la respuesta|la respuesta|cual es|no caigo|ni flores|paso)\\b").containsMatchIn(t)

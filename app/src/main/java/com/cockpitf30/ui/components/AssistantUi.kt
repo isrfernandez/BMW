@@ -56,7 +56,10 @@ import kotlin.math.sin
 /** Cuánto se queda a la vista la última respuesta. */
 private const val REPLY_VISIBLE_MS = 7_000L
 
-private val AssistantState.active get() = phase == AssistantPhase.LISTENING || phase == AssistantPhase.ANSWERING
+private val AssistantState.active get() = phase == AssistantPhase.LISTENING || phase == AssistantPhase.ANSWERING || pondering
+
+/** Pensando la respuesta, sin estar hablando ni escuchando. */
+val AssistantState.pondering get() = thinking && (phase == AssistantPhase.WAITING || phase == AssistantPhase.NO_MODEL)
 
 /** La respuesta recién dicha, mientras aún toca dejarla a la vista para leerla (o null). */
 fun AssistantState.lingeringReply(now: Long): String? =
@@ -83,7 +86,7 @@ private fun rememberNow(): Long {
 }
 
 /** Texto de estado de la tarjeta del Inicio. */
-fun assistantStatus(s: AssistantState, now: Long): String = when (s.phase) {
+fun assistantStatus(s: AssistantState, now: Long): String = if (s.pondering) "Pensando…" else when (s.phase) {
     AssistantPhase.OFF -> "Desactivado · toca para activarlo"
     AssistantPhase.NO_PERMISSION -> "Toca para permitir el micrófono"
     AssistantPhase.DOWNLOADING -> "Descargando la voz (${VoiceModel.SIZE_MB} MB)… ${((s.progress ?: 0f) * 100).toInt()} %"
@@ -209,7 +212,7 @@ fun BoxScope.AssistantOverlay() {
                     Text(if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else {
                     if (!heard.isNullOrBlank()) Text("«$heard»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(s.reply.orEmpty(), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(if (s.pondering) "Pensando…" else s.reply.orEmpty(), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

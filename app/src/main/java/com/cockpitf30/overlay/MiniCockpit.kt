@@ -357,7 +357,7 @@ internal fun MiniCockpitBar(
 }
 
 /** Lo que se enseña bajo la barra: lo que oye mientras escucha y la respuesta unos segundos. */
-private fun bubbleText(s: AssistantState, now: Long): String? = when (s.phase) {
+private fun bubbleText(s: AssistantState, now: Long): String? = if (s.thinking && s.phase != AssistantPhase.ANSWERING && s.phase != AssistantPhase.LISTENING) "Pensando…" else when (s.phase) {
     AssistantPhase.LISTENING -> s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else "Te escucho…"
     AssistantPhase.ANSWERING -> s.reply
     else -> s.reply?.takeIf { s.speaking || now - s.replyAt < REPLY_MS || now < s.replyUntil }

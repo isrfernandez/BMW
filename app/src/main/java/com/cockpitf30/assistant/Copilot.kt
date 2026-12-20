@@ -156,7 +156,7 @@ object Copilot {
         CopilotLine("idle.distance", "Mantén la distancia de seguridad. Lo digo por el de delante, que frena sin avisar."),
         CopilotLine("idle.weather", "¿Quieres que te diga el tiempo? Di sí.", Command.Info(InfoTopic.WEATHER)),
         CopilotLine("idle.radar", "Aquí sigo. Vigilando radares y aguantando tu música."),
-        CopilotLine("idle.score", "¿Me pones nota como copiloto? Del uno al diez. Bueno, mejor no contestes."),
+        CopilotLine("idle.score", "¿Qué nota me pones como copiloto, del uno al diez? Aguanto las críticas."),
         CopilotLine("idle.tomorrow", "¿Quieres saber qué tiempo hará mañana? Di sí.", Command.WeatherDay(1)),
         CopilotLine("idle.water", "Recuerda beber agua en los viajes largos. Yo no puedo, pero tú sí."),
         CopilotLine("idle.posture", "Relaja los hombros y suelta un poco el volante. Se conduce mejor sin tensión."),
