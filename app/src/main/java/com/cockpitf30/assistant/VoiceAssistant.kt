@@ -2527,6 +2527,17 @@ object VoiceAssistant {
         if (over) { Quiz.game.value = null; if (Quiz.onScreen.value) open(Screen.HOME) } else if (Quiz.game.value != null) quizSay(perform(Command.QuizStop))
     }
 
+    /** Tarjeta «Juego» del Inicio: sigue la partida a medias o empieza otra. */
+    fun quizOpen(context: Context) {
+        app = context.applicationContext
+        val g = Quiz.game.value
+        when {
+            g == null || g.over -> quizStart(context)
+            g.paused -> quizResume()
+            else -> open(Screen.QUIZ)
+        }
+    }
+
     /** Ajustes: empezar sin decirlo. */
     fun quizStart(context: Context) { app = context.applicationContext; quizSay(perform(Command.QuizStart)) }
 

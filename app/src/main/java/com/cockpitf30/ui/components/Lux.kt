@@ -92,6 +92,7 @@ fun CardTheme.luxEdge(): Color = when (this) {
     CardTheme.TOURISM -> Lux.Gold
     CardTheme.SERVICE -> Color(0xFF00C2A8)
     CardTheme.PHONE -> Lux.Green
+    CardTheme.QUIZ -> Color(0xFFFF5FB0)
     CardTheme.CONNECT -> Color(0xFF7C8CFF)
     CardTheme.DIAG -> Color(0xFFFF8C00)
     CardTheme.NAV -> Color(0xFF00C9A7)
@@ -587,6 +588,7 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
                     drawPath(pin, ink, style = st)
                     drawCircle(ink, s * 0.11f, p(0.5f, 0.36f), style = st)
                 }
+                CardTheme.QUIZ -> gamepad(ink, s)
                 CardTheme.PHONE -> {
                     drawRoundRect(ink, p(0.28f, 0.06f), Size(s * 0.44f, s * 0.88f), CornerRadius(s * 0.09f), style = st)
                     drawLine(ink, p(0.43f, 0.80f), p(0.57f, 0.80f), s * 0.06f, StrokeCap.Round)
@@ -620,6 +622,16 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
             }
         }
     }
+}
+
+/** Mando de juego en un cuadrado de lado [s]: cruceta a la izquierda y dos botones a la derecha. */
+internal fun DrawScope.gamepad(ink: Color, s: Float = size.minDimension) {
+    val w = s * 0.07f
+    drawRoundRect(ink, Offset(s * 0.04f, s * 0.24f), Size(s * 0.92f, s * 0.54f), CornerRadius(s * 0.25f), style = Stroke(w))
+    drawLine(ink, Offset(s * 0.20f, s * 0.51f), Offset(s * 0.42f, s * 0.51f), w, StrokeCap.Round)
+    drawLine(ink, Offset(s * 0.31f, s * 0.40f), Offset(s * 0.31f, s * 0.62f), w, StrokeCap.Round)
+    drawCircle(ink, s * 0.055f, Offset(s * 0.63f, s * 0.58f))
+    drawCircle(ink, s * 0.055f, Offset(s * 0.76f, s * 0.44f))
 }
 
 // ------------------------------------------------------------------ logo de Athoox animado
