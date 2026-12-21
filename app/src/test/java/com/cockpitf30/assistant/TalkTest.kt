@@ -75,4 +75,17 @@ class TalkTest {
         }
         for (l in Talk.AGAIN) assertTrue(l, Talk.asks(l))
     }
+
+    @Test fun fotoDeLoQueSeHabla() {
+        assertEquals("Ah, el Clio. ¿De qué color era?" to "Renault Clio", ChatBrain.splitImage("{{Renault Clio}} Ah, el Clio. ¿De qué color era?"))
+        assertEquals("Me alegro." to null, ChatBrain.splitImage("{{}} Me alegro."))
+        assertEquals("Me alegro." to null, ChatBrain.splitImage("Me alegro."))
+        // La limpieza de Gemini no se come la etiqueta.
+        assertEquals("Roma", ChatBrain.splitImage(WebAnswer.clean("{{Roma}}\n**Roma** en primavera es otra cosa.")).second)
+        assertTrue(ChatBrain.prompt("un Clio", emptyList(), 50, null).contains("{{Renault Clio}}"))
+        assertTrue(com.cockpitf30.nav.Wiki.matches("Renault Clio", "Renault Clio"))
+        assertTrue(com.cockpitf30.nav.Wiki.matches("Roma", "Roma"))
+        assertTrue(com.cockpitf30.nav.Wiki.matches("El Padrino", "El padrino (película)"))
+        assertFalse(com.cockpitf30.nav.Wiki.matches("Renault Clio", "Renault"))
+    }
 }

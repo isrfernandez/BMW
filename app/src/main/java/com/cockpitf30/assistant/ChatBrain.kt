@@ -45,6 +45,7 @@ object ChatBrain {
         if (passengers.isNotEmpty()) sb.append(
             "En el coche también ${if (passengers.size > 1) "van" else "va"} ${Passengers.joined(passengers)} de acompañante: puede que quien te hable ahora no sea el conductor, " +
                 "así que no des por hecho quién es ni su género, e incluye al acompañante en la charla cuando venga a cuento. ")
+        sb.append(IMAGE_RULE)
         if (trip.isNotBlank()) sb.append("Contexto del viaje, por si viene a cuento: $trip. ")
         sb.append("Son las %02d:%02d.\n\n".format(now.hour, now.minute))
         if (!answering.isNullOrBlank()) sb.append(
@@ -76,6 +77,23 @@ object ChatBrain {
             (if (who != null) "Va dirigida a $who, que viaja de acompañante: empieza por su nombre y no des por hecho su género. " else "Va dirigida al conductor${driver?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""}. ") +
             "No des datos ni cifras, no inventes nada del coche ni del viaje, nada de consejos de seguridad, sin emojis ni comillas. Contexto: $context." +
             (if (avoid.isEmpty()) "" else " No repitas estas ideas: " + avoid.joinToString(" / ") { it.take(90) } + ".") + " Frase:"
+
+    /**
+     * 1.0.116: con la respuesta, el artículo de la Wikipedia de lo que se habla, para enseñar su foto (como en
+     * Turismo). Va entre llaves al principio: la limpieza del texto respeta las llaves y no se lee en voz alta.
+     */
+    private const val IMAGE_RULE =
+        "Empieza siempre tu respuesta con el título exacto del artículo de la Wikipedia en español de la cosa concreta y conocida de la que se está hablando " +
+            "(una ciudad, un país, un sitio, un modelo de coche, una película, una serie, un grupo o una canción famosa, un plato, un animal…) entre llaves dobles, " +
+            "por ejemplo {{Renault Clio}} o {{Roma}}, y luego tu frase. Si no hay nada así, o es una persona que no es famosa, escribe {{}}. Lo de las llaves no se lee en voz alta. "
+
+    /** «{{Renault Clio}} Ah, el Clio…» → («Ah, el Clio…», «Renault Clio»). Sin etiqueta o vacía, sin tema. */
+    fun splitImage(text: String): Pair<String, String?> {
+        val m = Regex("""\{\{([^{}]*)\}\}""").find(text)
+        val topic = m?.groupValues?.get(1)?.trim()?.trim('«', '»', '"', '\'', ' ')?.takeIf { it.length in 2..80 && !it.equals("ninguno", true) && it != "-" }
+        val rest = text.replace(Regex("""\{\{[^{}]*\}\}"""), " ").replace(Regex("""\s+"""), " ").trim()
+        return rest to topic
+    }
 
     /** Lo que devuelve Gemini a veces lleva el «Athoox:» delante o comillas: fuera. */
     fun tidy(text: String): String = text.trim()

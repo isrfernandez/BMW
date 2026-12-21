@@ -1514,8 +1514,11 @@ object VoiceAssistant {
                         _state.update { it.copy(thinking = true) }
                     }
                 }
-                val answer = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel, CHAT_WAIT_MS) }.getOrNull() }
-                    ?.let(ChatBrain::tidy)?.takeIf { it.isNotBlank() }
+                val raw = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel, CHAT_WAIT_MS) }.getOrNull() }
+                    ?.let(ChatBrain::splitImage)
+                val answer = raw?.first?.let(ChatBrain::tidy)?.takeIf { it.isNotBlank() }
+                // La foto de lo que se habla, mientras contesta (como la ventanita de Turismo).
+                raw?.second?.takeIf { answer != null }?.let { showTopic(it, seq, mine) }
                 filler.cancel()
                 logState("charla con Gemini: " + if (answer != null) "en ${System.currentTimeMillis() - started} ms" else "sin respuesta (${WebAnswer.chatError ?: "?"})")
                 // Si está diciendo algo (el «mmm» o un radar), la respuesta espera: antes se tiraba.
@@ -1543,6 +1546,17 @@ object VoiceAssistant {
     }
 
     private var thinkingId = 0
+
+    /** Ventanita con la foto de la Wikipedia de [name], si la hay y nadie la ha mandado callar entretanto. */
+    private fun showTopic(name: String, seq: Int, mine: Int) = scope.launch {
+        val w = withContext(Dispatchers.IO) { com.cockpitf30.nav.Wiki.topic(name) }
+        logState("charla: foto de «$name» " + if (w != null) "(${w.title})" else "no encontrada")
+        if (w == null || seq != hushSeq || mine != thinkingId) return@launch
+        com.cockpitf30.nav.RouteAlerts.show(com.cockpitf30.nav.RouteAlert(
+            id = "chat:" + w.title, category = com.cockpitf30.nav.AlertCategory.TOURISM, title = w.title, subtitle = "De lo que estamos hablando",
+            speech = "", text = com.cockpitf30.nav.Wiki.firstSentences(w.extract, 220), image = w.image, label = "Charla",
+        ))
+    }
     private const val THINK_FILLER_MS = 1_600L
     private const val CHAT_WAIT_MS = 9_000L
     private fun idle() = _state.value.phase.let { it == AssistantPhase.WAITING || it == AssistantPhase.NO_MODEL }

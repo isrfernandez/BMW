@@ -32,6 +32,8 @@ data class RouteAlert(
     val image: ByteArray? = null,
     val at: Long = System.currentTimeMillis(),
     val poi: Poi? = null,
+    /** Etiqueta de la ventanita en vez del tipo de aviso («Charla»). */
+    val label: String? = null,
 )
 
 /** Gasolinera vista desde el coche. */
