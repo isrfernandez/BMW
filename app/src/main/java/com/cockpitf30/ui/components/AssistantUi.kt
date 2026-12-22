@@ -181,6 +181,20 @@ fun AssistantCardBody() {
 }
 
 /**
+ * 1.0.119: lo que cabe en la burbuja (tres líneas). Una respuesta corta, entera; una larga (turismo, la charla,
+ * una pregunta con sus opciones) sigue a la voz desde la frase que está diciendo, con «…» delante, en vez de
+ * cortarse al final y no verse nunca la pregunta.
+ */
+internal fun subtitle(reply: String, from: Int): String {
+    if (reply.length <= SUBTITLE_FITS || from <= 0 || from >= reply.length) return reply
+    val rest = reply.substring(from).trim()
+    return if (rest.isEmpty()) reply else "… $rest"
+}
+
+/** Lo que cabe en tres líneas de la burbuja, más o menos. */
+internal const val SUBTITLE_FITS = 150
+
+/**
  * Burbuja que aparece abajo, en cualquier pantalla, mientras el asistente escucha o responde:
  * así se ve qué ha entendido aunque no se esté en el Inicio.
  */
@@ -205,14 +219,14 @@ fun BoxScope.AssistantOverlay() {
                 val heard = s.heard
                 val showReply = (lingering || s.speaking) && heard.isNullOrBlank()
                 if (s.phase == AssistantPhase.LISTENING && showReply) {
-                    Text(s.reply.orEmpty(), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle(s.reply.orEmpty(), s.readFrom), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(if (s.paused) "En pausa · di «sigue» para continuar" else "Puedes seguir sin decir «Hola Athoox»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else if (s.phase == AssistantPhase.LISTENING) {
                     Text(if (heard.isNullOrBlank()) (if (s.paused) "En pausa · di «sigue» para continuar" else if (s.followUp) "Sigo escuchando…" else "Te escucho…") else "«$heard»", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else {
                     if (!heard.isNullOrBlank()) Text("«$heard»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (s.pondering) "Pensando…" else s.reply.orEmpty(), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(if (s.pondering) "Pensando…" else subtitle(s.reply.orEmpty(), if (s.speaking) s.readFrom else 0), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

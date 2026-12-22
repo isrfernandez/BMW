@@ -149,6 +149,23 @@ object FoodLodging {
     /** «Reintentar» de la pantalla. */
     fun retry(pos: GeoPoint) { lastTry = 0; maybeFetch(null, pos, force = true) }
 
+    /** Clave para saber si dos sitios se llaman igual (sin mayúsculas, tildes ni «restaurante»). */
+    fun sameName(name: String): String = com.cockpitf30.assistant.VoiceCommands.normalize(name)
+        .replace(Regex("^(?:restaurante|bar|cafeteria|cafe|hotel|hostal|hostel|pension|camping) "), "").trim()
+
+    /**
+     * Quita los repetidos: mismo nombre a menos de [within] metros (OSM tiene a veces el mismo sitio como
+     * punto y como edificio). Las sucursales de una cadena, lejos una de otra, se quedan.
+     */
+    fun <T> nearDistinct(items: List<T>, name: (T) -> String, point: (T) -> GeoPoint, within: Double = 400.0): List<T> {
+        val kept = ArrayList<T>()
+        for (it in items) {
+            val k = sameName(name(it))
+            if (kept.none { o -> sameName(name(o)) == k && RouteTracker.distance(point(o), point(it)) < within }) kept += it
+        }
+        return kept
+    }
+
     fun views(pos: GeoPoint, bearing: Float, list: List<Stay> = _state.value.stays): List<StayView> =
         list.map { StayView(it, RouteTracker.distance(pos, it.point), RoutePois.relative(RouteTracker.bearingBetween(pos, it.point), bearing)) }
             .sortedBy { it.meters }
@@ -401,7 +418,8 @@ object FoodLodging {
                 else -> "No veo $what por aquí cerca." to null
             }
         }
-        val list = near.filter { it.stay.kind in kinds }
+        // 1.0.119: sin repetir nombre (cadenas como VIPS, o el mismo sitio como punto y como edificio en OSM).
+        val list = near.filter { it.stay.kind in kinds }.distinctBy { sameName(it.stay.name) }
         if (list.isEmpty()) return "No veo $what por aquí cerca." to null
         val ahead = list.filter { abs(it.relBearing) < 60 }
         val pick = (if (ahead.size >= 2) ahead else list).take(3)

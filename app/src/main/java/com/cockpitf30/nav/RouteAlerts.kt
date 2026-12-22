@@ -422,7 +422,7 @@ object RouteAlerts {
                 else -> "Ahora mismo descargo los puntos de interés de la zona. Pregúntame en un minuto."
             }
         }
-        return nearbyText(near)
+        return nearbyText(FoodLodging.nearDistinct(near, { it.poi.name ?: it.poi.what }, { it.poi.point }))
     }
 
     /**
@@ -437,7 +437,7 @@ object RouteAlerts {
         val near = if (pos == null) s.near else s.pois.map {
             PoiView(it, RouteTracker.distance(pos, it.point), RoutePois.relative(RouteTracker.bearingBetween(pos, it.point), bearing))
         }.sortedBy { it.meters }
-        val sights = near.filter { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" }
+        val sights = FoodLodging.nearDistinct(near.filter { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" }, { it.poi.name ?: it.poi.what }, { it.poi.point })
         val v = sights.firstOrNull() ?: return nearby(scope).let { if (s.pois.isEmpty()) it else "No veo sitios turísticos cerca. $it" }
         val others = sights.drop(1).take(2).mapNotNull { it.poi.name }
         val also = if (others.isEmpty()) "" else " Cerca también: ${join(others)}."

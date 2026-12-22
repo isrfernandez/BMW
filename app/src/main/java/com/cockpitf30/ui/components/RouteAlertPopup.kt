@@ -86,7 +86,7 @@ fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier) {
         a.image?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() }
     }
     Column(
-        modifier.width(440.dp).glassPanel(16.dp, tint = accent, smoke = 0.82f).padding(14.dp),
+        modifier.width(440.dp).glassPanel(16.dp, tint = accent, smoke = 0.96f).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (image != null) {
@@ -102,7 +102,9 @@ fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier) {
         FitText(a.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
         Text(a.subtitle, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         a.text?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = Cockpit.Text, maxLines = if (image != null) 4 else 6, overflow = TextOverflow.Ellipsis)
+            // 1.0.119: frases enteras que quepan (antes el resumen de Wikipedia se cortaba a media frase con «…»).
+            val fits = remember(it, image != null) { com.cockpitf30.nav.Wiki.firstSentences(it, if (image != null) 170 else 260) }
+            Text(fits, style = MaterialTheme.typography.bodyMedium, color = Cockpit.Text, maxLines = if (image != null) 5 else 7, overflow = TextOverflow.Ellipsis)
         }
     }
 }

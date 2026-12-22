@@ -116,6 +116,8 @@ data class AssistantState(
     val paused: Boolean = false,
     /** Te ha oído y está pensando la respuesta (Gemini): el panel sigue a la vista y la radio, baja. */
     val thinking: Boolean = false,
+    /** 1.0.119: dónde empieza la frase que está diciendo, para que el subtítulo la siga y no se corte. */
+    val readFrom: Int = 0,
 )
 
 /**
@@ -1821,7 +1823,7 @@ object VoiceAssistant {
                 }
                 val pending = conversation.pending
                 conversation.record(null, null, text, System.currentTimeMillis())
-                say(if (back != null) "${pickLine(Talk.CUT_IN)} $text" else text, plain = true)
+                ownSay(if (back != null) "${pickLine(Talk.CUT_IN)} $text" else text, plain = true)
                 urgentReplyId = replyId
                 onSaid?.invoke()
                 if (back != null) {
@@ -1847,7 +1849,7 @@ object VoiceAssistant {
                     val kind = Talk.resumeKind(Quiz.playing, popup?.label, popup?.category?.name, Talk.asks(reply) && pending != null)
                     noteCut("aviso urgente: «${text.take(40)}»")
                     conversation.record(null, null, text, System.currentTimeMillis())
-                    say(if (wasUrgent) text else "${pickLine(Talk.CUT_IN)} $text", plain = true)
+                    ownSay(if (wasUrgent) text else "${pickLine(Talk.CUT_IN)} $text", plain = true)
                     urgentReplyId = replyId
                     if (rest != null) {
                         val again = if (kind == Talk.Resume.QUESTION) Talk.lastQuestion(reply)?.takeIf { it !in rest } else null
@@ -1869,7 +1871,7 @@ object VoiceAssistant {
             // Aviso largo (un sitio turístico): por entregas, y escucha el «sí» para seguir.
             val (part, more) = if (important) text to false else instalment(text, System.currentTimeMillis())
             conversation.record(null, null, part, System.currentTimeMillis())
-            say(part, listenAfter = if (more) maxOf(followMs(), ASKED_MS) else 0L)
+            ownSay(part, listenAfter = if (more) maxOf(followMs(), ASKED_MS) else 0L)
             onSaid?.invoke()
         }
     }
@@ -1920,7 +1922,7 @@ object VoiceAssistant {
             conversation.ask(Pending.Reply, now)
             conversation.record(null, null, question, now)
             logState("demo: copiloto «${question.take(40)}»")
-            say(question)
+            ownSay(question)
         }
     }
 
@@ -1933,6 +1935,8 @@ object VoiceAssistant {
             conversation.ask(null, now)
             conversation.record(heard, Command.Chat("chat.answer"), reply, now)
             logState("demo: «$heard»")
+            // En la burbuja, lo que «has contestado» encima de su réplica, como en una charla de verdad.
+            _state.update { it.copy(heard = heard) }
             say(reply)
             showTopic(topic, hushSeq, thinkingId)
         }
@@ -2062,7 +2066,7 @@ object VoiceAssistant {
             if (seq != hushSeq || replyId != afterId) return@launch
             if (pending != null) conversation.ask(pending, System.currentTimeMillis())
             popup?.takeIf { it.category != com.cockpitf30.nav.AlertCategory.SAFETY }?.let { com.cockpitf30.nav.RouteAlerts.show(it.copy(at = System.currentTimeMillis())) }
-            say(text, listenAfter = listenAfter)
+            ownSay(text, listenAfter = listenAfter)
         }
     }
     private const val RESUME_GAP_MS = 500L
@@ -2426,7 +2430,8 @@ object VoiceAssistant {
             return r
         }
         if (pos == null) return reply().first
-        val far = before.center?.let { com.cockpitf30.nav.RouteTracker.distance(it, pos) > 2500 } ?: true
+        // En la demo se recorre Madrid en un rato: con lo ya descargado basta (si no, contestaba tarde, ya en otra escena).
+        val far = (before.center?.let { com.cockpitf30.nav.RouteTracker.distance(it, pos) > 2500 } ?: true) && !(demoHold && before.stays.isNotEmpty())
         if (before.stays.isNotEmpty() && !far) return reply().first
         // 1.0.118: con datos de otra zona ya no se dice lo viejo y luego lo nuevo (salía dos veces el mismo
         // restaurante): se dice una sola vez, con lo recién descargado (o lo de antes si no llega).
@@ -2872,7 +2877,7 @@ object VoiceAssistant {
         repeatAsked = false
         conversation.record(null, null, text, now)
         saveRecent()
-        say(text, listenAfter = if (question && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
+        ownSay(text, listenAfter = if (question && st.assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
     }
 
     private fun copilotSay(text: String, pending: Pending?) {
@@ -2881,7 +2886,7 @@ object VoiceAssistant {
         conversation.ask(pending, now)
         conversation.record(null, null, text, now)
         saveRecent()
-        say(text, listenAfter = if (pending != null && settings().assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
+        ownSay(text, listenAfter = if (pending != null && settings().assistantFollowUp) followMs() + COPILOT_EXTRA_MS else 0L)
     }
 
     /**
@@ -3120,7 +3125,7 @@ object VoiceAssistant {
                     ttsLastError = null
                     gapSince = if (utteranceId?.startsWith("$replyId#gap") == true) System.currentTimeMillis() else 0L
                     if (chunkIndex(utteranceId) == 0) markSpeechStarted()
-                    chunkIndex(utteranceId)?.let { i -> speechOffsets.getOrNull(i)?.let { spokenPos = maxOf(spokenPos, it) } }
+                    chunkIndex(utteranceId)?.let { i -> speechOffsets.getOrNull(i)?.let { spokenPos = maxOf(spokenPos, it); showFrom(utteranceId, it) } }
                 }
                 // Palabra que está diciendo: para saber dónde seguir tras «pausa» y no confundir su voz con una orden.
                 override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
@@ -3487,6 +3492,12 @@ object VoiceAssistant {
     /** Lo último que dijo (para no tomar su eco por una orden). */
     private var lastSaid = ""
 
+    /** Lo que dice por su cuenta (avisos, copiloto): sin tu última frase encima en la burbuja, que ya no viene a cuento. */
+    private fun ownSay(phrase: String, listenAfter: Long = 0L, plain: Boolean = false) {
+        _state.update { it.copy(heard = null) }
+        say(phrase, listenAfter, plain)
+    }
+
     /** [plain]: sin el aviso de que ha cambiado la voz (radares, el «mmm» mientras piensa). */
     private fun say(phrase: String, listenAfter: Long = 0L, plain: Boolean = false) {
         replyPlain = plain || Quiz.playing
@@ -3503,7 +3514,7 @@ object VoiceAssistant {
         listenAfterReply = listenAfter
         spokenPos = 0
         replyId = REPLY_ID + (++replySeq)
-        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false) }
+        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false, readFrom = 0) }
         SpeechPulse.speaking(true)
         unmuteJob?.cancel()
         stopSpeaking(newSpeech = true)
@@ -3679,6 +3690,7 @@ object VoiceAssistant {
                 if (cloudReply == rid) voiceWatch.goodSpoken()
                 // Mientras suena este trozo, todo él cuenta como «ya dicho» (para no tomar su eco por una orden).
                 spokenPos = speechOffsets.getOrNull(i + 1) ?: (_state.value.reply?.length ?: 0)
+                speechOffsets.getOrNull(i)?.let { off -> if (replyId == rid) _state.update { it.copy(readFrom = off) } }
                 val tr = track
                 val out = gained(pcm.samples)
                 // Lo que va a sonar, antes de escribirlo (write espera a que haya hueco en la pista).
@@ -3915,6 +3927,12 @@ object VoiceAssistant {
     }
 
     /** Lo que falta por decir desde el principio de la frase (o trozo entre comas) en curso; null si nada. */
+    /** El subtítulo pasa a la frase [offset] (solo si es de la respuesta en curso). */
+    private fun showFrom(utteranceId: String?, offset: Int) {
+        if (utteranceId?.startsWith(replyId + "#") != true) return
+        _state.update { if (it.readFrom == offset) it else it.copy(readFrom = offset) }
+    }
+
     private fun remainingText(reply: String, pos: Int): String? {
         if (reply.isBlank()) return null
         if (pos <= 0) return reply

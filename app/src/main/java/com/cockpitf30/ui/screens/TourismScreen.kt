@@ -232,10 +232,12 @@ private fun buildItems(
     val perPoint = if (tab == TourTab.SEE) 1000.0 else 400.0
     // En los sitios la popularidad (nº de Wikipedias) se aplana: de 40 en adelante cuenta igual.
     fun points(i: TourItem) = if (tab == TourTab.SEE) minOf(i.popularity, 40) / 4 else i.popularity
+    // Sin repetidos: el mismo sitio dos veces en OpenStreetMap (punto y edificio) salía dos veces.
+    val unique = FoodLodging.nearDistinct(list.sortedBy { it.meters }, { it.name }, { GeoPoint(it.lat, it.lon) })
     return when (sort) {
-        TourSort.NEAR -> list.sortedBy { it.meters }
-        TourSort.POPULAR -> list.sortedWith(compareByDescending<TourItem> { it.popularity }.thenBy { it.meters })
-        TourSort.BEST -> list.sortedBy { FoodLodging.rank(it.meters, points(it), perPoint) }
+        TourSort.NEAR -> unique.sortedBy { it.meters }
+        TourSort.POPULAR -> unique.sortedWith(compareByDescending<TourItem> { it.popularity }.thenBy { it.meters })
+        TourSort.BEST -> unique.sortedBy { FoodLodging.rank(it.meters, points(it), perPoint) }
     }.take(60)
 }
 
