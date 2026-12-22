@@ -416,7 +416,7 @@ object RouteAlerts {
             if (!s.loading) RoutePois.requestRefresh()
             return when {
                 pos == null -> "No sé dónde estamos: la radio aún no tiene posición GPS."
-                s.loading -> "Estoy descargando los puntos de interés de la zona. Pregúntame en un momento."
+                s.loading -> "Estoy descargando los puntos de interés de la zona. Pregúntame en un rato."
                 s.error != null -> "No he podido descargar los puntos de interés (${s.error}). Lo vuelvo a intentar ahora; pregúntame en un minuto."
                 s.updatedAt > 0 -> "En el mapa no aparece nada por aquí. Lo vuelvo a mirar ahora."
                 else -> "Ahora mismo descargo los puntos de interés de la zona. Pregúntame en un minuto."
@@ -455,7 +455,7 @@ object RouteAlerts {
             val w = Wiki.load(v.poi)
             withContext(Dispatchers.Main) { later(tell(w)) }
         }
-        return "Miro qué hay de ${v.poi.name ?: v.poi.what.lowercase()}, un momento."
+        return "Miro qué hay de ${v.poi.name ?: v.poi.what.lowercase()}, un segundo."
     }
 
     /** «Háblame de eso»: más texto del último sitio turístico. */

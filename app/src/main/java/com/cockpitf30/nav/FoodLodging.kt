@@ -396,7 +396,7 @@ object FoodLodging {
         if (st.stays.isEmpty() || near.isEmpty()) {
             return when {
                 !havePos -> "No sé dónde estamos: la radio aún no tiene posición GPS." to null
-                st.loading || st.updatedAt == 0L -> "Estoy buscando $what por la zona. Pregúntame en un momento." to null
+                st.loading || st.updatedAt == 0L -> "Estoy buscando $what por la zona. Pregúntame en un rato." to null
                 st.error != null -> "No he podido buscar $what (${st.error}). Lo vuelvo a intentar; pregúntame en un minuto." to null
                 else -> "No veo $what por aquí cerca." to null
             }

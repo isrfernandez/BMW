@@ -128,6 +128,9 @@ fun TourismScreen() {
         buildItems(tab, sort, pos, route.bearing, pois.pois, stays.stays)
     }
     LaunchedEffect(tab) { selected = null }
+    // Modo demo (1.0.118): abre varios sitios de cada pestaña, con su foto, horario y web.
+    val demoPick = com.cockpitf30.ui.components.DemoTour.tourPick
+    LaunchedEffect(demoPick, tab, items.size) { demoPick?.let { p -> items.getOrNull(p)?.let { selected = it } } }
 
     TriangleBackground(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {

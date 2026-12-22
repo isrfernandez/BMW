@@ -116,6 +116,15 @@ object DemoTour {
     const val ASK_EAT = "¿dónde puedo comer por aquí?"
     const val ASK_WEATHER = "¿qué tiempo hace?"
     const val ASK_QUIZ = "vamos a jugar"
+    const val ASK_SLEEP = "¿dónde puedo dormir esta noche?"
+    const val ASK_NEARBY = "¿qué hay por aquí?"
+    /** El acompañante de la demo (nombre que vale para cualquiera). */
+    const val PASSENGER = "Álex"
+    const val ASK_PASSENGER = "me acompaña $PASSENGER"
+    const val ASK_PASSENGER_BYE = "$PASSENGER se baja aquí"
+
+    /** Destino de la demo: el final del recorrido, para enseñar la ruta con destino. */
+    val PLAZA_CASTILLA = Place("Plaza de Castilla", "Madrid", "España", 40.4669, -3.6889)
 
     /** La charla de la demo: la pregunta del copiloto, lo que «contestas», su réplica y la foto. */
     const val CHAT_QUESTION = "Por cierto, ¿cuál fue tu primer coche? Los primeros nunca se olvidan."
@@ -126,8 +135,8 @@ object DemoTour {
     /** El tiempo de la demo: el del recorrido de ejemplo, en Madrid. */
     val MADRID = Place("Madrid", "Comunidad de Madrid", "España", 40.4168, -3.7038)
 
-    /** Duración máxima de toda la demo (1.0.117: de 4 a 5 minutos, con la charla, la seguridad y el juego). */
-    const val MAX_SECONDS = 300
+    /** Duración máxima de toda la demo (1.0.118: 6 minutos, para que se vea todo lo que hace). */
+    const val MAX_SECONDS = 360
 
     val steps: List<Step> = listOf(
         Step(Screen.HOME, "Inicio · vista Athoox", "Demo por Madrid: de Atocha por el Prado y la Castellana hasta Plaza de Castilla. Con tu estilo y tu vídeo; el cuadro tiene tres vistas: Athoox, coche y mapa.", 6, clusterPage = -1),
@@ -147,7 +156,15 @@ object DemoTour {
             delay(900)
             VoiceAssistant.demoChatAnswer(CHAT_ANSWER, CHAT_REPLY, CHAT_TOPIC)
             speaks(); delay(4500)
-            caption("Con acompañantes, también les da conversación por su nombre. Mientras piensa, «Pensando…»; si falla la voz de Google, lo dice.")
+            caption("Mientras piensa sale «Pensando…»; si se queda sin la voz de Google, lo dice con humor y vuelve a avisar cuando la recupera.")
+        },
+        Step(Screen.HOME, "Acompañantes · se sube", "«Me acompaña $PASSENGER»: le saluda por su nombre y desde entonces reparte la conversación entre los dos.", 18, clusterPage = -1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_PASSENGER)
+            speaks(); quiet()
+            caption("Su turno: curiosidades, adivinanzas o un recado para $PASSENGER. Al conductor se le sigue hablando igual.")
+            delay(500)
+            VoiceAssistant.demoPassengerTalk()
         },
         Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: cobre, cobre rosado y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
@@ -175,11 +192,15 @@ object DemoTour {
             delay(2500)
             navigator?.invoke(Screen.FUEL)
         },
-        Step(Screen.HOME, "Comer y dormir", "«¿Dónde puedo comer por aquí?»: busca restaurantes cerca, te dice el mejor y pregunta «¿te llevo?».", 11, clusterPage = 1) {
+        Step(Screen.HOME, "Dónde comer", "«¿Dónde puedo comer por aquí?»: busca restaurantes cerca, te dice el mejor con su foto y pregunta «¿te llevo?».", 11, clusterPage = 1) {
             delay(400)
             VoiceAssistant.demoAsk(ASK_EAT)
             delay(5000)
             caption("En ruta avisa solo: restaurantes a la hora de comer o cenar, y hoteles o campings de noche.")
+        },
+        Step(Screen.HOME, "Dónde dormir", "«¿Dónde puedo dormir esta noche?»: hoteles, hostales y campings cerca de la ruta, el mejor con «¿te llevo?».", 11, clusterPage = 1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_SLEEP)
         },
         Step(Screen.TRIP, "Viaje", "Ordenador de a bordo: viaje actual y anteriores, consumo, distancia y tiempo.", 8) {
             delay(3000)
@@ -199,6 +220,10 @@ object DemoTour {
             delay(4500)
             caption("Barlovento es el lado por donde entra el viento; sotavento, el contrario. De través fuerte, avisa de las rachas.")
         },
+        Step(Screen.ROUTE, "Ruta a Plaza de Castilla", "Con destino: la llegada, el tiempo que te espera por el camino y los radares de la ruta.", 10) {
+            delay(5000)
+            caption("Sin destino mira 10, 25 y 50 km por delante: radares, peligros, áreas de descanso y turismo.")
+        },
         Step(Screen.ROUTE, "Ruta · la seguridad manda", "Lo que hay por delante: radares, peligros, áreas de descanso y turismo a 10, 25 y 50 km.", 16) {
             delay(1500)
             caption("Al pasar cerca de algo que merece la pena (el Prado, Cibeles…), aviso con foto y explicación por voz.")
@@ -208,31 +233,49 @@ object DemoTour {
             caption("Un peligro no espera: corta lo turístico («Un segundo…»), avisa y luego dice «Retomo la información turística».")
             RouteAlerts.safetyTest()
         },
-        Step(Screen.TOURISM, "Turismo", "Qué ver en Madrid, ordenado por recomendados, cercanía o popularidad, con foto, horario y web.", 12) {
+        Step(Screen.HOME, "¿Qué hay por aquí?", "«¿Qué hay por aquí?»: los sitios de interés cercanos, y en la ventanita el más próximo con su foto.", 12, clusterPage = 1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_NEARBY)
+        },
+        Step(Screen.TOURISM, "Turismo", "Qué ver en Madrid, ordenado por recomendados, cercanía o popularidad, con foto, horario y web.", 21) {
             val texts = listOf(
-                "Para ver: museos, monumentos y parques cerca de la ruta, con su resumen de Wikipedia.",
+                "Para ver: museos, monumentos y parques cerca de la ruta, con su foto y su resumen de Wikipedia.",
                 "Comer: restaurantes, bares y cafeterías con horario, teléfono y tipo de cocina.",
                 "Dormir: hoteles, hostales y campings; con «¿te llevo?» abre la ruta en Google Maps.",
             )
-            for (tab in 0..2) {
-                tourTab = tab
-                caption(texts[tab])
-                delay(4000)
-            }
+            try {
+                for (tab in 0..2) {
+                    tourTab = tab
+                    caption(texts[tab])
+                    for (pick in 0..2) { delay(300); tourPick = pick; delay(1_950) }
+                }
+            } finally { tourPick = null }
         },
         Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 6),
         Step(Screen.PHONE, "Teléfono", "Agenda y llamadas; también por voz: «Athoox, llama a…».", 4),
-        Step(Screen.QUIZ, "Juego de preguntas", "«Vamos a jugar»: más de 600 preguntas por turnos, con marcador y logro final. Se contesta de viva voz.", 22) {
+        Step(Screen.QUIZ, "Juego de preguntas", "«Vamos a jugar»: más de 600 preguntas por turnos entre tú y $PASSENGER, con marcador y logro final.", 32) {
             delay(300)
             VoiceAssistant.demoAsk(ASK_QUIZ)
-            speaks(); quiet(30_000L)
+            speaks()
+            // En la demo, una pregunta por cabeza: así se llega al marcador y al logro.
+            VoiceAssistant.demoQuizShort()
+            caption("Tu turno con el coche en marcha: la pregunta no sale en pantalla (ojos en la carretera), se contesta de viva voz.")
+            quiet(30_000L)
             val g = com.cockpitf30.assistant.Quiz.game.value ?: return@Step
             val said = listOf("uno", "dos", "tres")[g.right.coerceIn(0, 2)]
-            caption("Tú: «La $said». Acierto, punto al marcador y la siguiente; el acompañante también puede tocarla.")
+            caption("Tú: «La $said». ¡Correcto! Turno de $PASSENGER: su pregunta sí sale en pantalla, y la puede tocar.")
             delay(600)
             VoiceAssistant.demoAsk(said)
-            speaks(); delay(3_500)
-            VoiceAssistant.quizEnd()
+            speaks(); quiet(30_000L)
+            val g2 = com.cockpitf30.assistant.Quiz.game.value?.takeIf { !it.over } ?: return@Step
+            delay(1_500)
+            // $PASSENGER toca una respuesta que no es: gana el conductor y sale su logro.
+            VoiceAssistant.quizTap(g2.asked, (g2.right + 1) % 3)
+            caption("Final: gráfico de aciertos por jugador y el logro de quien gana.")
+        },
+        Step(Screen.HOME, "Acompañantes · se baja", "«$PASSENGER se baja aquí»: se despide; si no lo dices, al acabar el viaje se olvida solo.", 8, clusterPage = -1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_PASSENGER_BYE)
         },
         Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 5),
         Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 5),
@@ -293,6 +336,10 @@ object DemoTour {
     var tourTab by mutableStateOf<Int?>(null)
         private set
 
+    /** Sitio de la lista de Turismo que abre la demo (0, 1, 2…; null = el primero). */
+    var tourPick by mutableStateOf<Int?>(null)
+        private set
+
     /** Fila de Ajustes que está enseñando su cambio (−1 ninguna); la mueve la pantalla de Ajustes. */
     var settingsFlip by mutableIntStateOf(-1)
 
@@ -326,6 +373,8 @@ object DemoTour {
     private var saved: Saved? = null
     /** La partida del juego que hubiera a medias: la demo juega la suya y luego la devuelve. */
     private var savedQuiz: com.cockpitf30.assistant.QuizGame? = null
+    /** El destino de «Radares y rutas» que hubiera: la demo pone el suyo y luego lo devuelve. */
+    private var savedDestination: Place? = null
 
     private data class Saved(val source: SourceMode)
 
@@ -348,6 +397,9 @@ object DemoTour {
         // Durante la demo el asistente no escucha: solo se para al final o con «Detener».
         VoiceAssistant.setDemoHold(true)
         savedQuiz = com.cockpitf30.assistant.Quiz.game.value?.copy(paused = true)
+        VoiceAssistant.demoPassengersStart()
+        savedDestination = com.cockpitf30.weather.RouteWeather.state.value.destination
+        scope.launch { runCatching { com.cockpitf30.weather.RouteWeather.setDestination(app, PLAZA_CASTILLA) } }
         com.cockpitf30.assistant.Quiz.game.value = null
         if (settings.sourceMode != SourceMode.DEMO) {
             settings.sourceMode = SourceMode.DEMO
@@ -464,6 +516,11 @@ object DemoTour {
         RouteAlerts.demoScripted = false
         com.cockpitf30.assistant.Quiz.game.value = savedQuiz
         savedQuiz = null
+        VoiceAssistant.demoPassengersEnd()
+        tourPick = null
+        val dest = savedDestination
+        savedDestination = null
+        scope.launch { runCatching { com.cockpitf30.weather.RouteWeather.setDestination(app, dest) } }
         TripComputer.dismissSummary()
         RouteAlerts.hide()
         DragTimes.demo = false

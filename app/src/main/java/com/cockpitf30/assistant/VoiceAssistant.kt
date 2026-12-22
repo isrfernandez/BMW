@@ -1938,6 +1938,40 @@ object VoiceAssistant {
         }
     }
 
+    /** Demo (1.0.118): se guardan los acompañantes de verdad y se empieza sin nadie; al acabar, vuelven. */
+    private var demoPassengerBackup: Passengers.Session? = null
+    fun demoPassengersStart() {
+        if (!::app.isInitialized) return
+        demoPassengerBackup = passengerSession()
+        savePassengers(Passengers.Session())
+        passengerTurn = false
+    }
+    fun demoPassengersEnd() {
+        if (!::app.isInitialized) return
+        savePassengers(demoPassengerBackup ?: Passengers.Session())
+        demoPassengerBackup = null
+    }
+
+    /** Demo: el copiloto le habla al acompañante (curiosidad, recado, adivinanza…), como en ruta. */
+    fun demoPassengerTalk() {
+        if (!::app.isInitialized) return
+        scope.launch {
+            demoVoice()
+            val now = System.currentTimeMillis()
+            val who = passengers(now).firstOrNull() ?: return@launch
+            val l = Passengers.line(who, copilotSnapshot(now), humor(), "talk")
+            passengerKind = l.kind
+            logState("demo: al acompañante «${l.text.take(40)}»")
+            // En la demo nadie contesta: sin pregunta pendiente.
+            copilotSay(l.text, null)
+        }
+    }
+
+    /** Demo: la partida corta (una pregunta por jugador) para llegar al marcador y al logro final. */
+    fun demoQuizShort() {
+        Quiz.game.value?.takeIf { !it.over }?.let { g -> Quiz.game.value = g.copy(total = minOf(g.total, maxOf(g.players.size, g.asked))) }
+    }
+
     private suspend fun demoVoice() {
         if (ttsReady) return
         initTts()
@@ -2215,7 +2249,7 @@ object VoiceAssistant {
         Command.WhoIsCapi -> whoIsCapi()
         is Command.UserPrefs -> userPrefs(c.name)
         is Command.Parking -> parking(c.send)
-        Command.SetHome -> if (com.cockpitf30.nav.HomeArrival.setHere(app)) "Hecho, aquí es casa. Cuando volvamos te lo diré." else "Aún no tengo buena señal de GPS. Prueba en un momento."
+        Command.SetHome -> if (com.cockpitf30.nav.HomeArrival.setHere(app)) "Hecho, aquí es casa. Cuando volvamos te lo diré." else "Aún no tengo buena señal de GPS. Prueba en un rato."
         is Command.Passenger -> {
             val before = passengers()
             val fresh = c.names.filter { n -> before.none { VoiceCommands.normalize(it) == VoiceCommands.normalize(n) } }
@@ -2394,16 +2428,18 @@ object VoiceAssistant {
         if (pos == null) return reply().first
         val far = before.center?.let { com.cockpitf30.nav.RouteTracker.distance(it, pos) > 2500 } ?: true
         if (before.stays.isNotEmpty() && !far) return reply().first
+        // 1.0.118: con datos de otra zona ya no se dice lo viejo y luego lo nuevo (salía dos veces el mismo
+        // restaurante): se dice una sola vez, con lo recién descargado (o lo de antes si no llega).
         fl.maybeFetch(null, pos, force = true)
         val seq = hushSeq
         scope.launch {
-            val done = kotlinx.coroutines.withTimeoutOrNull(60_000) {
+            val done = kotlinx.coroutines.withTimeoutOrNull(if (before.stays.isNotEmpty()) 12_000L else 60_000L) {
                 fl.state.first { it.updatedAt > before.updatedAt || (!it.loading && it.error != null) }
             }
-            if (done != null) sayLater(reply().first, seq)
+            if (done != null || before.stays.isNotEmpty()) sayLater(reply().first, seq)
         }
-        return if (before.stays.isNotEmpty()) reply().first.substringBefore(" ¿Te llevo") + " Lo actualizo, un momento."
-        else "Miro qué hay por aquí, un momento."
+        // Sin «un momento»: es una orden de espera y su eco la pararía.
+        return "Miro qué hay por aquí, un segundo."
     }
 
     /**
@@ -2972,7 +3008,7 @@ object VoiceAssistant {
     /** Aviso de consulta externa: «Se lo pregunto a Gemini: …». %1$s = a quién, %2$s = la pregunta. */
     private val ASKING = listOf("Se lo pregunto a %1\$s: %2\$s.", "Consulto a %1\$s: %2\$s.", "Le pregunto a %1\$s: %2\$s.")
     private val WILL_TELL = listOf("Te aviso en cuanto lo tenga.", "Te lo cuento en cuanto conteste.", "En unos segundos te digo.")
-    private val STILL = listOf("Sigue buscando, un momento.", "Está tardando un poco, sigo esperando.", "Todavía nada, dame un segundo más.")
+    private val STILL = listOf("Sigue buscando, un segundo.", "Está tardando un poco, sigo esperando.", "Todavía nada, dame un segundo más.")
     private val READY = listOf("Ya lo tengo.", "Ya está.", "Ya ha contestado.")
 
     /** Pregunta con las claves de Ajustes (SerpApi con su tope mensual, Gemini, Wikipedia). Bloquea. */
@@ -3964,7 +4000,7 @@ internal fun fallbackLead(asked: String, source: String?): String {
 /** Nada en ninguna fuente: dice que lo ha intentado todo (con una sola fuente, solo esa). */
 internal fun noAnswer(asked: String): String =
     if (asked == "la Wikipedia") "No he encontrado una respuesta clara en la Wikipedia. Prueba a preguntarlo de otra forma."
-    else "No he encontrado una respuesta clara: ni $asked ni las otras fuentes han contestado. Puede que no haya conexión; prueba en un momento."
+    else "No he encontrado una respuesta clara: ni $asked ni las otras fuentes han contestado. Puede que no haya conexión; prueba en un rato."
 
 /** Nombre del error del reconocedor de Google, para Diagnóstico. */
 internal fun googleError(error: Int?): String = when (error) {
