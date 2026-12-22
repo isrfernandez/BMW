@@ -123,8 +123,9 @@ fun DiagnosticsScreen() {
             }
             item {
                 DiagCard("Modo demo") {
-                    Info("Recorre sola toda la app y la pone a prueba: las vistas del cuadro, el asistente contestando por voz, " +
-                        "gasolineras, resumen del viaje, avisos en ruta, turismo, una salida cronometrada en Rendimiento, los modos " +
+                    Info("Recorre sola toda la app, con tu estilo y tu vídeo, y la pone a prueba: las vistas del cuadro, el asistente contestando por voz, " +
+                        "la charla del copiloto con su foto, gasolineras, resumen del viaje, avisos en ruta (un peligro corta el turismo y luego lo retoma), " +
+                        "turismo, una partida del juego, una salida cronometrada en Rendimiento, los modos " +
                         "Sport, Night y diurno y un repaso rápido de Ajustes, con datos de demostración (unos " +
                         "${com.cockpitf30.ui.components.DemoTour.totalSeconds.let { "%d:%02d".format(it / 60, it % 60) }} min). " +
                         "Arriba se ve qué es cada paso; «Detener» o atrás la para. Nada se guarda: al acabar todo vuelve a como estaba.", Cockpit.TextDim)

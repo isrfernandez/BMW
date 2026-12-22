@@ -109,6 +109,12 @@ object RouteAlerts {
     @Volatile var leisureHoldUntil = 0L
     internal fun leisureHeld(c: AlertCategory, now: Long) = now < leisureHoldUntil && (c == AlertCategory.TOURISM || c == AlertCategory.FOOD)
 
+    /**
+     * 1.0.117: la demo lleva su guion (turismo, viento, comida…): mientras dura, en ruta solo se avisa solo de
+     * lo de seguridad, que corta lo que se esté diciendo y luego lo retoma. Así no se pisa ella sola.
+     */
+    @Volatile var demoScripted = false
+
     fun hide() { _current.value = null }
     fun show(a: RouteAlert) { _current.value = a }
     fun visible(a: RouteAlert?, now: Long) = a != null && now - a.at < VISIBLE_MS
@@ -123,6 +129,7 @@ object RouteAlerts {
             st.alertOn(it) && !leisureHeld(it, now) && it != AlertCategory.RADAR && it != AlertCategory.ROAD &&
                 !(city && (it == AlertCategory.TOURISM || it == AlertCategory.FOOD))
         }.toSet()
+            .let { if (demoScripted) it.filter { c -> c == AlertCategory.SAFETY }.toSet() else it }
         if (on.isEmpty()) { pending = null; return }
         if (now < holdUntil) return
         val demo = VehicleRepository.status.value.sourceName == "Demo"
@@ -201,7 +208,7 @@ object RouteAlerts {
     }
 
     /** Dice y enseña [a] ya (lo usa [com.cockpitf30.drive.DriveCoach]); false si el asistente está ocupado. */
-    fun deliverNow(a: RouteAlert): Boolean = send(a, System.currentTimeMillis())
+    fun deliverNow(a: RouteAlert): Boolean = if (demoScripted) true else send(a, System.currentTimeMillis())
 
     private fun send(a: RouteAlert, now: Long): Boolean {
         val d = deliver ?: return true
@@ -367,12 +374,24 @@ object RouteAlerts {
 
     private fun shortDistance(m: Double) = if (m < 1000) "${maxOf(50, (m / 50).roundToInt() * 50)} m" else "%.1f km".format(Locale("es", "ES"), m / 1000)
 
+    private const val PRADO_DEMO = "El Museo del Prado es uno de los museos de pintura más importantes del mundo. " +
+        "Abrió en 1819 y guarda obras maestras de Velázquez, Goya, El Greco, Tiziano y El Bosco, como Las meninas o El jardín de las delicias. " +
+        "El edificio, de Juan de Villanueva, se pensó al principio como gabinete de ciencias naturales."
+
+    /** Demo: un peligro en la Castellana, que corta lo que se esté diciendo (p. ej. el turismo) y luego lo retoma. */
+    fun safetyTest() {
+        val p = Poi("test.hazard." + System.currentTimeMillis(), 40.4400, -3.6920, AlertCategory.SAFETY, "pedestrians", null, null)
+        send(build(PoiView(p, 400.0, 4f), null, null), System.currentTimeMillis())
+    }
+
     /** Ajustes → Probar: el sitio turístico más cercano (o el Acueducto de Segovia) con su foto. */
-    fun test(scope: CoroutineScope) {
+    fun test(scope: CoroutineScope, demo: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            val v = RoutePois.state.value.near.firstOrNull { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" }
-                ?: PoiView(Poi("test.prado", 40.41380, -3.69210, AlertCategory.TOURISM, "museum", "Museo del Prado", "es:Museo del Prado"), 600.0, 30f)
-            val a = build(v, null, Wiki.load(v.poi)).copy(id = "test." + System.currentTimeMillis())
+            val prado = PoiView(Poi("test.prado", 40.41380, -3.69210, AlertCategory.TOURISM, "museum", "Museo del Prado", "es:Museo del Prado"), 600.0, 30f)
+            val v = if (demo) prado else RoutePois.state.value.near.firstOrNull { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" } ?: prado
+            // La demo enseña cómo un peligro corta la explicación: si no llega la de Wikipedia, una de reserva.
+            val wiki = Wiki.load(v.poi) ?: if (demo) WikiSummary("Museo del Prado", PRADO_DEMO) else null
+            val a = build(v, null, wiki).copy(id = "test." + System.currentTimeMillis())
             send(a, System.currentTimeMillis())
         }
     }

@@ -73,6 +73,51 @@ internal object Talk {
         "el trabajo y cómo ha ido el día", "animales", "deporte", "cocina de casa", "libros", "vacaciones de verano", "amigos",
         "tecnología de antes", "lo que se ve por la ventanilla", "refranes y dichos",
     )
+
+    /**
+     * 1.0.117: la seguridad manda. Un aviso importante (radar, peligro en ruta) corta lo que estaba diciendo
+     * (turismo, charla, una pregunta, el juego), entra con [CUT_IN] y luego lo retoma con su frase. Sin «un
+     * momento», «espera» ni «sigue»: son órdenes, y si el micro oye su eco se pararía sola.
+     */
+    enum class Resume { TOURISM, FOOD, CHAT, QUESTION, QUIZ, OTHER }
+
+    val CUT_IN = listOf("Un segundo…", "Perdona que te corte…", "Te interrumpo…", "Ojo, un aviso…", "Interrumpo un instante…")
+
+    private val RESUME_LINES = mapOf(
+        Resume.TOURISM to listOf("Retomo la información turística.", "Vuelta a lo turístico.", "Sigo con el sitio de antes.", "Lo turístico, por donde iba."),
+        Resume.FOOD to listOf("Sigo con lo de comer.", "Retomo lo del restaurante."),
+        Resume.CHAT to listOf("Sigo con lo que hablábamos.", "Retomo la charla.", "Como te decía."),
+        Resume.QUESTION to listOf("Retomo mi pregunta:", "Te lo pregunto otra vez:", "Lo que te preguntaba:"),
+        Resume.QUIZ to listOf("Seguimos con el juego.", "De vuelta al juego."),
+        Resume.OTHER to listOf("Sigo con lo que te decía.", "Como te iba diciendo."),
+    )
+
+    fun resumeLine(kind: Resume, pick: (List<String>) -> String? = { it.randomOrNull() }): String =
+        RESUME_LINES.getValue(kind).let { pick(it) ?: it.first() }
+
+    val allResumeLines: List<String> get() = RESUME_LINES.values.flatten()
+
+    /**
+     * De qué iba lo cortado: el juego; la ventanita de turismo o comida (o la de «Charla») que acompaña a lo que
+     * dice; una pregunta; o lo demás.
+     */
+    fun resumeKind(quiz: Boolean, popupLabel: String?, popupCategory: String?, question: Boolean): Resume = when {
+        quiz -> Resume.QUIZ
+        question -> Resume.QUESTION
+        popupLabel == "Charla" -> Resume.CHAT
+        popupCategory == "TOURISM" -> Resume.TOURISM
+        popupCategory == "FOOD" -> Resume.FOOD
+        else -> Resume.OTHER
+    }
+
+    /** La última pregunta de [text] («¿Cuál fue tu primer coche?»), para volver a hacerla tras un aviso. */
+    fun lastQuestion(text: String): String? {
+        val end = text.lastIndexOf('?')
+        if (end < 0) return null
+        val start = text.lastIndexOf('¿', end).takeIf { it >= 0 }
+            ?: (text.lastIndexOfAny(charArrayOf('.', '!', '…'), end) + 1)
+        return text.substring(start, end + 1).trim().takeIf { it.length > 3 }
+    }
 }
 
 /**

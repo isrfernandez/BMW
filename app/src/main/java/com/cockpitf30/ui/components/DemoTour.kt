@@ -85,6 +85,10 @@ object DemoTour {
     /** Lo que puede hacer un paso mientras se ve: cambiar el rótulo y esperar. */
     class Cue(val app: Context, val scope: CoroutineScope) {
         fun caption(text: String) { DemoTour.caption = text }
+        /** Espera a que Athoox empiece a hablar (como mucho [maxMs]). */
+        suspend fun speaks(maxMs: Long = 8_000L) { var w = 0L; while (!assistantTalking() && w < maxMs) { delay(100); w += 100 } }
+        /** Espera a que Athoox acabe de hablar (como mucho [maxMs]). */
+        suspend fun quiet(maxMs: Long = 25_000L) { delay(300); var w = 0L; while (assistantTalking() && w < maxMs) { delay(100); w += 100 } }
     }
 
     /** Un paso del recorrido: qué pantalla, con qué modo, cuánto tiempo y qué hace mientras. */
@@ -94,8 +98,10 @@ object DemoTour {
         val text: String,
         val seconds: Int = 6,
         val section: SettingsSection? = null,
-        val mode: DriveMode = DriveMode.NORMAL,
-        val daylight: Boolean = false,
+        /** Modo de color que se enseña (null = el del conductor, con su estilo y su vídeo). */
+        val mode: DriveMode? = null,
+        /** Tema diurno impuesto (null = el del conductor). */
+        val daylight: Boolean? = null,
         /** Vista del centro del cuadro del Inicio: −1 Athos, 0 coche, 1 mapa. */
         val clusterPage: Int? = null,
         /** Diseño del Inicio que se enseña (cuadro y tarjetas, o pantalla completa). */
@@ -109,15 +115,22 @@ object DemoTour {
     const val ASK_CHAT = "cuéntame una curiosidad"
     const val ASK_EAT = "¿dónde puedo comer por aquí?"
     const val ASK_WEATHER = "¿qué tiempo hace?"
+    const val ASK_QUIZ = "vamos a jugar"
+
+    /** La charla de la demo: la pregunta del copiloto, lo que «contestas», su réplica y la foto. */
+    const val CHAT_QUESTION = "Por cierto, ¿cuál fue tu primer coche? Los primeros nunca se olvidan."
+    const val CHAT_ANSWER = "Un SEAT 600 blanco, el de mi padre."
+    const val CHAT_REPLY = "¡Un Seiscientos! El coche que motorizó España. Con sus seiscientos centímetros cúbicos subía los puertos con paciencia y toda la familia dentro. Seguro que aún te acuerdas del olor a verano."
+    const val CHAT_TOPIC = "SEAT 600"
 
     /** El tiempo de la demo: el del recorrido de ejemplo, en Madrid. */
     val MADRID = Place("Madrid", "Comunidad de Madrid", "España", 40.4168, -3.7038)
 
-    /** Duración máxima que pidió el usuario para toda la demo. */
-    const val MAX_SECONDS = 240
+    /** Duración máxima de toda la demo (1.0.117: de 4 a 5 minutos, con la charla, la seguridad y el juego). */
+    const val MAX_SECONDS = 300
 
     val steps: List<Step> = listOf(
-        Step(Screen.HOME, "Inicio · vista Athoox", "Demo por Madrid: de Atocha por el Prado y la Castellana hasta Plaza de Castilla. El cuadro tiene tres vistas: Athoox, coche y mapa.", 6, clusterPage = -1),
+        Step(Screen.HOME, "Inicio · vista Athoox", "Demo por Madrid: de Atocha por el Prado y la Castellana hasta Plaza de Castilla. Con tu estilo y tu vídeo; el cuadro tiene tres vistas: Athoox, coche y mapa.", 6, clusterPage = -1),
         Step(Screen.HOME, "Asistente Athoox", "«Athoox, ¿cuánta autonomía me queda?»: contesta por voz y el triángulo late con su voz.", 11, clusterPage = -1) {
             delay(400)
             VoiceAssistant.demoAsk(ASK_RANGE)
@@ -126,9 +139,19 @@ object DemoTour {
             delay(400)
             VoiceAssistant.demoAsk(ASK_CHAT)
         },
+        Step(Screen.HOME, "Copiloto · charla con foto", "El copiloto saca conversación: «¿Cuál fue tu primer coche?». Contestas tras el pitido y te sigue el hilo.", 20, clusterPage = -1) {
+            delay(400)
+            VoiceAssistant.demoChatQuestion(CHAT_QUESTION)
+            speaks(); quiet()
+            caption("Tú: «$CHAT_ANSWER» Athoox reacciona a lo que dices y saca la foto de lo que habláis.")
+            delay(900)
+            VoiceAssistant.demoChatAnswer(CHAT_ANSWER, CHAT_REPLY, CHAT_TOPIC)
+            speaks(); delay(4500)
+            caption("Con acompañantes, también les da conversación por su nombre. Mientras piensa, «Pensando…»; si falla la voz de Google, lo dice.")
+        },
         Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: cobre, cobre rosado y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
-        Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
+        Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo, juego… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
         Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 6,
             clusterPage = -1, layout = HomeLayout.FULL),
         Step(Screen.CARDS, "Pantalla completa · tarjetas", "Con Home (o diciendo «menú») se abren las tarjetas en grande; Home vuelve al cuadro.", 6, layout = HomeLayout.FULL),
@@ -176,10 +199,14 @@ object DemoTour {
             delay(4500)
             caption("Barlovento es el lado por donde entra el viento; sotavento, el contrario. De través fuerte, avisa de las rachas.")
         },
-        Step(Screen.ROUTE, "Ruta", "Lo que hay por delante: radares, peligros, áreas de descanso y turismo a 10, 25 y 50 km.", 8) {
+        Step(Screen.ROUTE, "Ruta · la seguridad manda", "Lo que hay por delante: radares, peligros, áreas de descanso y turismo a 10, 25 y 50 km.", 16) {
             delay(1500)
             caption("Al pasar cerca de algo que merece la pena (el Prado, Cibeles…), aviso con foto y explicación por voz.")
-            RouteAlerts.test(this@DemoTour.scope)
+            RouteAlerts.test(this@DemoTour.scope, demo = true)
+            speaks(10_000L)
+            delay(4_000)
+            caption("Un peligro no espera: corta lo turístico («Un segundo…»), avisa y luego dice «Retomo la información turística».")
+            RouteAlerts.safetyTest()
         },
         Step(Screen.TOURISM, "Turismo", "Qué ver en Madrid, ordenado por recomendados, cercanía o popularidad, con foto, horario y web.", 12) {
             val texts = listOf(
@@ -195,7 +222,18 @@ object DemoTour {
         },
         Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 6),
         Step(Screen.PHONE, "Teléfono", "Agenda y llamadas; también por voz: «Athoox, llama a…».", 4),
-        Step(Screen.QUIZ, "Juego de preguntas", "«Vamos a jugar»: más de 600 preguntas por turnos, con marcador y logro final. Se contesta de viva voz.", 6),
+        Step(Screen.QUIZ, "Juego de preguntas", "«Vamos a jugar»: más de 600 preguntas por turnos, con marcador y logro final. Se contesta de viva voz.", 22) {
+            delay(300)
+            VoiceAssistant.demoAsk(ASK_QUIZ)
+            speaks(); quiet(30_000L)
+            val g = com.cockpitf30.assistant.Quiz.game.value ?: return@Step
+            val said = listOf("uno", "dos", "tres")[g.right.coerceIn(0, 2)]
+            caption("Tú: «La $said». Acierto, punto al marcador y la siguiente; el acompañante también puede tocarla.")
+            delay(600)
+            VoiceAssistant.demoAsk(said)
+            speaks(); delay(3_500)
+            VoiceAssistant.quizEnd()
+        },
         Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 5),
         Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 5),
         Step(Screen.APPS, "Apps", "Todas las apps de la radio, en grupos y en el orden que quieras.", 5),
@@ -286,6 +324,8 @@ object DemoTour {
     private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private var job: Job? = null
     private var saved: Saved? = null
+    /** La partida del juego que hubiera a medias: la demo juega la suya y luego la devuelve. */
+    private var savedQuiz: com.cockpitf30.assistant.QuizGame? = null
 
     private data class Saved(val source: SourceMode)
 
@@ -307,11 +347,15 @@ object DemoTour {
         settings.demoRestoreSource = before.name
         // Durante la demo el asistente no escucha: solo se para al final o con «Detener».
         VoiceAssistant.setDemoHold(true)
+        savedQuiz = com.cockpitf30.assistant.Quiz.game.value?.copy(paused = true)
+        com.cockpitf30.assistant.Quiz.game.value = null
         if (settings.sourceMode != SourceMode.DEMO) {
             settings.sourceMode = SourceMode.DEMO
             VehicleService.restart(app)
         }
         DragTimes.demo = true
+        // Los avisos en ruta los pone el guion; solo los de seguridad van por libre (y cortan, luego retoman).
+        RouteAlerts.demoScripted = true
         RouteTracker.setDemoOverride(true)
         WeatherRepository.demoPlace = MADRID
         scope.launch { runCatching { WeatherRepository.refresh(app) } }
@@ -357,9 +401,12 @@ object DemoTour {
                     // un tope), y un respiro corto antes de cambiar.
                     progress = 1f
                     var extra = 0L
-                    if (assistantTalking()) {
+                    // Tras un aviso que ha cortado algo, retoma al momento («Retomo la información turística»):
+                    // se vuelve a mirar después del respiro para no cambiar de escena a mitad.
+                    while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) {
                         while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
                         delay(AFTER_SPEECH_MS)
+                        extra += AFTER_SPEECH_MS
                     }
                     cue?.cancel()
                     left -= total
@@ -414,6 +461,9 @@ object DemoTour {
         DriveModes.demoMode = null
         DriveModes.demoDaylight = null
         DriveModes.demoLayout = null
+        RouteAlerts.demoScripted = false
+        com.cockpitf30.assistant.Quiz.game.value = savedQuiz
+        savedQuiz = null
         TripComputer.dismissSummary()
         RouteAlerts.hide()
         DragTimes.demo = false
@@ -460,7 +510,7 @@ object DemoTour {
 
     private const val TICK_MS = 100L
     /** Lo más que espera una escena a que Athoox termine de hablar. */
-    private const val MAX_WAIT_SPEECH_MS = 25_000L
+    private const val MAX_WAIT_SPEECH_MS = 40_000L
     /** Respiro tras la frase antes de cambiar de escena. */
     private const val AFTER_SPEECH_MS = 700L
     /** Fundido a negro del final. */

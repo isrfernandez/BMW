@@ -1793,6 +1793,8 @@ object VoiceAssistant {
     fun announce(text: String, urgent: Boolean = false, important: Boolean = urgent, onSaid: (() -> Unit)? = null) {
         // En silencio («desconecta», «cállate media hora») solo se dice lo importante (radares, peligros).
         if (!important && Silence.active()) return
+        // La ventanita que acompaña a lo que se está diciendo (antes de que la tape la del aviso).
+        val popup = com.cockpitf30.nav.RouteAlerts.current.value?.takeIf { com.cockpitf30.nav.RouteAlerts.visible(it, System.currentTimeMillis()) }
         scope.launch {
             // Si el motor de voz aún arranca (justo al encender), se espera un poco en vez de
             // enseñar el subtítulo sin voz.
@@ -1807,10 +1809,25 @@ object VoiceAssistant {
                 // Un radar se dice siempre: aunque la app esté detrás (Maps) o se esté escuchando.
                 // Antes se descartaba en esos casos y el halo se ponía rojo sin aviso hablado.
                 logState("aviso urgente: «${text.take(40)}»" + if (!resumed) " (app detrás)" else "")
+                // 1.0.117: si estaba esperando tu respuesta a una pregunta (o al juego), la vuelve a hacer después.
+                val st = _state.value
+                val waiting = st.phase == AssistantPhase.LISTENING && st.heard == null && conversation.pending != null
+                val game = Quiz.game.value?.takeIf { Quiz.playing && waiting }
+                val question = if (waiting && game == null) Talk.lastQuestion(lastSaid) else null
+                val back = when {
+                    game != null -> "${Talk.resumeLine(Talk.Resume.QUIZ, ::pickLine)} ${Quiz.ask(game)}"
+                    question != null -> "${Talk.resumeLine(Talk.Resume.QUESTION, ::pickLine)} $question"
+                    else -> null
+                }
+                val pending = conversation.pending
                 conversation.record(null, null, text, System.currentTimeMillis())
-                say(text, plain = true)
+                say(if (back != null) "${pickLine(Talk.CUT_IN)} $text" else text, plain = true)
                 urgentReplyId = replyId
                 onSaid?.invoke()
+                if (back != null) {
+                    logState("aviso: luego vuelvo a la pregunta")
+                    resumeAfter(back, replyId, listenAfter = if (game != null) QUIZ_LISTEN_MS else maxOf(followMs(), ASKED_MS), pending = pending)
+                }
                 return@launch
             }
             if (!urgent && (!resumed || _state.value.phase == AssistantPhase.LISTENING)) {
@@ -1819,13 +1836,25 @@ object VoiceAssistant {
             }
             if (_state.value.phase == AssistantPhase.ANSWERING) {
                 if (urgent) {
-                    // Un radar no espera: corta lo que estaba diciendo, lo dice y luego sigue donde iba.
-                    val rest = remainingText(_state.value.reply.orEmpty(), spokenPos)
+                    // Un radar o un peligro no espera: corta lo que estaba diciendo (turismo, charla, una
+                    // pregunta…), entra con «Un segundo…», lo dice y luego lo retoma con su frase
+                    // («Retomo la información turística.»). 1.0.117: antes seguía sin más, a media frase.
+                    val reply = _state.value.reply.orEmpty()
+                    val rest = remainingText(reply, spokenPos)
+                    val wasUrgent = replyId == urgentReplyId
+                    val listenAfter = listenAfterReply
+                    val pending = conversation.pending
+                    val kind = Talk.resumeKind(Quiz.playing, popup?.label, popup?.category?.name, Talk.asks(reply) && pending != null)
                     noteCut("aviso urgente: «${text.take(40)}»")
                     conversation.record(null, null, text, System.currentTimeMillis())
-                    say(text, plain = true)
+                    say(if (wasUrgent) text else "${pickLine(Talk.CUT_IN)} $text", plain = true)
                     urgentReplyId = replyId
-                    if (rest != null) sayWhenFree(rest, replyId)
+                    if (rest != null) {
+                        val again = if (kind == Talk.Resume.QUESTION) Talk.lastQuestion(reply)?.takeIf { it !in rest } else null
+                        val back = if (wasUrgent) rest else "${Talk.resumeLine(kind, ::pickLine)} $rest" + (again?.let { " $it" } ?: "")
+                        logState("aviso urgente: luego retomo (${kind.name.lowercase()})")
+                        resumeAfter(back, replyId, listenAfter, pending, popup)
+                    }
                     return@launch
                 }
                 // Antes un aviso (radar, briefing…) cortaba a medias lo que estaba diciendo, por ejemplo
@@ -1880,6 +1909,40 @@ object VoiceAssistant {
             logState("demo: «$text»")
             execute(text, listen = false)
         }
+    }
+
+    /** Demo (1.0.117): el copiloto saca conversación con una pregunta, como en la ruta. */
+    fun demoChatQuestion(question: String) {
+        if (!::app.isInitialized) return
+        scope.launch {
+            demoVoice()
+            val now = System.currentTimeMillis()
+            conversation.ask(Pending.Reply, now)
+            conversation.record(null, null, question, now)
+            logState("demo: copiloto «${question.take(40)}»")
+            say(question)
+        }
+    }
+
+    /** Demo: lo que «contestas» ([heard]), su réplica y la foto de [topic] en la ventanita «Charla». */
+    fun demoChatAnswer(heard: String, reply: String, topic: String) {
+        if (!::app.isInitialized) return
+        scope.launch {
+            demoVoice()
+            val now = System.currentTimeMillis()
+            conversation.ask(null, now)
+            conversation.record(heard, Command.Chat("chat.answer"), reply, now)
+            logState("demo: «$heard»")
+            say(reply)
+            showTopic(topic, hushSeq, thinkingId)
+        }
+    }
+
+    private suspend fun demoVoice() {
+        if (ttsReady) return
+        initTts()
+        var w = 0L
+        while (!ttsReady && w < TTS_WAIT_MS && _tts.value == TtsStatus.STARTING) { delay(100); w += 100 }
     }
 
     /** Para que otros módulos (briefing) dejen constancia en Diagnóstico. */
@@ -1943,14 +2006,34 @@ object VoiceAssistant {
     }
 
     /** Dice [text] cuando acabe la frase [afterId] (si entretanto no ha empezado otra ni se escucha). */
-    private fun sayWhenFree(text: String, afterId: String) = scope.launch {
+    private fun sayWhenFree(text: String, afterId: String) = resumeAfter(text, afterId)
+
+    /**
+     * Tras un aviso urgente ([afterId]), retoma lo cortado ([text], ya con su «Retomo…»): con la misma escucha
+     * de después y la misma pregunta pendiente, y vuelve a sacar la ventanita de turismo o de la charla.
+     */
+    private fun resumeAfter(
+        text: String, afterId: String, listenAfter: Long = 0L, pending: Pending? = null,
+        popup: com.cockpitf30.nav.RouteAlert? = null,
+    ) = scope.launch {
         val seq = hushSeq
         var waited = 0L
         while (waited < ANNOUNCE_WAIT_MS && replyId == afterId && _state.value.phase == AssistantPhase.ANSWERING) { delay(300); waited += 300 }
         waitForMaps()
         val p = _state.value.phase
-        if (seq == hushSeq && replyId == afterId && resumed && (p == AssistantPhase.WAITING || p == AssistantPhase.NO_MODEL)) say(text)
+        // Libre: ni hablando ni escuchando (también mientras se descarga la voz o en la demo, sin micrófono).
+        if (seq == hushSeq && replyId == afterId && (resumed || com.cockpitf30.ui.components.DemoTour.running) &&
+            p != AssistantPhase.ANSWERING && p != AssistantPhase.LISTENING && p != AssistantPhase.PAUSED) {
+            delay(RESUME_GAP_MS)
+            if (seq != hushSeq || replyId != afterId) return@launch
+            if (pending != null) conversation.ask(pending, System.currentTimeMillis())
+            popup?.takeIf { it.category != com.cockpitf30.nav.AlertCategory.SAFETY }?.let { com.cockpitf30.nav.RouteAlerts.show(it.copy(at = System.currentTimeMillis())) }
+            say(text, listenAfter = listenAfter)
+        }
     }
+    private const val RESUME_GAP_MS = 500L
+
+    private fun pickLine(l: List<String>): String = Personality.recent.choose(l) ?: l.first()
 
     /** Último corte de una frase a medias y por qué (Diagnóstico), para encontrar cortes raros. */
     @Volatile var lastCut: String? = null; private set
@@ -2708,8 +2791,9 @@ object VoiceAssistant {
             if (announceIfFree(Silence.endedLine())) lastCopilotAt = now
             return
         }
-        // Jugando, el copiloto no mete sus frases (los avisos importantes van por otro lado).
-        if (Quiz.playing || _state.value.thinking) return
+        // Jugando, el copiloto no mete sus frases (los avisos importantes van por otro lado). En la demo
+        // habla el guion: el copiloto por su cuenta la pisaría.
+        if (Quiz.playing || _state.value.thinking || (demoHold && !force)) return
         val who = passengers(now)
         if (!force) {
             // Con el copiloto apagado, al acompañante se le habla igual (lo has presentado tú), a su ritmo.

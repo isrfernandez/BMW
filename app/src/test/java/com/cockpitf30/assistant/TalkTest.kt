@@ -88,4 +88,24 @@ class TalkTest {
         assertTrue(com.cockpitf30.nav.Wiki.matches("El Padrino", "El padrino (película)"))
         assertFalse(com.cockpitf30.nav.Wiki.matches("Renault Clio", "Renault"))
     }
+
+    @Test fun laSeguridadMandaYLuegoRetoma() {
+        // Lo que dice al cortarse y al retomar no puede contener órdenes: su eco la pararía.
+        for (l in Talk.CUT_IN + Talk.allResumeLines + com.cockpitf30.ui.components.DemoTour.CHAT_REPLY + com.cockpitf30.ui.components.DemoTour.CHAT_QUESTION) {
+            assertTrue(l, VoiceCommands.stopKinds(l).isEmpty())
+            assertNull(l, VoiceCommands.bargePhraseAtEnd(l))
+            assertFalse(l, Regex("\\b(para|espera|pausa|hola|athoox|un momento|sigue|continua)\\b").containsMatchIn(VoiceCommands.normalize(l)))
+        }
+        assertEquals(Talk.Resume.TOURISM, Talk.resumeKind(false, null, "TOURISM", false))
+        assertEquals(Talk.Resume.CHAT, Talk.resumeKind(false, "Charla", "TOURISM", false))
+        assertEquals(Talk.Resume.FOOD, Talk.resumeKind(false, null, "FOOD", false))
+        assertEquals(Talk.Resume.QUESTION, Talk.resumeKind(false, null, "TOURISM", true))
+        assertEquals(Talk.Resume.QUIZ, Talk.resumeKind(true, null, null, true))
+        assertEquals(Talk.Resume.OTHER, Talk.resumeKind(false, null, "SAFETY", false))
+        assertEquals("Retomo la información turística.", Talk.resumeLine(Talk.Resume.TOURISM) { it.first() })
+        assertEquals("¿cuál fue tu primer coche?", Talk.lastQuestion("Por cierto, ¿cuál fue tu primer coche? Los primeros nunca se olvidan."))
+        assertEquals("Y tú, ¿qué ciudad te gustaría ver?".substringAfter(", "), Talk.lastQuestion("Me encanta viajar. Y tú, ¿qué ciudad te gustaría ver?"))
+        assertEquals("Qué tal vas?", Talk.lastQuestion("Hola. Qué tal vas?"))
+        assertNull(Talk.lastQuestion("Sin preguntas."))
+    }
 }
