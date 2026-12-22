@@ -108,4 +108,12 @@ class TalkTest {
         assertEquals("Qué tal vas?", Talk.lastQuestion("Hola. Qué tal vas?"))
         assertNull(Talk.lastQuestion("Sin preguntas."))
     }
+
+    @Test fun frasesSeguidasSeJuntan() {
+        assertEquals("Fui a Roma, y a Florencia", Talk.join("Fui a Roma", "y a Florencia"))
+        assertEquals("Fui a Roma. Me encantó", Talk.join("Fui a Roma", "Me encantó"))
+        assertEquals("Fui a Roma. Bueno, también a Nápoles", Talk.join("Fui a Roma.", "Bueno, también a Nápoles"))
+        assertEquals("Hola", Talk.join(null, "Hola"))
+        assertEquals("Fui a Roma, pero llovía", Talk.join("Fui a Roma", "Pero llovía"))
+    }
 }

@@ -44,6 +44,16 @@ internal object Talk {
         }
     }
 
+    /** Dos frases seguidas, como una sola («Fui a Roma» + «y a Florencia» → «Fui a Roma, y a Florencia»). */
+    fun join(before: String?, now: String): String {
+        val b = before?.trim().orEmpty()
+        val n = now.trim()
+        if (b.isEmpty()) return n
+        if (n.isEmpty()) return b
+        val sep = if (b.last() in ".!?…,;:") " " else if (n.first().isLowerCase() || Regex("^(?i)(y|o|pero|bueno|pues|que|aunque|porque)\\b").containsMatchIn(n)) ", " else ". "
+        return b + sep + if (sep == ", ") n.replaceFirstChar { it.lowercase() } else n
+    }
+
     /** Mientras Gemini piensa, para que se note que te ha oído. Sin palabras que la corten («espera», «para»…). */
     val THINKING = listOf(
         "Mmm, déjame pensar.", "Mmm…", "Buena respuesta, dame un segundo.", "Ajá, déjame pensarlo.", "Uy, esto merece pensarlo.",

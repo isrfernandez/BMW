@@ -1100,7 +1100,7 @@ object VoiceAssistant {
      * acabar, para oír «Hola Athos» y las interrupciones. [followUp]: conversación seguida, sin pitido
      * ni «No te he oído» si no se dice nada.
      */
-    private fun listenWithGoogle(followUp: Boolean = false, timeoutMs: Long = LISTEN_MS) {
+    private fun listenWithGoogle(followUp: Boolean = false, timeoutMs: Long = LISTEN_MS, cue: Boolean = true) {
         if (demoHold) return
         if (!SpeechRecognizer.isRecognitionAvailable(app)) {
             if (!followUp && !openGoogleAssistant(null)) say("Aún no tengo el modelo de voz y la radio no tiene el reconocedor de Google")
@@ -1118,7 +1118,7 @@ object VoiceAssistant {
             // Hasta que Vosk suelta el micrófono, Google no puede abrirlo (error «ocupado»).
             vosk?.cancelAndJoin()
             if (_state.value.phase != AssistantPhase.LISTENING || _state.value.engine != "Google") { backToVosk(); return@launch }
-            startGoogle(followUp, timeoutMs)
+            startGoogle(followUp, timeoutMs, cueOnReady = cue)
         }
     }
 
@@ -1223,7 +1223,8 @@ object VoiceAssistant {
                     execute(cmd, followUp)
                 }
                 // Había una pregunta en el aire y se te oyó hablar: antes se iba sin decir nada. Se pide repetir una vez.
-                followUp && started && !repeatAsked && !Quiz.playing && settings().assistantFollowUp &&
+                // (No mientras piensa la respuesta: ahí un ruido no merece «¿me lo repites?».)
+                followUp && started && !repeatAsked && !Quiz.playing && settings().assistantFollowUp && chatInFlight == null &&
                     (conversation.pending == Pending.Reply || conversation.pending is Pending.Confirm) -> {
                     repeatAsked = true
                     logState("seguida: hablaste y no se entendió; pide repetir")
@@ -1321,8 +1322,9 @@ object VoiceAssistant {
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                     // Que no corte a la primera pausa («llévame a… la gasolinera»).
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_200L)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_200L)
+                    // 1.0.120: en plena charla se deja respirar más (1,8 s): una pausa entre dos frases ya no corta.
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (chatting()) CHAT_SILENCE_MS else 1_200L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (chatting()) CHAT_SILENCE_MS else 1_200L)
                     .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName),
             )
         }.onFailure {
@@ -1390,8 +1392,9 @@ object VoiceAssistant {
         followUp = false
         replyingInFollowUp = inFollowUp
         val now = System.currentTimeMillis()
-        val waitingAnswer = conversation.pending != null
-        val question = if (conversation.pending == Pending.Reply) conversation.lastReply else null
+        val waitingAnswer = conversation.pending != null || chatInFlight != null
+        // Solo es «la respuesta a su pregunta» si de verdad preguntó; si no, es seguir la charla.
+        val question = if (conversation.pending == Pending.Reply) conversation.lastReply?.takeIf { Talk.asks(it) } else null
         repeatAsked = false
         val command = webRoute(conversation.resolve(text, now), text, inFollowUp)
         Log.i(TAG, "«$text» -> $command")
@@ -1501,17 +1504,31 @@ object VoiceAssistant {
         }
         val seq = hushSeq
         val mine = ++thinkingId
-        val prompt = ChatBrain.prompt(text, conversation.recent(now), humor(), Personality.userName, passengers = passengers(),
-            answering = question, trip = tripContext(copilotSnapshot(now)))
+        // 1.0.120: frases seguidas. Si sigues hablando mientras piensa la anterior («Fui a Roma. Bueno, y a Florencia»),
+        // se juntan y contesta a todo junto, en vez de quedarse con la primera y perder el resto.
+        val before = chatInFlight?.takeIf { now - it.second < JOIN_MS }
+        val said = Talk.join(before?.first, text)
+        if (before != null) logState("charla: junto «${before.first.take(25)}» + «${text.take(25)}»")
+        chatInFlight = said to now
+        val prompt = ChatBrain.prompt(said, conversation.recent(now), humor(), Personality.userName, passengers = passengers(),
+            answering = question ?: chatQuestion.takeIf { before != null }, trip = tripContext(copilotSnapshot(now)))
+        if (before == null) chatQuestion = question
+        // Lo que añadas mientras piensa es parte de la charla (un «bueno, sí» no es un «sí» a nada).
+        if (conversation.pending == null) conversation.ask(Pending.Reply, now)
         _state.update { it.copy(thinking = true) }
+        // Mientras piensa, sigue escuchando (sin pitido): lo que añadas se junta con lo de antes.
+        if (listen && settings().assistantFollowUp && canListen()) {
+            if (useGoogle()) listenWithGoogle(followUp = true, timeoutMs = CHAT_WAIT_MS, cue = false) else listenFollowUp(CHAT_WAIT_MS, paused = false)
+        }
         scope.launch {
             try {
                 val started = System.currentTimeMillis()
-                // 1.0.115: si tarda, dice algo corto («Mmm, déjame pensar») y el panel sigue a la vista. Antes
-                // desaparecía hasta seis segundos y parecía que se había ido sin contestar.
+                // 1.0.115: si tarda, dice algo corto («Mmm, déjame pensar») y el panel sigue a la vista. 1.0.120: más
+                // tarde (2,6 s) y nunca mientras sigues hablando: antes te pisaba si encadenabas otra frase.
                 val filler = launch {
                     delay(THINK_FILLER_MS)
-                    if (seq == hushSeq && mine == thinkingId && idle() && settings().assistantSpeaks) {
+                    if (seq == hushSeq && mine == thinkingId && quietListening() && settings().assistantSpeaks) {
+                        stopThinkListen()
                         say(Personality.recent.choose(Talk.THINKING) ?: Talk.THINKING.first(), plain = true)
                         _state.update { it.copy(thinking = true) }
                     }
@@ -1523,31 +1540,63 @@ object VoiceAssistant {
                 raw?.second?.takeIf { answer != null }?.let { showTopic(it, seq, mine) }
                 filler.cancel()
                 logState("charla con Gemini: " + if (answer != null) "en ${System.currentTimeMillis() - started} ms" else "sin respuesta (${WebAnswer.chatError ?: "?"})")
-                // Si está diciendo algo (el «mmm» o un radar), la respuesta espera: antes se tiraba.
+                // Si está diciendo algo (el «mmm» o un radar), la respuesta espera: antes se tiraba. Y si estás
+                // hablando (añades algo), también: lo tuyo llegará y se contestará todo junto.
                 var w = 0L
-                while (seq == hushSeq && mine == thinkingId && _state.value.phase == AssistantPhase.ANSWERING && w < ANNOUNCE_WAIT_MS) { delay(80); w += 80 }
+                while (seq == hushSeq && mine == thinkingId && w < ANNOUNCE_WAIT_MS &&
+                    (_state.value.phase == AssistantPhase.ANSWERING || (_state.value.phase == AssistantPhase.LISTENING && !quietListening()))) { delay(80); w += 80 }
                 if (seq != hushSeq || mine != thinkingId) return@launch
+                // Nadie habla: se cierra la escucha de mientras pensaba y contesta.
+                if (_state.value.phase == AssistantPhase.LISTENING) stopThinkListen()
                 if (!idle()) { logState("charla descartada (ocupado: ${_state.value.phase})"); return@launch }
-                if (answer == null && (question != null || command is Command.Unknown || command == Command.Chat("chat.answer"))) { sayNoAnswer(text, command); return@launch }
+                chatInFlight = null
+                if (answer == null && (question != null || command is Command.Unknown || command == Command.Chat("chat.answer"))) { sayNoAnswer(said, command); return@launch }
                 val at = System.currentTimeMillis()
                 val reply = answer ?: perform(command, at)
-                conversation.record(text, command, reply, at)
+                conversation.record(said, command, reply, at)
                 saveRecent()
-                // Si repregunta, lo siguiente que digas es la respuesta: antes un «sí» o un «bien» se tiraban como ruido.
-                if (conversation.pending == null && Talk.asks(reply)) conversation.ask(Pending.Reply, at)
+                // 1.0.120: la charla queda abierta aunque no repregunte: lo que digas después («ya ves», «qué va»,
+                // «sí, hombre») sigue la conversación en vez de tirarse como ruido por corto.
+                if (conversation.pending == null) conversation.ask(Pending.Reply, at)
+                chatOpenUntil = at + CHAT_OPEN_MS
                 say(reply, listenAfter = when {
                     !listen || !settings().assistantFollowUp -> 0L
-                    conversation.pending != null -> maxOf(followMs(), ASKED_MS) + COPILOT_EXTRA_MS
-                    else -> followMs()
+                    Talk.asks(reply) -> maxOf(followMs(), ASKED_MS) + COPILOT_EXTRA_MS
+                    else -> maxOf(followMs(), ASKED_MS)
                 })
             } finally {
-                if (mine == thinkingId) _state.update { it.copy(thinking = false) }
+                if (mine == thinkingId) { _state.update { it.copy(thinking = false) }; if (chatInFlight?.first == said) chatInFlight = null }
             }
         }
         return true
     }
 
     private var thinkingId = 0
+
+    /** Lo que se le ha pasado a Gemini y aún no tiene respuesta (para juntar frases seguidas), y cuándo. */
+    @Volatile private var chatInFlight: Pair<String, Long>? = null
+    /** La pregunta a la que contestabas en esa frase (se mantiene al juntar la siguiente). */
+    private var chatQuestion: String? = null
+    /** Hasta cuándo se considera que estáis charlando (pausas más largas al escuchar). */
+    @Volatile private var chatOpenUntil = 0L
+    private fun chatting() = System.currentTimeMillis() < chatOpenUntil || chatInFlight != null || conversation.pending == Pending.Reply
+
+    /** Escuchando y sin que nadie hable todavía. */
+    private fun quietListening(): Boolean {
+        val s = _state.value
+        return s.phase == AssistantPhase.WAITING || s.phase == AssistantPhase.NO_MODEL ||
+            (s.phase == AssistantPhase.LISTENING && s.heard.isNullOrBlank() && heardBeganAt == 0L)
+    }
+
+    /** Cierra la escucha de mientras pensaba (vuelve Vosk a la espera de «Athoox»). */
+    private fun stopThinkListen() {
+        if (_state.value.phase != AssistantPhase.LISTENING) return
+        stopGoogle()
+        listenUntil = 0
+        followUp = false
+        set(if (VoiceModel.isReady(app)) AssistantPhase.WAITING else AssistantPhase.NO_MODEL)
+        backToVosk()
+    }
 
     /** Ventanita con la foto de la Wikipedia de [name], si la hay y nadie la ha mandado callar entretanto. */
     private fun showTopic(name: String, seq: Int, mine: Int) = scope.launch {
@@ -1559,7 +1608,13 @@ object VoiceAssistant {
             speech = "", text = com.cockpitf30.nav.Wiki.firstSentences(w.extract, 220), image = w.image, label = "Charla",
         ))
     }
-    private const val THINK_FILLER_MS = 1_600L
+    private const val THINK_FILLER_MS = 2_600L
+    /** Frases seguidas: lo que dices mientras piensa la anterior se junta con ella. */
+    private const val JOIN_MS = 15_000L
+    /** Pausa que deja Google antes de dar la frase por acabada, en plena charla. */
+    private const val CHAT_SILENCE_MS = 1_800L
+    /** Lo que dura «estamos charlando» tras su última respuesta. */
+    private const val CHAT_OPEN_MS = 60_000L
     private const val CHAT_WAIT_MS = 9_000L
     private fun idle() = _state.value.phase.let { it == AssistantPhase.WAITING || it == AssistantPhase.NO_MODEL }
 

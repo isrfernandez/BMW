@@ -222,8 +222,10 @@ fun BoxScope.AssistantOverlay() {
                     Text(subtitle(s.reply.orEmpty(), s.readFrom), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(if (s.paused) "En pausa · di «sigue» para continuar" else "Puedes seguir sin decir «Hola Athoox»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else if (s.phase == AssistantPhase.LISTENING) {
-                    Text(if (heard.isNullOrBlank()) (if (s.paused) "En pausa · di «sigue» para continuar" else if (s.followUp) "Sigo escuchando…" else "Te escucho…") else "«$heard»", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
+                    // 1.0.120: mientras piensa también escucha (por si añades algo): se ve «Pensando…».
+                    val pensando = s.thinking && heard.isNullOrBlank()
+                    Text(if (pensando) "Pensando…" else if (heard.isNullOrBlank()) (if (s.paused) "En pausa · di «sigue» para continuar" else if (s.followUp) "Sigo escuchando…" else "Te escucho…") else "«$heard»", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (pensando) "Si quieres añadir algo, sigue hablando" else if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else {
                     if (!heard.isNullOrBlank()) Text("«$heard»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (s.pondering) "Pensando…" else subtitle(s.reply.orEmpty(), if (s.speaking) s.readFrom else 0), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
