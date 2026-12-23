@@ -60,7 +60,7 @@ fun alertColor(c: AlertCategory): Color = when (c) {
  * los 20 s o al tocarla.
  */
 /** Separación con el borde de arriba y hueco que deja abajo para los botones de las pantallas. */
-const val POPUP_TOP_DP = 8
+const val POPUP_TOP_DP = 20
 const val POPUP_BOTTOM_DP = 96
 /** Ancho útil de la ventanita (440 dp menos los 14 dp de margen a cada lado). */
 private const val INNER_W = 412f
@@ -99,19 +99,17 @@ fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier, maxHeightDp: In
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (image != null) {
-            // 1.0.121: la foto entera, sin recortar (salían personas cortadas): se ajusta a su proporción
-            // dentro del hueco (lo que sobra tras el texto, unos 240 dp) y se centra si es vertical.
-            val maxH = (maxHeightDp - 240).coerceIn(110, 220).toFloat()
-            val ratio = (image.width.toFloat() / image.height.coerceAtLeast(1)).coerceIn(0.4f, 3f)
-            var h = INNER_W / ratio
-            var w = INNER_W
-            if (h > maxH) { h = maxH; w = maxH * ratio }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Image(
-                    image, a.title, contentScale = ContentScale.Fit,
-                    modifier = Modifier.width(w.dp).height(h.dp).clip(RoundedCornerShape(10.dp)),
-                )
-            }
+            // 1.0.123: siempre a todo el ancho (en la 1.0.121, ajustada entera, las verticales quedaban
+            // minúsculas). Alta según su proporción entre 150 y 220 dp; si hay que recortar una vertical,
+            // se queda con la parte de arriba, que es donde suelen estar las caras (en la 1.0.120 salían cortadas).
+            val ratio = (image.width.toFloat() / image.height.coerceAtLeast(1)).coerceIn(0.3f, 4f)
+            val maxH = (maxHeightDp - 240).coerceIn(150, 220).toFloat()
+            val h = (INNER_W / ratio).coerceIn(150f, maxH)
+            Image(
+                image, a.title, contentScale = ContentScale.Crop,
+                alignment = if (ratio < 1.2f) androidx.compose.ui.BiasAlignment(0f, -0.6f) else Alignment.Center,
+                modifier = Modifier.fillMaxWidth().height(h.dp).clip(RoundedCornerShape(10.dp)),
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(accent))

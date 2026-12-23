@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -24,10 +25,10 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Sonido deportivo por los altavoces (1.0.122), como el «Active Sound Design» de BMW: un motor
+ * Sonido deportivo por los altavoces (1.0.122; síntesis por armónicos y estilo eléctrico en la 1.0.123), como el «Active Sound Design» de BMW: un motor
  * sintetizado en tiempo real que sigue las revoluciones que manda la caja CAN. No son grabaciones:
- * cada explosión del ciclo (2 vueltas) es un golpe que pasa por las resonancias del escape, así que
- * el tono sale exacto a cualquier régimen y sin saltos.
+ * es la suma de los armónicos del ciclo del motor con la forma de las resonancias del escape (ver
+ * [Engine]), así que el tono sale exacto a cualquier régimen y sin saltos.
  *
  * Sincronía: las rpm llegan cada 50–100 ms; entre lectura y lectura se extrapolan con la pendiente
  * (y un poco por delante, lo que tarda el audio en salir), y se suavizan. Al cambiar de marcha la
@@ -39,43 +40,50 @@ import kotlin.math.tanh
  */
 object EngineSound {
 
-    /** Estilos de Ajustes › Conducción (el índice se guarda). */
-    enum class Style(val label: String) { OFF("Apagado"), SPORT4("Deportivo"), INLINE6("6 en línea"), V8("V8") }
+    /** Estilos de Ajustes › Conducción (el índice se guarda: los nuevos van al final). */
+    enum class Style(val label: String) { OFF("Apagado"), SPORT4("Deportivo"), INLINE6("6 en línea"), V8("V8"), ELECTRIC("Eléctrico") }
 
     /**
-     * Cómo es cada motor: posición de cada explosión dentro del ciclo de 2 vueltas (0..1) y su
-     * fuerza (en el V8 de cigüeñal cruzado, las dos bancadas soplan desiguales: el borboteo),
-     * resonancias del escape (Hz base, Hz más por cada 1000 rpm, Q, ganancia) y saturación.
+     * Cómo suena cada motor (1.0.123). El sonido es la suma de los armónicos del ciclo de 4 tiempos
+     * (rpm/120 Hz): pesan los múltiplos de la frecuencia de explosión ([cylinders]); los de media
+     * explosión ([half]) dan el retumbe (en el V8 de cigüeñal cruzado, el borboteo) y el resto
+     * ([rough]) la aspereza. La forma la dan las resonancias del escape ([formants]: Hz, Hz más por
+     * cada 1000 rpm, anchura en octavas, ganancia), casi todo entre 100 y 500 Hz: ahí está el gruñido
+     * y ahí lo reproduce cualquier altavoz (antes eran chasquidos regulares: por un altavoz sin
+     * graves sonaba a mosquito).
      */
     internal class Engine(
-        val events: FloatArray,
-        val gains: FloatArray,
-        val res: Array<FloatArray>,
-        val body: Float,
-        val noise: Float,
+        val cylinders: Int,
+        val half: Float,
+        val rough: Float,
+        val formants: Array<FloatArray>,
+        val bass: Float,
+        val breath: Float,
         val drive: Float,
-        val jitter: Float,
+        val electric: Boolean = false,
     )
 
     internal val ENGINES = mapOf(
-        // El 318d con algo más de garra: 4 en línea con escape grave y un punto de rasgado.
+        // El 318d con algo más de garra: 4 en línea, gruñido grave y algo áspero.
         Style.SPORT4 to Engine(
-            floatArrayOf(0f, 0.25f, 0.5f, 0.75f), floatArrayOf(1f, 0.86f, 0.97f, 0.83f),
-            arrayOf(floatArrayOf(95f, 14f, 3.2f, 1.0f), floatArrayOf(240f, 30f, 4.5f, 0.55f), floatArrayOf(820f, 60f, 2.4f, 0.22f)),
-            body = 0.9f, noise = 0.20f, drive = 2.2f, jitter = 0.06f,
+            4, half = 0.40f, rough = 0.10f,
+            formants = arrayOf(floatArrayOf(150f, 14f, 0.75f, 1.0f), floatArrayOf(420f, 30f, 0.45f, 0.30f)),
+            bass = 0.55f, breath = 0.22f, drive = 1.5f,
         ),
-        // 6 en línea: fino, uniforme y más agudo arriba.
+        // 6 en línea: suave y redondo, más metálico arriba.
         Style.INLINE6 to Engine(
-            FloatArray(6) { it / 6f }, floatArrayOf(1f, 0.95f, 0.99f, 0.96f, 1f, 0.94f),
-            arrayOf(floatArrayOf(140f, 22f, 3.5f, 0.9f), floatArrayOf(380f, 55f, 5f, 0.6f), floatArrayOf(1250f, 90f, 3f, 0.30f)),
-            body = 0.6f, noise = 0.12f, drive = 1.8f, jitter = 0.03f,
+            6, half = 0.22f, rough = 0.05f,
+            formants = arrayOf(floatArrayOf(210f, 20f, 0.7f, 1.0f), floatArrayOf(640f, 45f, 0.45f, 0.40f)),
+            bass = 0.40f, breath = 0.15f, drive = 1.3f,
         ),
-        // V8 de cigüeñal cruzado: orden de bancadas I D I I D I D D, de ahí el borboteo.
+        // V8 de cigüeñal cruzado: mucho retumbe a media explosión.
         Style.V8 to Engine(
-            FloatArray(8) { it / 8f }, floatArrayOf(1f, 0.68f, 1f, 0.97f, 0.70f, 1f, 0.66f, 0.72f),
-            arrayOf(floatArrayOf(72f, 12f, 3f, 1.1f), floatArrayOf(185f, 26f, 4f, 0.65f), floatArrayOf(560f, 45f, 2.6f, 0.25f)),
-            body = 1.1f, noise = 0.16f, drive = 2.6f, jitter = 0.08f,
+            8, half = 0.75f, rough = 0.20f,
+            formants = arrayOf(floatArrayOf(125f, 10f, 0.8f, 1.0f), floatArrayOf(360f, 25f, 0.5f, 0.35f)),
+            bass = 0.70f, breath = 0.25f, drive = 1.7f,
         ),
+        // Eléctrico: silbido que sube con la velocidad; solo al acelerar de bajas a medias vueltas.
+        Style.ELECTRIC to Engine(0, 0f, 0f, emptyArray(), 0f, 0.05f, 1.1f, electric = true),
     )
 
     // ---------------------------------------------------------------- datos del motor
@@ -179,24 +187,6 @@ object EngineSound {
 
     // ---------------------------------------------------------------- síntesis
 
-    /** Biquad paso banda (RBJ, ganancia de pico constante). */
-    internal class Band {
-        var b0 = 0f; var b2 = 0f; var a1 = 0f; var a2 = 0f
-        var x1 = 0f; var x2 = 0f; var y1 = 0f; var y2 = 0f
-        fun set(f: Float, q: Float, sr: Float) {
-            val w = 2 * PI.toFloat() * min(f, sr * 0.45f) / sr
-            val alpha = sin(w) / (2 * q)
-            val a0 = 1 + alpha
-            b0 = alpha / a0; b2 = -alpha / a0
-            a1 = -2 * kotlin.math.cos(w) / a0; a2 = (1 - alpha) / a0
-        }
-        fun step(x: Float): Float {
-            val y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2
-            x2 = x1; x1 = x; y2 = y1; y1 = y
-            return y
-        }
-    }
-
     private fun run() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         val am = app.getSystemService(AudioManager::class.java)
@@ -215,6 +205,7 @@ object EngineSound {
             val engine = ENGINES[st]
             // Lo que se quiere sonar ahora: rpm previstas, carga y volumen.
             var targetRpm = 0f
+            var targetKmh = 0f
             var targetGain = 0f
             var targetLoad = 0f
             if (engine != null) {
@@ -223,8 +214,9 @@ object EngineSound {
                     val (r2, k2) = testCurve(now - testStart + 50)
                     slope = (r2 - r) * 20f; kmhSlope = (k2 - k) * 20f
                     targetRpm = r
+                    targetKmh = k
                     targetLoad = loadFor(slope, kmhSlope)
-                    targetGain = level * gainFor(r, targetLoad, moving = true)
+                    targetGain = level * styleGain(engine, r, targetLoad, moving = true)
                 } else {
                     val l = last; val p = prev
                     if (l != null && now - l.t < STALE_MS && l.rpm >= RUNNING_RPM) {
@@ -237,9 +229,10 @@ object EngineSound {
                         // Extrapola desde la última lectura (como mucho 150 ms) y un poco por delante.
                         val ahead = min((now - l.t) / 1000f, 0.15f) + LEAD_S
                         targetRpm = (l.rpm + slope * ahead).coerceIn(RUNNING_RPM.toFloat(), 7000f)
+                        targetKmh = max(0f, l.kmh + kmhSlope * ahead)
                         targetLoad = loadFor(slope, kmhSlope)
                         val moving = l.kmh >= 3f || l.rpm > 1300f
-                        targetGain = level * gainFor(targetRpm, targetLoad, moving)
+                        targetGain = level * styleGain(engine, targetRpm, targetLoad, moving)
                     }
                 }
                 // El asistente manda: callado mientras escucha, bajo mientras habla.
@@ -262,7 +255,7 @@ object EngineSound {
                 if (track == null) { status = "sin salida de audio"; Thread.sleep(1000); continue }
                 if (voice.rpm < 1f) voice.rpm = targetRpm
             }
-            voice.render(buf, block, engine ?: ENGINES.getValue(Style.SPORT4), targetRpm, targetLoad, targetGain, slope, pops)
+            voice.render(buf, block, engine ?: ENGINES.getValue(Style.SPORT4), targetRpm, targetKmh, targetLoad, targetGain, slope, pops)
             status = "${st.label} · ${voice.rpm.toInt()} rpm · carga ${(voice.load * 100).toInt()} % · volumen ${(voice.gain * 100).toInt()} %" +
                 if (testing) " · prueba" else ""
             val t = track ?: continue
@@ -274,75 +267,155 @@ object EngineSound {
 
 
     /**
-     * El motor sintetizado: guarda su estado (fase del ciclo, filtros, fundidos) y rellena [buf]
-     * con [n] muestras siguiendo las rpm, la carga y el volumen pedidos. Sin nada de Android: así se
-     * puede renderizar en las pruebas a un WAV.
+     * El motor sintetizado: guarda su estado (fase del ciclo, armónicos, filtros, fundidos) y rellena
+     * [buf] con [block] muestras siguiendo las rpm, la velocidad, la carga y el volumen pedidos. Sin
+     * nada de Android: así se puede renderizar en las pruebas a un WAV.
      */
     internal class Voice(private val sr: Int, seed: Long = System.nanoTime()) {
-        private val bands = Array(3) { Band() }
-        private val popBand = Band().apply { set(2200f, 1.6f, sr.toFloat()) }
         private val rnd = java.util.Random(seed)
-        private var phase = 0f          // posición en el ciclo de 2 vueltas (0..1)
-        var rpm = 0f                    // rpm suavizadas que suenan
+        private var phase = 0.0                 // posición en el ciclo de 2 vueltas (0..1)
+        private var ePhase = 0.0                // fase del silbido eléctrico
+        private var t = 0.0
+        var rpm = 0f                            // rpm suavizadas que suenan
+        var kmh = 0f
         var load = 0f
-        var gain = 0f                   // volumen actual (con fundidos)
-        private var env = 0f            // golpe de la explosión
+        var gain = 0f                           // volumen actual (con fundidos)
+        private val amp = FloatArray(MAX_H + 1)       // amplitud de cada armónico (la que suena)
+        private val target = FloatArray(MAX_H + 1)
+        private val walk = FloatArray(MAX_H + 1)      // deriva lenta de cada armónico: lo hace vivo
+        private val offset = FloatArray(MAX_H + 1) { rnd.nextFloat() }
+        private var wobble = 0f
+        private var lastFire = -1
         private var popEnv = 0f
-        private var bodyLp = 0f
-        private var dcX = 0f
-        private var dcY = 0f
+        private var nHp = 0f; private var nLp = 0f; private var nLp2 = 0f
+        private var pLp = 0f; private var pHp = 0f
+        private var dcX = 0f; private var dcY = 0f
 
-        fun render(buf: FloatArray, block: Int, eng: Engine, targetRpm: Float, targetLoad: Float, targetGain: Float, slope: Float, pops: Boolean) {
+        fun render(buf: FloatArray, block: Int, eng: Engine, targetRpm: Float, targetKmh: Float, targetLoad: Float, targetGain: Float, slope: Float, pops: Boolean) {
             val dt = block / sr.toFloat()
             // Suavizado: rápido si caen las vueltas de golpe (cambio de marcha), suave si no.
             val tau = if (targetRpm < rpm - 250f) 0.018f else 0.045f
             rpm += (targetRpm - rpm) * (1 - exp(-dt / tau))
+            kmh += (targetKmh - kmh) * (1 - exp(-dt / 0.08f))
             load += (targetLoad - load) * (1 - exp(-dt / 0.12f))
-            for (i in 0 until 3) {
-                val r = eng.res[i]
-                bands[i].set(r[0] + r[1] * rpm / 1000f * (0.6f + 0.6f * load), r[2], sr.toFloat())
-            }
-            val cycleHz = rpm / 120f       // ciclos de 4 tiempos por segundo
-            val step = cycleHz / sr
-            val decay = exp(-1f / (0.0028f * sr))
-            val popDecay = exp(-1f / (0.012f * sr))
-            val bodyK = 1 - exp(-2 * PI.toFloat() * min(cycleHz * eng.events.size * 2.2f, 900f) / sr)
-            val drive = eng.drive * (0.7f + 0.6f * load)
-            val norm = 1f / tanh(drive)
-            val overrun = pops && slope < -700f && rpm > 1800f
-            val gStep = (targetGain - gain) / block
-            for (n in 0 until block) {
-                val before = phase
-                phase += step
-                val wrapped = phase >= 1f
-                if (wrapped) phase -= 1f
-                // ¿Ha tocado alguna explosión en este paso?
-                for (e in eng.events.indices) {
-                    val pos = eng.events[e]
-                    val hit = if (wrapped) (pos >= before || pos < phase) else (pos >= before && pos < phase)
-                    if (hit) {
-                        val j = 1f + eng.jitter * (rnd.nextFloat() * 2 - 1)
-                        env = eng.gains[e] * j * (0.55f + 0.45f * load)
-                        if (overrun && rnd.nextFloat() < 0.05f) popEnv = 0.5f + 0.5f * rnd.nextFloat()
-                    }
+            // Fundidos: sube en unos 80 ms y baja en 250 (antes saltaba en un bloque de 5 ms y chascaba).
+            val g0 = gain
+            val g1 = gain + (targetGain - gain) * (1 - exp(-dt / (if (targetGain > gain) 0.08f else 0.25f)))
+            val gStep = (g1 - g0) / block
+            if (eng.electric) renderElectric(buf, block, eng, g0, gStep)
+            else renderEngine(buf, block, eng, g0, gStep, slope, pops)
+            gain = if (targetGain == 0f && g1 < 0.0005f) 0f else g1
+        }
+
+        private fun renderEngine(buf: FloatArray, block: Int, eng: Engine, g0: Float, gStep: Float, slope: Float, pops: Boolean) {
+            wobble = (wobble + (rnd.nextFloat() * 2 - 1) * 0.25f) * 0.92f
+            val cycleHz = rpm / 120f * (1f + 0.004f * wobble)
+            val n = eng.cylinders
+            val halfN = max(1, n / 2)
+            val top = min(MAX_H, (MAX_F / max(cycleHz, 1f)).toInt())
+            val cut = 420f + 650f * load + 0.06f * rpm
+            var sum = 0f
+            for (m in 1..MAX_H) {
+                if (m > top) { target[m] = 0f; continue }
+                val f = m * cycleHz
+                val w = when { m % n == 0 -> 1f; m % halfN == 0 -> eng.half; else -> eng.rough }
+                var env = eng.bass / sqrt(1f + (f / 85f).let { it * it * it * it })
+                for (fo in eng.formants) {
+                    val center = fo[0] + fo[1] * rpm / 1000f
+                    val o = (ln(f / center) / LN2) / fo[2]
+                    env += fo[3] * exp(-0.5f * o * o)
                 }
-                val noise = rnd.nextFloat() * 2 - 1
-                val x = env * (1f + eng.noise * noise)
-                env *= decay
+                val hi = 1f / (1f + (f / cut).let { it * it * it * it })
+                walk[m] = (walk[m] + (rnd.nextFloat() * 2 - 1) * 0.2f) * 0.9f
+                val a = w * env * hi * (1f + (if (m % n == 0) 0.15f else 0.45f) * walk[m])
+                target[m] = max(0f, a)
+                sum += target[m] * target[m]
+            }
+            val norm = if (sum > 0f) 0.42f / sqrt(sum) else 0f
+            for (m in 1..MAX_H) target[m] *= norm
+            val step = cycleHz / sr
+            val drive = eng.drive * (0.8f + 0.5f * load)
+            val dnorm = 1f / tanh(drive)
+            val overrun = pops && slope < -700f && rpm > 1800f
+            val popDecay = exp(-1f / (0.015f * sr))
+            val nA = 1 - exp(-2 * PI.toFloat() * 520f / sr)
+            val nH = 1 - exp(-2 * PI.toFloat() * 110f / sr)
+            val pA = 1 - exp(-2 * PI.toFloat() * 2600f / sr)
+            val pH = 1 - exp(-2 * PI.toFloat() * 700f / sr)
+            val top2 = min(MAX_H, top + 1)
+            for (i in 0 until block) {
+                val k = (i + 1).toFloat() / block
+                phase += step
+                if (phase >= 1.0) phase -= 1.0
                 var y = 0f
-                for (i in 0 until 3) y += bands[i].step(x) * eng.res[i][3]
-                bodyLp += (x - bodyLp) * bodyK
-                y += bodyLp * eng.body
-                if (popEnv > 0.001f) { y += popBand.step(noise * popEnv) * 1.4f; popEnv *= popDecay }
-                y = tanh(y * drive) * norm
-                // Quita la continua.
+                for (m in 1..top2) {
+                    val a = amp[m] + (target[m] - amp[m]) * k
+                    if (a < 1e-5f) continue
+                    val p = m * phase + offset[m]
+                    y += a * SIN[((p - kotlin.math.floor(p)) * TABLE).toInt() and (TABLE - 1)]
+                }
+                // Soplido del escape: ruido grave que late con cada explosión.
+                val fireAngle = phase * n
+                val pulse = kotlin.math.cos(2 * PI * (fireAngle - kotlin.math.floor(fireAngle))).toFloat().let { if (it > 0) it * it else 0f }
+                val noise = rnd.nextFloat() * 2 - 1
+                nLp += (noise - nLp) * nA
+                nLp2 += (nLp - nLp2) * nA
+                nHp += (nLp2 - nHp) * nH
+                y += (nLp2 - nHp) * 3f * pulse * eng.breath * (0.4f + 0.6f * load)
+                // Petardeo: en alguna explosión al soltar gas desde arriba.
+                val fire = fireAngle.toInt()
+                if (fire != lastFire) {
+                    lastFire = fire
+                    if (overrun && rnd.nextFloat() < 0.05f) popEnv = 0.5f + 0.5f * rnd.nextFloat()
+                }
+                if (popEnv > 0.001f) {
+                    pLp += (noise - pLp) * pA
+                    pHp += (pLp - pHp) * pH
+                    y += (pLp - pHp) * 2.2f * popEnv
+                    popEnv *= popDecay
+                }
+                y = tanh(y * drive) * dnorm
                 val o = y - dcX + 0.995f * dcY
                 dcX = y; dcY = o
-                gain += gStep
-                buf[n] = (o * gain * OUT).coerceIn(-1f, 1f)
+                buf[i] = (o * (g0 + gStep * (i + 1)) * OUT).coerceIn(-1f, 1f)
             }
-            gain = targetGain
+            for (m in 1..MAX_H) amp[m] = target[m]
         }
+
+        /** Silbido eléctrico: el tono sube con la velocidad (sin escalones al cambiar de marcha). */
+        private fun renderElectric(buf: FloatArray, block: Int, eng: Engine, g0: Float, gStep: Float) {
+            val f0 = 150f + 10.5f * kmh
+            val air = 1 - exp(-2 * PI.toFloat() * 3500f / sr)
+            for (i in 0 until block) {
+                t += 1.0 / sr
+                val vib = 1.0 + 0.004 * sin(2 * PI * 5.5 * t)
+                ePhase += f0 * vib / sr
+                val p = ePhase
+                fun s(k: Double): Float = SIN[(((k * p) - kotlin.math.floor(k * p)) * TABLE).toInt() and (TABLE - 1)]
+                var y = 0.55f * s(1.0) + (0.12f + 0.15f * load) * s(2.0) + 0.08f * s(3.0) + 0.30f * s(0.5) + 0.06f * s(2.73)
+                val noise = rnd.nextFloat() * 2 - 1
+                nLp += (noise - nLp) * air
+                y += nLp * eng.breath
+                y = tanh(y * eng.drive) / tanh(eng.drive)
+                buf[i] = (y * 0.8f * (g0 + gStep * (i + 1)) * OUT).coerceIn(-1f, 1f)
+            }
+        }
+    }
+
+    private const val MAX_H = 48
+    private const val MAX_F = 1500f
+    private const val TABLE = 4096
+    private val LN2 = ln(2f)
+    private val SIN = FloatArray(TABLE) { sin(2 * PI * it / TABLE).toFloat() }
+
+    /**
+     * Volumen del eléctrico: solo al acelerar y de bajas a medias vueltas (unas 1000 a 3200 rpm);
+     * a velocidad constante o arriba, nada.
+     */
+    internal fun electricGain(rpm: Float, load: Float, moving: Boolean): Float {
+        if (!moving || load <= 0f) return 0f
+        fun smooth(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        return Math.pow(load.toDouble(), 0.7).toFloat() * smooth(900f, 1300f, rpm) * (1f - smooth(2800f, 3400f, rpm))
     }
 
     private fun openTrack(sr: Int, block: Int): AudioTrack {
@@ -360,6 +433,9 @@ object EngineSound {
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
     }
+
+    internal fun styleGain(e: Engine, rpm: Float, load: Float, moving: Boolean) =
+        if (e.electric) electricGain(rpm, load, moving) else gainFor(rpm, load, moving)
 
     /** Carga estimada 0..1: lo que suben las vueltas o, al cambiar de marcha, lo que sigue subiendo la velocidad. */
     internal fun loadFor(rpmPerS: Float, kmhPerS: Float): Float =
