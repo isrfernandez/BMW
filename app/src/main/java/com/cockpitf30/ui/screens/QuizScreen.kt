@@ -1,6 +1,11 @@
 package com.cockpitf30.ui.screens
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -86,14 +91,22 @@ fun QuizScreen() {
             if (Quiz.game.value?.over == true) Quiz.game.value = null
         }
     }
-    val g = game
-    Column(Modifier.fillMaxSize().padding(horizontal = 34.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    // Al contestar se ve un momento cuál era la buena, antes de pasar a la siguiente o al final.
+    var seen by remember { mutableStateOf(game) }
+    val now = game; val before = seen
+    val answered = now != null && before != null && now.log.size == before.log.size + 1 && now.players == before.players
+    LaunchedEffect(game) { if (answered) delay(REVEAL_MS); seen = game }
+    // Se decide al componer (no en el efecto): así la siguiente no asoma ni un fotograma.
+    val g = if (answered) before!!.copy(lastOk = now!!.lastOk, scores = now.scores) else now
+    // En la demo, el rótulo va arriba: el marcador, por debajo.
+    val top = if (com.cockpitf30.ui.components.DemoTour.running) 108.dp else 20.dp
+    Column(Modifier.fillMaxSize().padding(start = 34.dp, end = 34.dp, top = top, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (g == null) { Waiting(); return@Column }
         Header(g)
         when {
             g.over -> Results(g, Modifier.weight(1f))
             g.paused -> Message("En pausa", "Di «seguimos jugando»", Modifier.weight(1f))
-            else -> Question(g, Modifier.weight(1f))
+            else -> androidx.compose.runtime.key(g.asked) { Question(g, answered, Modifier.weight(1f)) }
         }
     }
 }
@@ -137,11 +150,15 @@ private fun Header(g: QuizGame) {
 }
 
 @Composable
-private fun Question(g: QuizGame, modifier: Modifier) {
+private fun Question(g: QuizGame, answered: Boolean, modifier: Modifier) {
     val car by VehicleRepository.state.collectAsStateWithLifecycle()
     val eyesOnRoad = g.turn == 0 && (car.speedKmh ?: 0) > 5
+    // Las respuestas entran una detrás de otra.
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(650, easing = FastOutSlowInEasing)) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (eyesOnRoad) Message("${g.who}, contesta de viva voz", "La pregunta no se enseña en tu turno con el coche en marcha", Modifier.weight(1f))
+        if (eyesOnRoad && answered) Message(if (g.lastOk == true) "¡Correcto!" else "Esta vez no", g.who, Modifier.weight(1f), if (g.lastOk == true) Good else Bad)
+        else if (eyesOnRoad) Message("${g.who}, contesta de viva voz", "La pregunta no se enseña en tu turno con el coche en marcha", Modifier.weight(1f))
         else {
             Box(Modifier.fillMaxWidth().weight(0.8f), contentAlignment = Alignment.Center) {
                 // Encoge si es larga, pero nunca por debajo de lo que se lee desde atrás.
@@ -149,9 +166,17 @@ private fun Question(g: QuizGame, modifier: Modifier) {
             }
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 g.options.forEachIndexed { i, o ->
+                    val hit = answered && i == g.right
+                    val pop by animateFloatAsState(if (hit) 1.04f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "hit")
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(Cockpit.Surface.copy(alpha = 0.85f))
-                            .border(3.dp, playerColor(g.turn).copy(alpha = 0.75f), RoundedCornerShape(26.dp))
+                        Modifier.weight(1f).fillMaxHeight()
+                            .graphicsLayer {
+                                val k = (enter.value * 1.6f - i * 0.3f).coerceIn(0f, 1f)
+                                alpha = k * (if (answered && !hit) 0.35f else 1f); translationY = (1f - k) * 60f
+                                scaleX = pop; scaleY = pop
+                            }
+                            .clip(RoundedCornerShape(26.dp)).background(if (hit) Good.copy(alpha = 0.38f) else Cockpit.Surface.copy(alpha = 0.85f))
+                            .border(if (hit) 5.dp else 3.dp, if (hit) Good else playerColor(g.turn).copy(alpha = 0.75f), RoundedCornerShape(26.dp))
                             .focusProperties { canFocus = false }.clickable { VoiceAssistant.quizTap(g.asked, i) }.padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
@@ -161,7 +186,10 @@ private fun Question(g: QuizGame, modifier: Modifier) {
                 }
             }
         }
-        Status(g)
+        if (answered) Text(
+            if (g.lastOk == true) "¡Correcto, ${g.who}!" else "Era ${g.options[g.right]}", Modifier.fillMaxWidth().height(46.dp),
+            fontSize = 34.sp, fontWeight = FontWeight.Bold, color = if (g.lastOk == true) Good else Bad, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        ) else Status(g)
     }
 }
 
@@ -180,9 +208,9 @@ private fun Status(g: QuizGame) {
 }
 
 @Composable
-private fun Message(title: String, sub: String, modifier: Modifier) {
+private fun Message(title: String, sub: String, modifier: Modifier, color: Color = Cockpit.Text) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Big(title, 60.sp)
+        Big(title, 60.sp, color = color)
         Text(sub, fontSize = 28.sp, color = Cockpit.TextDim, textAlign = TextAlign.Center)
     }
 }
@@ -290,6 +318,8 @@ private fun Confetti(modifier: Modifier) {
 }
 
 private const val CONFETTI_MS = 6_000L
+/** Lo que se ve la respuesta buena antes de seguir. */
+private const val REVEAL_MS = 1_900L
 
 // ---------------------------------------------------------------- piezas
 

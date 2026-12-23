@@ -9,6 +9,22 @@ import org.junit.Test
 import kotlin.random.Random
 
 class QuizTest {
+    @Test fun laFinalDeLaDemoAcabaConGanadoraYLogro() {
+        for (seed in 0..20) {
+            val (g, text) = Quiz.demoFinal("Capi", "Lourdes", kotlin.random.Random(seed))
+            assertEquals("Capi", g.who)
+            assertEquals(listOf(2, 3), g.players.indices.map { p -> g.answersOf(p).count { it } })
+            assertTrue(g.question in text && g.options.all { it in text })
+            val (n, _) = Quiz.answer(g, g.right)
+            assertEquals("Lourdes", n.who)
+            assertEquals(listOf(3, 3), n.scores)
+            assertTrue(n.question != g.question && !n.over)
+            val (end, last) = Quiz.answer(n, n.right)
+            assertTrue(end.over && "Gana Lourdes" in last)
+            assertEquals("Racha imparable", Quiz.award(end).title)
+        }
+    }
+
     @Test fun todasLasPreguntasSeEntienden() {
         val items = QuizBank.ITEMS + QuizBankMore.ITEMS
         assertTrue("${items.size}", items.size >= 600 && items.size == Quiz.size)

@@ -24,6 +24,8 @@ data class QuizGame(
     val lastText: String? = null,
     /** Aciertos y fallos en orden (la respuesta n es del jugador n % jugadores). */
     val log: List<Boolean> = emptyList(),
+    /** Preguntas ya elegidas, en orden (la demo); vacío: al azar del banco. */
+    val script: List<QuizItem> = emptyList(),
 ) {
     fun answersOf(player: Int) = log.filterIndexed { i, _ -> i % players.size == player }
     val turn get() = (asked - 1) % players.size
@@ -60,11 +62,26 @@ object Quiz {
         return g to "$intro ${ask(g)}"
     }
 
+    /** Dos preguntas cortas y con sorpresa para la demo. */
+    private val DEMO = listOf(
+        QuizItem("¿Cuál es el animal más rápido del mundo?", listOf("El halcón peregrino", "El guepardo", "El galgo"), "En picado pasa de trescientos por hora."),
+        QuizItem("¿De qué color es la caja negra de un avión?", listOf("Naranja", "Negra", "Gris"), "Así se encuentra mejor."),
+    )
+
+    /**
+     * Demo (1.0.128): la última ronda de una partida reñida, 2 a 3. Con una sola pregunta por cabeza el
+     * marcador y el gráfico final salían vacíos; así hay emoción, racha y logro en medio minuto.
+     */
+    fun demoFinal(driver: String, guest: String, random: Random = Random.Default): Pair<QuizGame, String> {
+        val log = listOf(true, false, false, true, true, true, false, true) // conductor, invitada, conductor…
+        val g = next(QuizGame(listOf(driver, guest), listOf(2, 3), PER_PLAYER * 2, log.size, "", emptyList(), 0, null, log = log, script = DEMO), random)
+        return g to "¡Última ronda! $guest gana tres a dos. ${ask(g)}"
+    }
+
     private fun next(g: QuizGame, random: Random): QuizGame {
-        val q = Personality.recent.choose(ITEMS.map { it.q }, random)!!
-        val item = ITEMS.first { it.q == q }
+        val item = g.script.firstOrNull() ?: Personality.recent.choose(ITEMS.map { it.q }, random)!!.let { q -> ITEMS.first { it.q == q } }
         val mixed = item.options.shuffled(random)
-        return g.copy(asked = g.asked + 1, question = item.q, options = mixed, right = mixed.indexOf(item.options[0]), note = item.note)
+        return g.copy(asked = g.asked + 1, question = item.q, options = mixed, right = mixed.indexOf(item.options[0]), note = item.note, script = g.script.drop(1))
     }
 
     /** La pregunta con sus opciones, para leerla. */

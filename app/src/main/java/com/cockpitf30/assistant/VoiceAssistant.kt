@@ -2026,9 +2026,39 @@ object VoiceAssistant {
         }
     }
 
-    /** Demo: la partida corta (una pregunta por jugador) para llegar al marcador y al logro final. */
-    fun demoQuizShort() {
-        Quiz.game.value?.takeIf { !it.over }?.let { g -> Quiz.game.value = g.copy(total = minOf(g.total, maxOf(g.players.size, g.asked))) }
+    /** Demo: se sube [name], con su bienvenida ([text]) siempre igual (en ruta van variando). */
+    fun demoPassenger(name: String, heard: String, text: String) = demoSay(heard) { now ->
+        savePassengers(Passengers.set(Passengers.Session(), listOf(name), now))
+        text
+    }
+
+    /** Demo: la última ronda de una partida reñida contra [guest] (ver [Quiz.demoFinal]). */
+    fun demoQuiz(guest: String, heard: String) = demoSay(heard) { now ->
+        val (g, text) = Quiz.demoFinal(Personality.userName?.takeIf { it.isNotBlank() } ?: "Piloto", guest)
+        quizOn(g, now)
+        text
+    }
+
+    /** Demo: quien conduce acierta de viva voz y queda la pregunta decisiva. */
+    fun demoQuizRight(heard: String) = demoSay(heard) { now ->
+        val g = Quiz.game.value ?: return@demoSay null
+        val (n, _) = Quiz.answer(g, g.right)
+        quizOn(n, now)
+        "¡Correcto! ${g.note.orEmpty()} ¡Empate a ${n.scores.max()}! ${n.who}, si aciertas, ganas. ${n.question} " + Quiz.ask(n).substringAfter(n.question).trim()
+    }
+
+    /** Demo: [heard] en la burbuja y, encima, lo que contesta [reply]. */
+    private fun demoSay(heard: String, reply: (Long) -> String?) {
+        if (!::app.isInitialized) return
+        scope.launch {
+            demoVoice()
+            val now = System.currentTimeMillis()
+            val text = reply(now) ?: return@launch
+            conversation.record(heard, null, text, now)
+            logState("demo: «$heard»")
+            _state.update { it.copy(heard = heard) }
+            say(text)
+        }
     }
 
     private suspend fun demoVoice() {
@@ -2745,13 +2775,14 @@ object VoiceAssistant {
         // Se guardan las preguntas hechas: al contestar tocando no se guardaban y podían repetirse otro día.
         saveRecent()
         lastActivityAt = System.currentTimeMillis()
-        say(text, listenAfter = if (Quiz.playing) QUIZ_LISTEN_MS else if (conversation.pending != null && settings().assistantFollowUp) ASKED_MS else 0L)
+        say(text, listenAfter = if (demoHold) 0L else if (Quiz.playing) QUIZ_LISTEN_MS else if (conversation.pending != null && settings().assistantFollowUp) ASKED_MS else 0L)
     }
 
     /** Cada 2 s: si nadie contesta (o un aviso ha cortado la pregunta), la repite una vez; luego, pausa. */
     private fun quizTick() {
         val g = Quiz.game.value ?: return
-        if (!Quiz.playing) return
+        // En la demo lleva la partida el guion.
+        if (!Quiz.playing || demoHold) return
         val now = System.currentTimeMillis()
         // Mandarla callar («para», tocar la tarjeta del asistente) pausa el juego sin decir nada más.
         if (hushSeq != quizHush) { Quiz.game.value = g.copy(paused = true); conversation.ask(null, now); logState("juego en pausa: la has mandado callar"); return }

@@ -106,6 +106,8 @@ object DemoTour {
         val clusterPage: Int? = null,
         /** Diseño del Inicio que se enseña (cuadro y tarjetas, o pantalla completa). */
         val layout: HomeLayout = HomeLayout.CLASSIC,
+        /** No se cambia de escena hasta que el guion acabe (false: el guion dura lo que la escena). */
+        val hold: Boolean = true,
         val run: (suspend Cue.() -> Unit)? = null,
     )
 
@@ -118,8 +120,9 @@ object DemoTour {
     const val ASK_QUIZ = "vamos a jugar"
     const val ASK_SLEEP = "¿dónde puedo dormir esta noche?"
     const val ASK_NEARBY = "¿qué hay por aquí?"
-    /** El acompañante de la demo (nombre que vale para cualquiera). */
-    const val PASSENGER = "Álex"
+    /** La acompañante de la demo. */
+    const val PASSENGER = "Lourdes"
+    const val PASSENGER_WELCOME = "¡Bienvenida a bordo, $PASSENGER! Soy Athoox, el copiloto de serie. Cinturón, buena música y conversación: del resto me ocupo yo."
     const val ASK_PASSENGER = "me acompaña $PASSENGER"
     const val ASK_PASSENGER_BYE = "$PASSENGER se baja aquí"
 
@@ -157,7 +160,7 @@ object DemoTour {
         },
         Step(Screen.HOME, "Acompañantes · se sube", "«Me acompaña $PASSENGER»: le saluda por su nombre y desde entonces reparte la conversación entre los dos.", 18, clusterPage = -1) {
             delay(400)
-            VoiceAssistant.demoAsk(ASK_PASSENGER)
+            VoiceAssistant.demoPassenger(PASSENGER, ASK_PASSENGER, PASSENGER_WELCOME)
             speaks(); quiet()
             caption("Su turno: curiosidades, adivinanzas o un recado para $PASSENGER. Al conductor se le sigue hablando igual.")
             delay(500)
@@ -166,7 +169,7 @@ object DemoTour {
         Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: cobre, cobre rosado y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
         Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo, juego… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
-        Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 6,
+        Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 5,
             clusterPage = -1, layout = HomeLayout.FULL),
         Step(Screen.CARDS, "Pantalla completa · tarjetas", "Con Home (o diciendo «menú») se abren las tarjetas en grande; Home vuelve al cuadro.", 6, layout = HomeLayout.FULL),
         Step(Screen.HOME, "Barra lateral", "Mantén pulsado un botón y arrástralo (o OK mantenido y ruleta) para cambiar el orden. La demo no lo guarda.", 7, clusterPage = 1) {
@@ -199,7 +202,7 @@ object DemoTour {
             delay(400)
             VoiceAssistant.demoAsk(ASK_SLEEP)
         },
-        Step(Screen.TRIP, "Viaje", "Ordenador de a bordo: viaje actual y anteriores, consumo, distancia y tiempo.", 8) {
+        Step(Screen.TRIP, "Viaje", "Ordenador de a bordo: viaje actual y anteriores, consumo, distancia y tiempo.", 8, hold = false) {
             delay(3000)
             caption("Al parar el motor sale el resumen del trayecto con la nota de eficiencia y la semana.")
             TripComputer.showSummary()
@@ -248,35 +251,39 @@ object DemoTour {
                 }
             } finally { tourPick = null }
         },
-        Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 6),
+        Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 5),
         Step(Screen.PHONE, "Teléfono", "Agenda y llamadas; también por voz: «Athoox, llama a…».", 4),
-        Step(Screen.QUIZ, "Juego de preguntas", "«Vamos a jugar»: más de 600 preguntas por turnos entre tú y $PASSENGER, con marcador y logro final.", 32) {
-            delay(300)
-            VoiceAssistant.demoAsk(ASK_QUIZ)
-            speaks()
-            // En la demo, una pregunta por cabeza: así se llega al marcador y al logro.
-            VoiceAssistant.demoQuizShort()
-            caption("Tu turno con el coche en marcha: la pregunta no sale en pantalla (ojos en la carretera), se contesta de viva voz.")
-            quiet(30_000L)
+        Step(Screen.QUIZ, "Juego de preguntas", "Más de 600 preguntas por turnos entre quienes vais en el coche, con marcador y logro final. «¡Vamos a jugar!»", 40) {
+            // En un semáforo: con el coche parado la pregunta del conductor también se enseña (en marcha, solo de viva voz).
+            DemoDrive.target = 0f
+            var w = 0L
+            while ((VehicleRepository.state.value.speedKmh ?: 0) > 3 && w < 6_000) { delay(100); w += 100 }
+            VoiceAssistant.demoQuiz(PASSENGER, ASK_QUIZ)
+            caption("Última ronda. Parado en el semáforo, tu pregunta sale en pantalla; en marcha solo se oye: ojos en la carretera.")
+            speaks(); quiet(20_000L)
             val g = com.cockpitf30.assistant.Quiz.game.value ?: return@Step
-            val said = listOf("uno", "dos", "tres")[g.right.coerceIn(0, 2)]
-            caption("Tú: «La $said». ¡Correcto! Turno de $PASSENGER: su pregunta sí sale en pantalla, y la puede tocar.")
-            delay(600)
-            VoiceAssistant.demoAsk(said)
-            speaks(); quiet(30_000L)
+            val said = "la ${listOf("uno", "dos", "tres")[g.right.coerceIn(0, 2)]}"
+            caption("Tú: «${said.replaceFirstChar { it.uppercase() }}». Se contesta de viva voz, con el número o con la respuesta.")
+            delay(500)
+            VoiceAssistant.demoQuizRight(said)
+            speaks()
+            delay(2_500)
+            caption("La pregunta decisiva es para $PASSENGER: puede decirla o tocarla en la pantalla.")
+            quiet(20_000L)
+            delay(900)
             val g2 = com.cockpitf30.assistant.Quiz.game.value?.takeIf { !it.over } ?: return@Step
+            VoiceAssistant.quizTap(g2.asked, g2.right)
+            caption("¡Gana $PASSENGER! Gráfico de aciertos, racha y logro de la partida.")
+            speaks(); quiet(20_000L)
             delay(1_500)
-            // $PASSENGER toca una respuesta que no es: gana el conductor y sale su logro.
-            VoiceAssistant.quizTap(g2.asked, (g2.right + 1) % 3)
-            caption("Final: gráfico de aciertos por jugador y el logro de quien gana.")
         },
         Step(Screen.HOME, "Acompañantes · se baja", "«$PASSENGER se baja aquí»: se despide; si no lo dices, al acabar el viaje se olvida solo.", 8, clusterPage = -1) {
             delay(400)
             VoiceAssistant.demoAsk(ASK_PASSENGER_BYE)
         },
-        Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 5),
-        Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 5),
-        Step(Screen.APPS, "Apps", "Todas las apps de la radio, en grupos y en el orden que quieras.", 5),
+        Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 4),
+        Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 4),
+        Step(Screen.APPS, "Apps", "Todas las apps de la radio, en grupos y en el orden que quieras.", 3),
         Step(Screen.PERFORMANCE, "Rendimiento · modo Sport", "Paleta roja, potencia y par estimados, G-meter, altitud y cronómetro automático.", 27, mode = DriveMode.SPORT) {
             caption("Primero, parado: con 1 s quieto el cronómetro queda armado.")
             DemoDrive.target = 0f
@@ -452,8 +459,10 @@ object DemoTour {
                     var extra = 0L
                     // Tras un aviso que ha cortado algo, retoma al momento («Retomo la información turística»):
                     // se vuelve a mirar después del respiro para no cambiar de escena a mitad.
-                    while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) {
-                        while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
+                    // Y con el guion a medias tampoco: el juego se cortaba esperando la última respuesta.
+                    fun busy() = assistantTalking() || (s.hold && cue?.isActive == true)
+                    while (busy() && extra < MAX_WAIT_SPEECH_MS) {
+                        while (busy() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
                         delay(AFTER_SPEECH_MS)
                         extra += AFTER_SPEECH_MS
                     }

@@ -55,15 +55,19 @@ object Passengers {
     private val HELLO = listOf(
         "Hola, {p}. Soy Athoox. Qué bien tenerte a bordo. Ponte el cinturón y disfruta del viaje.",
         "Hola, {p}. Soy Athoox, el copiloto de serie. Tranquilidad: el asiento sigue siendo tuyo.",
+        "Te doy la bienvenida a bordo, {p}. Soy Athoox. Cinturón, y a disfrutar del viaje.",
+        "{p}, te doy la bienvenida a bordo. Soy Athoox. Temperatura agradable, conversación garantizada y salida puntual.",
         "Encantado, {p}. Soy Athoox. Si necesitas algo, di: hola Athoox. Aquí no hace falta llevar el volante para mandar.",
         "Hola, {p}. Ya somos uno más. Yo me ocupo de los radares y tú de la conversación. ¿Trato hecho?",
     )
     private val HELLO_DRIVER = listOf(
+        "{p}, te damos la bienvenida a bordo. {d} al volante y Athoox a la conversación.",
         "Hola, {p}. Soy Athoox. Llevo tiempo aguantando a {d}, así que se agradece la compañía.",
         "Bienvenida sea la compañía. Hola, {p}. Vas en buenas manos: {d} conduce y yo vigilo.",
         "Hola, {p}. Soy Athoox. Si {d} canta, avísame y subo la radio.",
     )
     private val HELLO_MANY = listOf(
+        "Os doy la bienvenida a bordo, {p}. Soy Athoox. Cinturones, y a disfrutar del viaje.",
         "Hola, {p}. Soy Athoox. Qué bien teneros a bordo. Cinturones y en marcha.",
         "Hola, {p}. Soy Athoox. Con tanta compañía, esto ya parece una excursión.",
         "Hola, {p}. Soy Athoox. Si necesitáis algo, decid: hola Athoox.",
@@ -71,7 +75,7 @@ object Passengers {
 
     fun hello(names: List<String>, driver: String?, humor: Int, random: Random = Random.Default): String = when {
         names.size > 1 -> fill(pick(HELLO_MANY, random), joined(names), driver)
-        humor < 30 -> "Hola, ${names.first()}. Soy Athoox. Buen viaje."
+        humor < 30 -> "Te doy la bienvenida a bordo, ${names.first()}. Soy Athoox. Buen viaje."
         driver.isNullOrBlank() -> fill(pick(HELLO + LinesPlus.PASSENGER_HELLO, random), names.first(), driver)
         else -> fill(pick(HELLO + HELLO_DRIVER + LinesPlus.PASSENGER_HELLO, random), names.first(), driver)
     }

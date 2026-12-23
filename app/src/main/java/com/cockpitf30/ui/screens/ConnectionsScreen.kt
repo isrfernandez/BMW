@@ -111,7 +111,8 @@ fun ConnectionsScreen(initial: ConnTab = ConnTab.WIFI) {
     }
     LaunchedEffect(Unit) {
         val missing = Connectivity.missingPermissions(context)
-        if (missing.isNotEmpty()) runCatching { perms.launch(missing.toTypedArray()) }
+        // En la demo no se piden permisos: la ventana de Android taparía lo que queda.
+        if (missing.isNotEmpty() && !com.cockpitf30.ui.components.DemoTour.running) runCatching { perms.launch(missing.toTypedArray()) }
     }
 
     ConnectionsContent(st, tab, first) { tab = it }
