@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +59,12 @@ fun alertColor(c: AlertCategory): Color = when (c) {
  * resumen de Wikipedia en los sitios turísticos, o el peligro / la gasolinera. Se oculta sola a
  * los 20 s o al tocarla.
  */
+/** Separación con el borde de arriba y hueco que deja abajo para los botones de las pantallas. */
+const val POPUP_TOP_DP = 8
+const val POPUP_BOTTOM_DP = 96
+/** Ancho útil de la ventanita (440 dp menos los 14 dp de margen a cada lado). */
+private const val INNER_W = 412f
+
 @Composable
 fun RouteAlertPopup(modifier: Modifier = Modifier) {
     val alert by RouteAlerts.current.collectAsStateWithLifecycle()
@@ -75,25 +82,36 @@ fun RouteAlertPopup(modifier: Modifier = Modifier) {
         // Se queda con el último aviso mientras se va ocultando.
         val last = remember { arrayOfNulls<RouteAlert>(1) }
         alert?.let { last[0] = it }
-        last[0]?.let { RouteAlertCard(it, Modifier.clickable { RouteAlerts.hide() }) }
+        // 1.0.121: entera dentro de la pantalla, sin bajar hasta los botones de abajo (en la radio son 480 dp de alto).
+        val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - POPUP_TOP_DP - POPUP_BOTTOM_DP).coerceAtLeast(240)
+        last[0]?.let { RouteAlertCard(it, Modifier.clickable { RouteAlerts.hide() }, maxH) }
     }
 }
 
 @Composable
-fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier) {
+fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier, maxHeightDp: Int = 600) {
     val accent = alertColor(a.category)
     val image: ImageBitmap? = remember(a.id, a.image) {
         a.image?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() }
     }
     Column(
-        modifier.width(440.dp).glassPanel(16.dp, tint = accent, smoke = 0.96f).padding(14.dp),
+        modifier.width(440.dp).heightIn(max = maxHeightDp.dp).glassPanel(16.dp, tint = accent, smoke = 0.96f).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (image != null) {
-            Image(
-                image, a.title, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(10.dp)),
-            )
+            // 1.0.121: la foto entera, sin recortar (salían personas cortadas): se ajusta a su proporción
+            // dentro del hueco (lo que sobra tras el texto, unos 240 dp) y se centra si es vertical.
+            val maxH = (maxHeightDp - 240).coerceIn(110, 220).toFloat()
+            val ratio = (image.width.toFloat() / image.height.coerceAtLeast(1)).coerceIn(0.4f, 3f)
+            var h = INNER_W / ratio
+            var w = INNER_W
+            if (h > maxH) { h = maxH; w = maxH * ratio }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Image(
+                    image, a.title, contentScale = ContentScale.Fit,
+                    modifier = Modifier.width(w.dp).height(h.dp).clip(RoundedCornerShape(10.dp)),
+                )
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(accent))
@@ -104,7 +122,7 @@ fun RouteAlertCard(a: RouteAlert, modifier: Modifier = Modifier) {
         a.text?.let {
             // 1.0.119: frases enteras que quepan (antes el resumen de Wikipedia se cortaba a media frase con «…»).
             val fits = remember(it, image != null) { com.cockpitf30.nav.Wiki.firstSentences(it, if (image != null) 170 else 260) }
-            Text(fits, style = MaterialTheme.typography.bodyMedium, color = Cockpit.Text, maxLines = if (image != null) 5 else 7, overflow = TextOverflow.Ellipsis)
+            Text(fits, style = MaterialTheme.typography.bodyMedium, color = Cockpit.Text, maxLines = if (image != null) (if (maxHeightDp < 460) 3 else 5) else 7, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -409,6 +410,9 @@ object DemoTour {
         // Los avisos en ruta los pone el guion; solo los de seguridad van por libre (y cortan, luego retoman).
         RouteAlerts.demoScripted = true
         RouteTracker.setDemoOverride(true)
+        // 1.0.121: restaurantes y hoteles se descargan ya, durante la intro: al llegar a «Dónde comer»
+        // estaban sin bajar y decía dos veces que lo buscaba (y la respuesta caía en la escena siguiente).
+        RouteTracker.state.value.position?.let { p -> runCatching { com.cockpitf30.nav.FoodLodging.maybeFetch(null, p, force = true) } }
         WeatherRepository.demoPlace = MADRID
         scope.launch { runCatching { WeatherRepository.refresh(app) } }
         preparing = true
@@ -614,9 +618,15 @@ fun DemoTourBanner(modifier: Modifier = Modifier) {
         // Siempre oscuro, también con el tema diurno: así se lee igual encima de cualquier pantalla.
         val accent = Color(0xFF4FA3FF)
         val left = DemoTour.remaining
+        // Con la ventanita de turismo/charla arriba a la derecha, el rótulo se estrecha para no taparla.
+        val popupOn = RouteAlerts.current.collectAsState().value != null
+        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+        val width by androidx.compose.animation.core.animateDpAsState(
+            if (popupOn) (screenW - 150 - 440 - 24 - 20).coerceIn(420, 1080).dp else 1080.dp, label = "demoBannerW",
+        )
         Column(
             Modifier
-                .width(1080.dp)
+                .width(width)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xEB101318))
                 .padding(start = 24.dp, end = 12.dp, top = 10.dp, bottom = 9.dp),

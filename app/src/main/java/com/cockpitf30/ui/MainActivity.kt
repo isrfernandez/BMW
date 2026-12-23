@@ -551,9 +551,9 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
         }
             com.cockpitf30.ui.components.MapsGuidanceBanner(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 14.dp))
             com.cockpitf30.ui.components.DriverBanner(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 14.dp))
-            // En la demo, por debajo del rótulo (si no, el rótulo le tapaba la esquina y parecía cortada).
+            // 1.0.121: pegada arriba siempre; en la demo el rótulo se estrecha mientras se ve (antes bajaba y pisaba los botones).
             com.cockpitf30.ui.components.RouteAlertPopup(Modifier.align(androidx.compose.ui.Alignment.TopEnd)
-                .padding(top = if (com.cockpitf30.ui.components.DemoTour.running) 128.dp else 20.dp, end = 24.dp))
+                .padding(top = com.cockpitf30.ui.components.POPUP_TOP_DP.dp, end = 24.dp))
             com.cockpitf30.ui.components.AmbientGlow()
             TripSummaryOverlay()
             ParkingOverlay()

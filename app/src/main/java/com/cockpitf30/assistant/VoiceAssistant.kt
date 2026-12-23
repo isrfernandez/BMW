@@ -2496,7 +2496,11 @@ object VoiceAssistant {
             val done = kotlinx.coroutines.withTimeoutOrNull(if (before.stays.isNotEmpty()) 12_000L else 60_000L) {
                 fl.state.first { it.updatedAt > before.updatedAt || (!it.loading && it.error != null) }
             }
-            if (done != null || before.stays.isNotEmpty()) sayLater(reply().first, seq)
+            // Sin un segundo «estoy buscando» si aún no ha llegado nada: ya se ha dicho que lo mira.
+            if (done != null || before.stays.isNotEmpty()) {
+                val r = reply()
+                if (r.second != null || !fl.state.value.loading) sayLater(r.first, seq)
+            }
         }
         // Sin «un momento»: es una orden de espera y su eco la pararía.
         return "Miro qué hay por aquí, un segundo."
