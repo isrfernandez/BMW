@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -58,15 +59,41 @@ object RouteWeather {
     private val _state = MutableStateFlow(RouteWeatherState())
     val state: StateFlow<RouteWeatherState> = _state.asStateFlow()
 
+    /** Durante la demo, la ruta de verdad se guarda aquí (null = no hay demo). */
+    private var real: RouteWeatherState? = null
+
+    /** Cambia la ruta de verdad, la esté viendo la app o la tape la demo. */
+    @Synchronized private fun edit(f: (RouteWeatherState) -> RouteWeatherState) {
+        val r = real
+        if (r != null) real = f(r) else _state.update(f)
+    }
+
+    /**
+     * Modo demo (1.0.125): ruta de ejemplo hasta la plaza de Castilla, sin tocar el destino guardado ni
+     * pedir nada a Internet. Antes se cambiaba el destino de verdad y se consultaba desde donde estuviera el coche.
+     */
+    @Synchronized fun setDemo(on: Boolean) {
+        if (on == (real != null)) return
+        if (on) {
+            val pts = com.cockpitf30.nav.DemoData.routePoints
+            real = _state.value
+            _state.value = RouteWeatherState(
+                com.cockpitf30.ui.components.DemoTour.PLAZA_CASTILLA, pts, updatedAt = System.currentTimeMillis(), summary = summarize(pts), requested = true,
+            )
+        } else {
+            _state.value = real ?: RouteWeatherState()
+            real = null
+        }
+    }
+
     private var lastAt: GeoPoint? = null
     private var lastBearing = 0f
 
     fun load(context: Context) {
         val p = context.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
         val name = p.getString("route_dest_name", null) ?: return
-        _state.value = _state.value.copy(
-            destination = Place(name, p.getString("route_dest_region", null), null, p.getFloat("route_dest_lat", 0f).toDouble(), p.getFloat("route_dest_lon", 0f).toDouble()),
-        )
+        val dest = Place(name, p.getString("route_dest_region", null), null, p.getFloat("route_dest_lat", 0f).toDouble(), p.getFloat("route_dest_lon", 0f).toDouble())
+        edit { it.copy(destination = dest) }
     }
 
     suspend fun setDestination(context: Context, place: Place?) {
@@ -74,15 +101,16 @@ object RouteWeather {
         if (place == null) e.remove("route_dest_name") else e.putString("route_dest_name", place.name).putString("route_dest_region", place.region)
             .putFloat("route_dest_lat", place.lat.toFloat()).putFloat("route_dest_lon", place.lon.toFloat())
         e.apply()
-        _state.value = _state.value.copy(destination = place, points = emptyList(), requested = place != null)
+        edit { it.copy(destination = place, points = emptyList(), requested = place != null) }
         refresh(context, force = true)
     }
 
     /** Vuelve a calcular si toca: cada 10 min, al moverse 10 km o al girar mucho sin destino. */
     suspend fun refresh(context: Context, force: Boolean = false) {
+        if (real != null) return // la demo lleva su propia ruta
         val route = RouteTracker.state.value
         val here = route.position ?: WeatherRepository.lastKnownLocation(context)?.let { GeoPoint(it.latitude, it.longitude) } ?: run {
-            _state.value = _state.value.copy(error = "Sin posición")
+            edit { it.copy(error = "Sin posición") }
             return
         }
         val s = _state.value
@@ -93,15 +121,15 @@ object RouteWeather {
             (s.destination == null && turn > 45f && moved > 1000)
         if (!force && !due) return
         if (s.loading) return
-        _state.value = s.copy(loading = true)
+        edit { it.copy(loading = true) }
         val speedKmh = (route.fix?.speedKmh ?: 0f).coerceAtLeast(70f).coerceAtMost(110f)
         val plan = plan(here, route.bearing, s.destination)
         val result = withContext(Dispatchers.IO) { runCatching { fetch(plan, speedKmh, s.destination) } }
         result.onSuccess { pts ->
             lastAt = here; lastBearing = route.bearing
-            _state.value = _state.value.copy(points = pts, loading = false, error = null, updatedAt = System.currentTimeMillis(), summary = summarize(pts))
+            edit { it.copy(points = pts, loading = false, error = null, updatedAt = System.currentTimeMillis(), summary = summarize(pts)) }
         }.onFailure {
-            _state.value = _state.value.copy(loading = false, error = it.message ?: it.javaClass.simpleName)
+            edit { s -> s.copy(loading = false, error = it.message ?: it.javaClass.simpleName) }
         }
     }
 

@@ -138,6 +138,7 @@ fun TourismScreen() {
                 Text(
                     when {
                         pos == null -> "Sin posición GPS todavía"
+                        RouteTracker.demoOverride -> "${items.size} sitios · datos de ejemplo de la demo"
                         tab == TourTab.SEE && pois.loading -> "Descargando sitios de interés…"
                         tab != TourTab.SEE && stays.loading -> "Buscando dónde comer y dormir…"
                         tab != TourTab.SEE && stays.error != null && stays.stays.isEmpty() -> "Sin conexión (${stays.error})"
@@ -216,7 +217,7 @@ private fun buildItems(
             val fame = Wiki.fame(p.wikidata)
             TourItem(
                 p.id, p.name ?: p.what, p.what, null, RouteTracker.distance(pos, p.point), rel(p.lat, p.lon), p.lat, p.lon,
-                fame ?: 0, fame?.takeIf { it > 0 }?.let { "En $it ${if (it == 1) "Wikipedia" else "Wikipedias"}" }, poi = p,
+                fame ?: 0, fame?.takeIf { it > 0 && !p.id.startsWith(com.cockpitf30.nav.DemoData.PREFIX) }?.let { "En $it ${if (it == 1) "Wikipedia" else "Wikipedias"}" }, poi = p,
             )
         }
         TourTab.EAT, TourTab.SLEEP -> {

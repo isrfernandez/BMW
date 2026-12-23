@@ -24,6 +24,12 @@ object Wiki {
     @Synchronized fun cached(p: Poi): WikiSummary? = cache[p.id]
     @Synchronized fun isCached(p: Poi) = cache.containsKey(p.id)
 
+    /** Deja puesto el resumen y la popularidad de un punto (los de la demo): no se busca en Internet. */
+    @Synchronized fun seed(id: String, s: WikiSummary, popularity: Int) { cache[id] = s; fame[id] = popularity }
+
+    /** La foto del artículo [title] de la Wikipedia en español (bloqueante, en IO). */
+    fun articleImage(title: String): ByteArray? = summary("es", title)?.image
+
     /** Descarga (bloqueante, llamar en IO) el resumen del punto; null si no hay artículo. */
     fun load(p: Poi): WikiSummary? {
         if (isCached(p)) return cached(p)

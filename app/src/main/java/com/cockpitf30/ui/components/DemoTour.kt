@@ -60,7 +60,6 @@ import com.cockpitf30.vehicle.source.DemoDrive
 import com.cockpitf30.vehicle.telemetry.DragTimes
 import com.cockpitf30.vehicle.trip.TripComputer
 import com.cockpitf30.weather.Place
-import com.cockpitf30.weather.WeatherRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,7 +71,7 @@ import kotlinx.coroutines.launch
 /**
  * Modo demo (botón en Diagnóstico): recorre solo, en unos 3 minutos y medio, todo lo que hace la app
  * y lo pone a prueba, sobre una ruta de ejemplo por Madrid (Atocha–Castellana–Plaza de Castilla, ver
- * DemoRoute) con el tiempo de Madrid: las tres vistas del cuadro, el asistente contestando por voz
+ * DemoRoute) con datos de ejemplo que van en la app (ver DemoData: nada depende de Internet ni del GPS): las tres vistas del cuadro, el asistente contestando por voz
  * (sin micrófono) y charlando, la barra lateral reordenándose (sin guardar), las gasolineras y dónde
  * comer por voz, el resumen del viaje, el tiempo con el viento, el viento en ruta en términos
  * náuticos, un aviso turístico en ruta, Turismo con sus
@@ -133,9 +132,6 @@ object DemoTour {
     const val CHAT_REPLY = "¡Un Seiscientos! El coche que motorizó España. Con sus seiscientos centímetros cúbicos subía los puertos con paciencia y toda la familia dentro. Seguro que aún te acuerdas del olor a verano."
     const val CHAT_TOPIC = "SEAT 600"
 
-    /** El tiempo de la demo: el del recorrido de ejemplo, en Madrid. */
-    val MADRID = Place("Madrid", "Comunidad de Madrid", "España", 40.4168, -3.7038)
-
     /** Duración máxima de toda la demo (1.0.118: 6 minutos, para que se vea todo lo que hace). */
     const val MAX_SECONDS = 360
 
@@ -186,7 +182,7 @@ object DemoTour {
                 SidebarMove.cancel?.invoke()
             }
         },
-        Step(Screen.HOME, "Gasolineras por voz", "«Athoox, busca la gasolinera más cercana»: abre los precios del Ministerio y te dice la mejor.", 10) {
+        Step(Screen.HOME, "Gasolineras por voz", "«Athoox, busca la gasolinera más cercana»: abre los precios del Ministerio (aquí, de ejemplo) y te dice la mejor.", 10) {
             delay(300)
             VoiceAssistant.demoAsk(ASK_FUEL)
             // Si el asistente no abre la pantalla (p. ej. sin voz instalada), se abre igual.
@@ -374,8 +370,6 @@ object DemoTour {
     private var saved: Saved? = null
     /** La partida del juego que hubiera a medias: la demo juega la suya y luego la devuelve. */
     private var savedQuiz: com.cockpitf30.assistant.QuizGame? = null
-    /** El destino de «Radares y rutas» que hubiera: la demo pone el suyo y luego lo devuelve. */
-    private var savedDestination: Place? = null
 
     private data class Saved(val source: SourceMode)
 
@@ -399,8 +393,6 @@ object DemoTour {
         VoiceAssistant.setDemoHold(true)
         savedQuiz = com.cockpitf30.assistant.Quiz.game.value?.copy(paused = true)
         VoiceAssistant.demoPassengersStart()
-        savedDestination = com.cockpitf30.weather.RouteWeather.state.value.destination
-        scope.launch { runCatching { com.cockpitf30.weather.RouteWeather.setDestination(app, PLAZA_CASTILLA) } }
         com.cockpitf30.assistant.Quiz.game.value = null
         if (settings.sourceMode != SourceMode.DEMO) {
             settings.sourceMode = SourceMode.DEMO
@@ -410,11 +402,10 @@ object DemoTour {
         // Los avisos en ruta los pone el guion; solo los de seguridad van por libre (y cortan, luego retoman).
         RouteAlerts.demoScripted = true
         RouteTracker.setDemoOverride(true)
-        // 1.0.121: restaurantes y hoteles se descargan ya, durante la intro: al llegar a «Dónde comer»
-        // estaban sin bajar y decía dos veces que lo buscaba (y la respuesta caía en la escena siguiente).
-        RouteTracker.state.value.position?.let { p -> runCatching { com.cockpitf30.nav.FoodLodging.maybeFetch(null, p, force = true) } }
-        WeatherRepository.demoPlace = MADRID
-        scope.launch { runCatching { WeatherRepository.refresh(app) } }
+        // 1.0.125: sitios, restaurantes, hoteles, radares, tiempo y ruta, de ejemplo: antes se pedían a
+        // Internet y, si tardaban, salían los de donde estuviera el coche o se quedaba en «Buscando…».
+        com.cockpitf30.nav.DemoData.prepare(app, scope)
+        com.cockpitf30.nav.DemoData.install(true)
         preparing = true
         recording = record
         blackoutFadeMs = 0
@@ -438,6 +429,8 @@ object DemoTour {
                 for ((i, s) in steps.withIndex()) {
                     current = i
                     caption = null
+                    // La ventanita de la escena anterior tapaba la ficha de Turismo y el resumen del viaje.
+                    RouteAlerts.hide()
                     DemoDrive.target = null
                     DriveModes.demoMode = s.mode
                     DriveModes.demoDaylight = s.daylight
@@ -522,18 +515,12 @@ object DemoTour {
         savedQuiz = null
         VoiceAssistant.demoPassengersEnd()
         tourPick = null
-        val dest = savedDestination
-        savedDestination = null
-        scope.launch { runCatching { com.cockpitf30.weather.RouteWeather.setDestination(app, dest) } }
         TripComputer.dismissSummary()
         RouteAlerts.hide()
         DragTimes.demo = false
         DragTimes.reload()
         RouteTracker.setDemoOverride(false)
-        if (WeatherRepository.demoPlace != null) {
-            WeatherRepository.demoPlace = null
-            scope.launch { runCatching { WeatherRepository.refresh(app) } }
-        }
+        com.cockpitf30.nav.DemoData.install(false)
         if (s != null) restoreSource(app, s.source)
         navigator?.invoke(Screen.HOME)
     }

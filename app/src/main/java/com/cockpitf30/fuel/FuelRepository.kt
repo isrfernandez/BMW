@@ -83,6 +83,8 @@ object FuelRepository {
      * recorrido de ejemplo es en Madrid), esas; si no (sin Internet), las de [demoStations].
      */
     fun demoList(real: List<FuelStation>, center: GeoPoint): List<FuelStation> {
+        // En la demo guiada, siempre las de ejemplo: nada depende de lo que haya descargado.
+        if (com.cockpitf30.nav.RouteTracker.demoOverride) return com.cockpitf30.nav.DemoData.fuel
         val near = FuelStations.nearest(real, center, limit = 3)
         return if (near.size >= 3 && near.last().meters < 8_000) real else demoStations(center)
     }

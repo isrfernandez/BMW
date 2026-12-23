@@ -204,7 +204,7 @@ object DriveCoach {
         // ── Carretera por delante: curvas cerradas y pendientes fuertes ──
         val pos = route.position
         if (pos != null && speed != null && speed >= 30f && !coverage.blind && st.alertOn(AlertCategory.SAFETY)) {
-            val (path, curves) = com.cockpitf30.nav.RoadAhead.update(scope, pos, route.bearing, netOk)
+            val (path, curves) = com.cockpitf30.nav.RoadAhead.update(scope, pos, route.bearing, netOk && !com.cockpitf30.nav.RouteTracker.demoOverride)
             ahead.tick(now, speed, path, curves, com.cockpitf30.nav.RoadAhead.gradesNow(pos))?.let { e ->
                 queue(when (e) {
                     is AheadEvent.Curve -> RouteAlert(

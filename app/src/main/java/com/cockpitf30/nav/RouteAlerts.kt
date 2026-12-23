@@ -374,10 +374,6 @@ object RouteAlerts {
 
     private fun shortDistance(m: Double) = if (m < 1000) "${maxOf(50, (m / 50).roundToInt() * 50)} m" else "%.1f km".format(Locale("es", "ES"), m / 1000)
 
-    private const val PRADO_DEMO = "El Museo del Prado es uno de los museos de pintura más importantes del mundo. " +
-        "Abrió en 1819 y guarda obras maestras de Velázquez, Goya, El Greco, Tiziano y El Bosco, como Las meninas o El jardín de las delicias. " +
-        "El edificio, de Juan de Villanueva, se pensó al principio como gabinete de ciencias naturales."
-
     /** Demo: un peligro en la Castellana, que corta lo que se esté diciendo (p. ej. el turismo) y luego lo retoma. */
     fun safetyTest() {
         val p = Poi("test.hazard." + System.currentTimeMillis(), 40.4400, -3.6920, AlertCategory.SAFETY, "pedestrians", null, null)
@@ -387,10 +383,10 @@ object RouteAlerts {
     /** Ajustes → Probar: el sitio turístico más cercano (o el Acueducto de Segovia) con su foto. */
     fun test(scope: CoroutineScope, demo: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            val prado = PoiView(Poi("test.prado", 40.41380, -3.69210, AlertCategory.TOURISM, "museum", "Museo del Prado", "es:Museo del Prado"), 600.0, 30f)
+            val prado = PoiView(if (demo) DemoData.prado else Poi("test.prado", 40.41380, -3.69210, AlertCategory.TOURISM, "museum", "Museo del Prado", "es:Museo del Prado"), 600.0, 30f)
             val v = if (demo) prado else RoutePois.state.value.near.firstOrNull { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" } ?: prado
-            // La demo enseña cómo un peligro corta la explicación: si no llega la de Wikipedia, una de reserva.
-            val wiki = Wiki.load(v.poi) ?: if (demo) WikiSummary("Museo del Prado", PRADO_DEMO) else null
+            // En la demo el texto (y la foto, si dio tiempo a bajarla) ya están puestos por DemoData.
+            val wiki = Wiki.load(v.poi)
             val a = build(v, null, wiki).copy(id = "test." + System.currentTimeMillis())
             send(a, System.currentTimeMillis())
         }
