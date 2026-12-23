@@ -141,6 +141,24 @@ fun DiagnosticsScreen() {
                 }
             }
             item {
+                DiagCard("Botón Sport / Comfort / Eco Pro") {
+                    Info("Para saber si el coche le cuenta a la radio el modo de conducción. Con el motor en marcha y parado: pulsa aquí el modo " +
+                        "que vas a poner, luego el botón del coche, y deja 5 segundos antes del siguiente. Al acabar, guarda el informe.", Cockpit.TextDim)
+                    ChipRow(listOf("Voy a pulsar Sport", "Voy a pulsar Comfort", "Voy a pulsar Eco Pro"), -1) {
+                        val what = "voy a pulsar " + listOf("SPORT", "COMFORT", "ECO PRO")[it]
+                        com.cockpitf30.vehicle.source.CanBoxData.mark(what)
+                        com.cockpitf30.vehicle.source.RadioCarData.note("──── $what")
+                    }
+                    now.let {
+                        val can = com.cockpitf30.vehicle.source.CanBoxData.changes().take(8)
+                        Info("Caja del coche (lo más nuevo arriba):", Cockpit.TextDim)
+                        if (can.isEmpty()) Info("sin cambios todavía", Cockpit.TextDim) else can.forEach { l -> Mono(l) }
+                        Info("Datos de la radio:", Cockpit.TextDim)
+                        radioChanges.take(6).forEach { l -> Mono(l) }
+                    }
+                }
+            }
+            item {
                 DiagCard("Estado") {
                     Info("Versión instalada: ${installedVersion(context)}", Cockpit.BlueLight)
                     Info("Fuente: ${status.sourceName} · ${if (status.connected) "conectada" else "desconectada"}")
@@ -436,6 +454,7 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     appendLine()
     appendLine("== Caja CAN (tramas callback.pt.canbus_cmd)")
     appendLine(canBoxSummary(values))
+    appendLine("rpm cada ${com.cockpitf30.drive.EngineSound.gapAvgMs} ms de media, la más lenta ${com.cockpitf30.drive.EngineSound.gapMaxMs} ms (pedidas cada ${AppSettings(context).canQueryMs} ms) · sonido: ${com.cockpitf30.drive.EngineSound.status}")
     com.cockpitf30.vehicle.source.CanBoxData.summary().forEach(::appendLine)
     appendLine("-- cambios de contenido (la más nueva arriba)")
     com.cockpitf30.vehicle.source.CanBoxData.changes().forEach(::appendLine)
