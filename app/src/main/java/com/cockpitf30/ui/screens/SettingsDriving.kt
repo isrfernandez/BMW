@@ -99,6 +99,35 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
             }
         }
     }
+    SettingGroup("Sonido deportivo") {
+        val es = com.cockpitf30.drive.EngineSound
+        var style by remember { mutableStateOf(settings.engineSound) }
+        ChoiceRow(
+            "Sonido del motor",
+            "Por los altavoces, sincronizado con las revoluciones, como el sonido activo de los deportivos. Suena al acelerar y queda de fondo al ir constante; parado al ralentí, nada. La música sigue sonando.",
+            com.cockpitf30.drive.EngineSound.Style.entries.map { it.label }, style,
+        ) { style = it; settings.engineSound = it; es.reload() }
+        var level by remember { mutableStateOf(settings.engineSoundLevel) }
+        StepperRow("Intensidad", "Respecto al volumen de la radio.", "$level %",
+            onMinus = { level = (level - 10).coerceAtLeast(10); settings.engineSoundLevel = level; es.reload() },
+            onPlus = { level = (level + 10).coerceAtMost(100); settings.engineSoundLevel = level; es.reload() })
+        var pops by remember { mutableStateOf(settings.engineSoundPops) }
+        ToggleRow("Petardeo al soltar gas", "Algún petardeo del escape al cortar gas desde arriba.", pops, enabled = style != 0) {
+            pops = it; settings.engineSoundPops = it; es.reload()
+        }
+        ActionRow("Probar el sonido", "Dos acelerones de 7 s, aunque el coche esté parado.", "Probar") {
+            if (style == 0) { style = 1; settings.engineSound = 1 }
+            es.test()
+        }
+        var query by remember { mutableStateOf(settings.canQueryMs) }
+        val queries = listOf(100, 70, 50, 30)
+        // Se refresca al volver a la pantalla: basta para ver si la caja aguanta.
+        val measured = if (es.gapAvgMs > 0) "Llegan cada ${es.gapAvgMs} ms de media (la más lenta, ${es.gapMaxMs} ms)." else "Aún no han llegado rpm de la caja CAN."
+        ChoiceRow("Leer revoluciones cada", "Más rápido, mejor sincronía (y aguja más fluida) si la caja aguanta. $measured",
+            queries.map { "$it ms" }, queries.indexOf(query).coerceAtLeast(0)) {
+            query = queries[it]; settings.canQueryMs = query
+        }
+    }
     SettingGroup("Cuadro") {
         var shift by remember { mutableStateOf(settings.shiftIndicator) }
         ToggleRow("Flecha de cambio de marcha", "Indica cuándo subir o bajar marcha para gastar menos. Se aplica al volver a abrir la pantalla.", shift) {

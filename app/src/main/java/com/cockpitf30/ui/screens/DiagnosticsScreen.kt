@@ -245,6 +245,8 @@ fun DiagnosticsScreen() {
                     Info("Leído: ${vehicleSummary(vehicle)}")
                     if (com.cockpitf30.vehicle.source.CanBoxData.summary().isEmpty()) Info("Caja CAN: todavía no ha llegado ninguna trama", Cockpit.TextDim)
                     else Info("Caja CAN: ${canBoxSummary(radioValues)}")
+                    val es = com.cockpitf30.drive.EngineSound
+                    Info("Rpm de la caja: cada ${es.gapAvgMs} ms de media, la más lenta ${es.gapMaxMs} ms · Sonido deportivo: ${es.status}", Cockpit.TextDim)
                 }
             }
             item {

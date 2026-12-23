@@ -112,7 +112,7 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
     }
 
     /**
-     * Pide a la caja la trama 0x16 (velocidad y rpm) cada [QUERY_MS]. La app de la radio lo hace
+     * Pide a la caja la trama 0x16 (velocidad y rpm) cada [AppSettings.canQueryMs] (100 ms por defecto). La app de la radio lo hace
      * cada 500 ms y se nota el retraso; a 100 ms la aguja va al ritmo del motor. Es una trama de
      * solo 6 bytes.
      */
@@ -121,7 +121,7 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
         val frame = CanBoxFrames.query(CanBoxFrames.TYPE_DYNAMIC)
         var reported = false
         while (true) {
-            delay(QUERY_MS)
+            delay(settings.canQueryMs.coerceIn(20, 500).toLong())
             if (!settings.canAskSpeed || !CanBoxData.baseSeen) continue
             val result = runCatching { car.sendCanbus(frame) }
             if (!reported) {
@@ -154,7 +154,6 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
     companion object {
         private const val POLL_MS = 300L
         private const val IDLE_PUBLISH_MS = 2000L
-        private const val QUERY_MS = 100L
         private val BROADCASTS = listOf(
             "android.car.action.CANBUS_SPEED", "android.car.action.CANBUS_RPM", "android.car.action.OUT_TEMP",
             "android.car.action.OBD_STATE", "android.car.action.BRAKE_STATE",

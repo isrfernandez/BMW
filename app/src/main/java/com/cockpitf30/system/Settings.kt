@@ -355,6 +355,26 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_CAN_ASK_SPEED, true)
         set(value) = prefs.edit().putBoolean(KEY_CAN_ASK_SPEED, value).apply()
 
+    /** Cada cuánto se piden velocidad y rpm a la caja CAN, en ms (1.0.122: se puede probar más rápido). */
+    var canQueryMs: Int
+        get() = prefs.getInt("can_query_ms", 100)
+        set(value) = prefs.edit().putInt("can_query_ms", value).apply()
+
+    /** Sonido deportivo por los altavoces: índice de EngineSound.Style (0 apagado). */
+    var engineSound: Int
+        get() = prefs.getInt("engine_sound", 0)
+        set(value) = prefs.edit().putInt("engine_sound", value).apply()
+
+    /** Intensidad del sonido deportivo, 10..100. */
+    var engineSoundLevel: Int
+        get() = prefs.getInt("engine_sound_level", 50)
+        set(value) = prefs.edit().putInt("engine_sound_level", value).apply()
+
+    /** Petardeo al soltar gas con el sonido deportivo. */
+    var engineSoundPops: Boolean
+        get() = prefs.getBoolean("engine_sound_pops", false)
+        set(value) = prefs.edit().putBoolean("engine_sound_pops", value).apply()
+
     /** Trayectos terminados (ver TripHistory), en JSON. */
     var tripHistory: String?
         get() = prefs.getString("trip_history", null)

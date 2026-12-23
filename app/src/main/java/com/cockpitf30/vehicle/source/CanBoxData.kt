@@ -52,7 +52,13 @@ object CanBoxData {
                 changeLog.addFirst("${java.time.LocalTime.now().format(time)}  $hex")
                 while (changeLog.size > 300) changeLog.pollLast()
             }
-            CanBoxFrames.decode(f).forEach { (k, v) -> values[k] = v }
+            val decoded = CanBoxFrames.decode(f)
+            decoded.forEach { (k, v) -> values[k] = v }
+            // Sonido deportivo: las rpm van directas, sin esperar al resto de datos del coche.
+            if (f.type == CanBoxFrames.TYPE_DYNAMIC) {
+                val rpm = decoded["can.rpm"] as? Int
+                if (rpm != null) com.cockpitf30.drive.EngineSound.feedCan(rpm, decoded["can.speed"] as? Int ?: 0)
+            }
             if (f.type == CanBoxFrames.TYPE_BASE) baseSeen = true
             // Teclas del volante: el botón de voz (aprendido en Diagnóstico) abre el asistente.
             if (f.type in 0x20..0x22) com.cockpitf30.assistant.VoiceButton.onWheelFrame(f.type, f.data)
