@@ -115,6 +115,9 @@ object EngineSound {
         push(Sample(now, rpm.toFloat(), kmh.toFloat()))
     }
 
+    /** Milisegundos desde la última trama de rpm y velocidad de la caja. */
+    fun sampleAgeMs(): Long = System.currentTimeMillis() - lastCan
+
     private fun push(s: Sample) {
         prev = last
         last = s

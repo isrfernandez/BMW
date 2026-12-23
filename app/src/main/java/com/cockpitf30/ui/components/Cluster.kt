@@ -98,11 +98,9 @@ internal val RPM_FRACTIONS = (0..8).map { it * 1000f / RPM_MAX }
  */
 @Composable
 fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier = Modifier) {
-    // Muelle en vez de tween: los datos llegan cada 50 ms y un tween reiniciado a cada dato va a
-    // tirones; el muelle conserva la velocidad de la aguja al cambiar de objetivo.
-    val needle = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-    val realSpeed by animateFloatAsState(state.speedKmh?.let(::speedFraction) ?: 0f, needle, label = "speed")
-    val realRpm by animateFloatAsState(((state.rpm ?: 0).coerceIn(0, RPM_MAX)).toFloat() / RPM_MAX, needle, label = "rpm")
+    // Los datos llegan cada ~137 ms: la aguja sigue moviéndose entre uno y otro (ver NeedleMotion).
+    val realSpeed by rememberNeedle(state.speedKmh?.let(::speedFraction) ?: 0f)
+    val realRpm by rememberNeedle(((state.rpm ?: 0).coerceIn(0, RPM_MAX)).toFloat() / RPM_MAX)
     // Bienvenida: al arrancar la app, el cuadro se enciende y las dos barras barren hasta arriba y
     // vuelven, como el autotest de las agujas de un BMW. Solo una vez por arranque.
     val sweep = remember { Animatable(0f) }
