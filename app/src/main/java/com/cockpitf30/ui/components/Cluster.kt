@@ -404,7 +404,10 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             val shownRpm by remember(state.rpm) {
                 derivedStateOf { val sw = sweep.value; if (sw > 0f) maxOf(state.rpm ?: 0, (sw * RPM_MAX).roundToInt() / 50 * 50) else state.rpm }
             }
-            TabValue(shownSpeed?.toString() ?: "--", "km/h", Modifier.weight(1f), alignEnd = false, glow = SpeedGlow, intensity = speedGlow, below = { RoadNote() })
+            // 1.0.129: de día el mapa es claro y las cifras blancas no se leían encima: allí van oscuras.
+            val overMap by remember { derivedStateOf { page.value > 0.5f } }
+            val onLight = overMap && com.cockpitf30.ui.theme.Cockpit.Light
+            TabValue(shownSpeed?.toString() ?: "--", "km/h", Modifier.weight(1f), alignEnd = false, glow = SpeedGlow, intensity = speedGlow, onLight = onLight, below = { RoadNote(onLight) })
             Spacer(Modifier.weight(1.5f))
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
@@ -414,7 +417,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                     // En el barrido, la cifra grande son las rpm, como la velocidad al otro lado: la marcha se
                     // quedaba quieta («--») y parecía que las rpm no se movían.
                     val sweeping by remember { derivedStateOf { sweep.value > 0f } }
-                    TabValue(if (sweeping) "$shownRpm" else gearText ?: "--", if (sweeping) "rpm" else shownRpm?.let { "$it rpm" } ?: "-- rpm", alignEnd = true, glow = RpmGlow, intensity = rpmGlow, shift = shift)
+                    TabValue(if (sweeping) "$shownRpm" else gearText ?: "--", if (sweeping) "rpm" else shownRpm?.let { "$it rpm" } ?: "-- rpm", alignEnd = true, glow = RpmGlow, intensity = rpmGlow, shift = shift, onLight = onLight)
                 }
             }
         }

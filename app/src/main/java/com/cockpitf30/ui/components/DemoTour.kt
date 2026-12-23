@@ -100,7 +100,7 @@ object DemoTour {
         val section: SettingsSection? = null,
         /** Modo de color que se enseña (null = el del conductor, con su estilo y su vídeo). */
         val mode: DriveMode? = null,
-        /** Tema diurno impuesto (null = el del conductor). */
+        /** Tema diurno impuesto (null = el del conductor). Va con [mode] NORMAL: de noche manda Night y salía oscuro. */
         val daylight: Boolean? = null,
         /** Vista del centro del cuadro del Inicio: −1 Athos, 0 coche, 1 mapa. */
         val clusterPage: Int? = null,
@@ -302,8 +302,8 @@ object DemoTour {
         },
         Step(Screen.HOME, "Modo Sport · Inicio", "El Inicio con la paleta Sport; se elige en Rendimiento o por voz («modo sport»).", 5, mode = DriveMode.SPORT, clusterPage = 0),
         Step(Screen.HOME, "Modo Night", "Ámbar y más apagado: se pone solo al anochecer, en túneles o con los faros.", 5, mode = DriveMode.NIGHT, clusterPage = -1),
-        Step(Screen.HOME, "Modo diurno", "Fondos claros y letra oscura para leer a pleno sol.", 5, daylight = true, clusterPage = 1),
-        Step(Screen.FUEL, "Modo diurno · Gasolineras", "Todas las pantallas tienen el tema diurno.", 4, daylight = true),
+        Step(Screen.HOME, "Modo diurno", "Fondos claros y letra oscura para leer a pleno sol.", 5, mode = DriveMode.NORMAL, daylight = true, clusterPage = 1),
+        Step(Screen.FUEL, "Modo diurno · Gasolineras", "Todas las pantallas tienen el tema diurno.", 4, mode = DriveMode.NORMAL, daylight = true),
         // Ajustes: un repaso rápido de cada sección.
         *SettingsSection.entries.map { s ->
             Step(Screen.SETTINGS, "Ajustes · ${s.title}", s.hint, 2, section = s)
