@@ -41,7 +41,7 @@ import kotlin.math.tanh
 object EngineSound {
 
     /** Estilos de Ajustes › Conducción (el índice se guarda: los nuevos van al final). */
-    enum class Style(val label: String) { OFF("Apagado"), SPORT4("Deportivo"), INLINE6("6 en línea"), V8("V8"), ELECTRIC("Eléctrico") }
+    enum class Style(val label: String) { OFF("Apagado"), SPORT4("Deportivo"), INLINE6("6 en línea"), V8("V8"), ELECTRIC("Eléctrico"), LEGEND("Leyenda") }
 
     /**
      * Cómo suena cada motor (1.0.123). El sonido es la suma de los armónicos del ciclo de 4 tiempos
@@ -61,6 +61,7 @@ object EngineSound {
         val breath: Float,
         val drive: Float,
         val electric: Boolean = false,
+        val music: Boolean = false,
     )
 
     internal val ENGINES = mapOf(
@@ -84,6 +85,8 @@ object EngineSound {
         ),
         // Eléctrico: silbido que sube con la velocidad; solo al acelerar de bajas a medias vueltas.
         Style.ELECTRIC to Engine(0, 0f, 0f, emptyArray(), 0f, 0.05f, 1.1f, electric = true),
+        // Leyenda: no imita un motor; es música que sube con la velocidad y se abre al acelerar.
+        Style.LEGEND to Engine(0, 0f, 0f, emptyArray(), 0f, 0f, 1.2f, music = true),
     )
 
     // ---------------------------------------------------------------- datos del motor
@@ -237,7 +240,7 @@ object EngineSound {
                 }
                 // El asistente manda: callado mientras escucha, bajo mientras habla.
                 val ap = VoiceAssistant.state.value.phase
-                if (ap == AssistantPhase.LISTENING) targetGain = 0f
+                if (ap == AssistantPhase.LISTENING) { targetGain = 0f; voice.gain *= 0.8f }
                 else if (ap == AssistantPhase.ANSWERING) targetGain *= 0.35f
             }
             if (targetGain < 0.001f && voice.gain < 0.001f) {
@@ -300,9 +303,10 @@ object EngineSound {
             load += (targetLoad - load) * (1 - exp(-dt / 0.12f))
             // Fundidos: sube en unos 80 ms y baja en 250 (antes saltaba en un bloque de 5 ms y chascaba).
             val g0 = gain
-            val g1 = gain + (targetGain - gain) * (1 - exp(-dt / (if (targetGain > gain) 0.08f else 0.25f)))
+            val g1 = gain + (targetGain - gain) * (1 - exp(-dt / (if (targetGain > gain) (if (eng.music) 0.35f else 0.08f) else if (eng.music) 1.8f else 0.25f)))
             val gStep = (g1 - g0) / block
-            if (eng.electric) renderElectric(buf, block, eng, g0, gStep)
+            if (eng.music) renderMusic(buf, block, g0, gStep)
+            else if (eng.electric) renderElectric(buf, block, eng, g0, gStep)
             else renderEngine(buf, block, eng, g0, gStep, slope, pops)
             gain = if (targetGain == 0f && g1 < 0.0005f) 0f else g1
         }
@@ -382,6 +386,102 @@ object EngineSound {
             for (m in 1..MAX_H) amp[m] = target[m]
         }
 
+        // ------------------------------------------------------------ Leyenda (1.0.124)
+
+        private val padPhase = DoubleArray(8)          // 4 notas × 2 osciladores algo desafinados
+        private val padHz = FloatArray(4)
+        private var subPhase = 0.0
+        private var chord = -1
+        private var padLp1 = 0f; private var padLp2 = 0f
+        private val bellHz = FloatArray(4)
+        private val bellEnv = FloatArray(4)
+        private val bellPhase = DoubleArray(4)
+        private var bellNext = 0
+        private var bellTimer = 0f
+        private var arpStep = 0
+        private val combs by lazy { COMB.map { FloatArray((it * sr / 44100f).toInt()) } }
+        private val combPos = IntArray(4)
+        private val combLp = FloatArray(4)
+        private val aps by lazy { ALLPASS.map { FloatArray((it * sr / 44100f).toInt()) } }
+        private val apPos = IntArray(2)
+
+        /**
+         * Banda sonora que se compone sola al conducir: un colchón de cuerdas que sube de acorde con
+         * la velocidad (re menor, si bemol, fa, do: la progresión épica de las bandas sonoras), con
+         * deslizamiento lento entre acordes; al pisar se abre y brilla, y caen notas de campana en
+         * arpegio, más seguidas cuanto más aceleras. Todo con reverberación de sala grande.
+         */
+        private fun renderMusic(buf: FloatArray, block: Int, g0: Float, gStep: Float) {
+            val dt = block / sr.toFloat()
+            // Acorde según la velocidad (cada 18 km/h el siguiente), con un margen para no ir y volver.
+            val want = ((kmh / 18f).toInt()) % CHORDS.size
+            if (chord < 0) { chord = want; for (v in 0 until 4) padHz[v] = noteHz(CHORDS[chord][v]) }
+            else if (want != chord && abs(kmh - (kmh / 18f).toInt() * 18f) > 2f) chord = want
+            // Cambio de acorde ligado (150 ms): más lento sonaba a sirena.
+            val glide = 1 - exp(-dt / 0.15f)
+            for (v in 0 until 4) padHz[v] += (noteHz(CHORDS[chord][v]) - padHz[v]) * glide
+            val cut = 380f + 2300f * load + 6f * kmh
+            val a1 = 1 - exp(-2 * PI.toFloat() * cut / sr)
+            // Arpegio de campanas: de 1,5 a 6 notas por segundo según lo que pisas.
+            if (load > 0.25f) {
+                bellTimer -= dt
+                if (bellTimer <= 0f) {
+                    bellTimer = 1f / (1.5f + 4.5f * load)
+                    val seq = ARP[arpStep++ % ARP.size]
+                    bellHz[bellNext] = noteHz(CHORDS[chord][seq] + 12)
+                    bellEnv[bellNext] = 0.5f + 0.5f * load
+                    bellPhase[bellNext] = 0.0
+                    bellNext = (bellNext + 1) % 4
+                }
+            } else bellTimer = 0f
+            val bellDecay = exp(-1f / (0.8f * sr))
+            for (i in 0 until block) {
+                // Colchón: dientes de sierra suaves (5 armónicos) con dos osciladores por nota.
+                var pad = 0f
+                for (v in 0 until 4) for (d in 0 until 2) {
+                    val k = v * 2 + d
+                    padPhase[k] += padHz[v] * (if (d == 0) 0.9985 else 1.0015) / sr
+                    val p = padPhase[k]
+                    var s = 0f
+                    for (h in 1..5) s += tab(h * p) / h
+                    pad += s
+                }
+                padLp1 += (pad * 0.11f - padLp1) * a1
+                padLp2 += (padLp1 - padLp2) * a1
+                subPhase += padHz[0] * 0.5 / sr
+                var y = padLp2 + 0.22f * tab(subPhase)
+                for (b in 0 until 4) {
+                    if (bellEnv[b] < 0.0005f) continue
+                    bellPhase[b] += bellHz[b].toDouble() / sr
+                    y += bellEnv[b] * 0.22f * (tab(bellPhase[b]) + 0.3f * tab(2.76 * bellPhase[b]))
+                    bellEnv[b] *= bellDecay
+                }
+                // Reverberación (Schroeder: 4 peines con amortiguación y 2 pasatodos).
+                var wet = 0f
+                for (c in 0 until 4) {
+                    val line = combs[c]; val pos = combPos[c]
+                    val out = line[pos]
+                    combLp[c] += (out - combLp[c]) * 0.35f
+                    line[pos] = y + combLp[c] * 0.84f
+                    combPos[c] = (pos + 1) % line.size
+                    wet += out
+                }
+                wet *= 0.25f
+                for (a in 0 until 2) {
+                    val line = aps[a]; val pos = apPos[a]
+                    val d = line[pos]
+                    val o = -0.5f * wet + d
+                    line[pos] = wet + 0.5f * d
+                    apPos[a] = (pos + 1) % line.size
+                    wet = o
+                }
+                val mix = tanh((0.7f * y + 0.55f * wet) * 1.2f)
+                buf[i] = (mix * (g0 + gStep * (i + 1)) * OUT).coerceIn(-1f, 1f)
+            }
+        }
+
+        private fun tab(p: Double): Float = SIN[((p - kotlin.math.floor(p)) * TABLE).toInt() and (TABLE - 1)]
+
         /** Silbido eléctrico: el tono sube con la velocidad (sin escalones al cambiar de marcha). */
         private fun renderElectric(buf: FloatArray, block: Int, eng: Engine, g0: Float, gStep: Float) {
             val f0 = 150f + 10.5f * kmh
@@ -434,8 +534,27 @@ object EngineSound {
             .build()
     }
 
-    internal fun styleGain(e: Engine, rpm: Float, load: Float, moving: Boolean) =
-        if (e.electric) electricGain(rpm, load, moving) else gainFor(rpm, load, moving)
+    internal fun styleGain(e: Engine, rpm: Float, load: Float, moving: Boolean) = when {
+        e.music -> musicGain(rpm, load, moving)
+        e.electric -> electricGain(rpm, load, moving)
+        else -> gainFor(rpm, load, moving)
+    }
+
+    /** Volumen de Leyenda: crece al acelerar (desde unas 1000 rpm) y se apaga despacio al soltar. */
+    internal fun musicGain(rpm: Float, load: Float, moving: Boolean): Float {
+        if (!moving || load <= 0f) return 0f
+        val on = ((rpm - 900f) / 400f).coerceIn(0f, 1f)
+        return Math.pow(load.toDouble(), 0.6).toFloat() * on * on * (3 - 2 * on)
+    }
+
+    /** Hz de la nota a [semi] semitonos de re 3. */
+    private fun noteHz(semi: Int): Float = (146.83 * Math.pow(2.0, semi / 12.0)).toFloat()
+
+    /** Re menor, si bemol, fa y do: cada acorde en 4 notas (semitonos desde re 3). */
+    private val CHORDS = arrayOf(intArrayOf(0, 7, 12, 15), intArrayOf(-4, 3, 8, 12), intArrayOf(3, 10, 15, 19), intArrayOf(-2, 5, 10, 14))
+    private val ARP = intArrayOf(0, 1, 2, 3, 2, 1)
+    private val COMB = intArrayOf(1557, 1617, 1491, 1422)
+    private val ALLPASS = intArrayOf(556, 441)
 
     /** Carga estimada 0..1: lo que suben las vueltas o, al cambiar de marcha, lo que sigue subiendo la velocidad. */
     internal fun loadFor(rpmPerS: Float, kmhPerS: Float): Float =

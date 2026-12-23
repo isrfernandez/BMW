@@ -3,6 +3,7 @@ package com.cockpitf30.drive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.max
 
 class EngineSoundTest {
     @Test
@@ -46,9 +47,9 @@ class EngineSoundTest {
         val sr = 48000
         val block = 256
         val dir = java.io.File("build/engine-sound").apply { mkdirs() }
-        for (style in listOf(EngineSound.Style.SPORT4, EngineSound.Style.INLINE6, EngineSound.Style.V8, EngineSound.Style.ELECTRIC)) {
+        for (style in listOf(EngineSound.Style.SPORT4, EngineSound.Style.INLINE6, EngineSound.Style.V8, EngineSound.Style.ELECTRIC, EngineSound.Style.LEGEND)) {
             for (pops in listOf(false, true)) {
-                if (pops && style == EngineSound.Style.ELECTRIC) continue
+                if (pops && (style == EngineSound.Style.ELECTRIC || style == EngineSound.Style.LEGEND)) continue
                 val voice = EngineSound.Voice(sr, seed = 7)
                 val eng = EngineSound.ENGINES.getValue(style)
                 val out = ArrayList<Float>()
@@ -73,7 +74,7 @@ class EngineSoundTest {
                 val seg = out.subList(sr * 12 / 10, sr * 22 / 10)
                 val rms = kotlin.math.sqrt(seg.map { it * it }.average())
                 assertTrue("$style suena (rms $rms)", rms > 0.02)
-                if (style != EngineSound.Style.ELECTRIC) {
+                if (style != EngineSound.Style.ELECTRIC && style != EngineSound.Style.LEGEND) {
                     val (body, high) = bands(seg, sr)
                     assertTrue("$style con cuerpo (${(body * 100).toInt()} % entre 80 y 600 Hz)", body > 0.6)
                     assertTrue("$style sin mosquito (${(high * 100).toInt()} % sobre 1 kHz)", high < 0.08)
@@ -106,6 +107,47 @@ class EngineSoundTest {
         assertEquals(0f, EngineSound.electricGain(2000f, 0f, true))
         assertEquals(0f, EngineSound.electricGain(4000f, 1f, true))
         assertTrue(EngineSound.electricGain(2000f, 0.8f, true) > 0.5f)
+    }
+
+    @Test
+    fun leyendaSoloAlAcelerar() {
+        assertEquals(0f, EngineSound.musicGain(2500f, 0f, true))
+        assertEquals(0f, EngineSound.musicGain(850f, 1f, true))
+        assertTrue(EngineSound.musicGain(2500f, 0.8f, true) > 0.8f)
+    }
+
+    /** Un arranque de 0 a 90 km/h con cambios de marcha, 4 s a 90 y soltar: 20 s por estilo, para oírlo «de verdad». */
+    @Test
+    fun viajeDeVeinteSegundos() {
+        val sr = 48000
+        val block = 256
+        val ratios = floatArrayOf(10.8f, 19.7f, 31.6f, 44.4f, 53.4f)
+        fun at(t: Float): Pair<Float, Float> {
+            val kmh = when { t < 1f -> 0f; t < 13f -> 90f * ((t - 1f) / 12f).let { it * (2 - it) }; else -> 90f - (t - 17f).coerceAtLeast(0f) * 4f }
+            val gear = ratios.indexOfFirst { kmh * 1000f / it < 3200f }.let { if (it < 0) 4 else it }
+            val rpm = if (kmh < 1f) 850f else max(1100f, kmh * 1000f / ratios[gear])
+            return rpm to kmh
+        }
+        for (style in listOf(EngineSound.Style.LEGEND, EngineSound.Style.SPORT4, EngineSound.Style.ELECTRIC)) {
+            val voice = EngineSound.Voice(sr, seed = 3)
+            val eng = EngineSound.ENGINES.getValue(style)
+            val out = ArrayList<Float>()
+            val buf = FloatArray(block)
+            var t = 0f
+            while (t < 20f) {
+                val (r, k) = at(t)
+                val (r2, k2) = at(t + 0.05f)
+                val slope = (r2 - r) * 20f
+                val load = EngineSound.loadFor(slope, (k2 - k) * 20f)
+                if (voice.rpm < 1f) voice.rpm = r
+                voice.render(buf, block, eng, r, k, load, 0.8f * EngineSound.styleGain(eng, r, load, k > 2f || r > 1300f), slope, false)
+                buf.forEach { out += it }
+                t += block.toFloat() / sr
+            }
+            assertTrue("$style sin NaN", out.none { it.isNaN() })
+            assertTrue("$style no satura", out.count { kotlin.math.abs(it) >= 0.999f } < out.size / 1000)
+            writeWav(java.io.File("build/engine-sound", "viaje_${style.name.lowercase()}.wav").apply { parentFile?.mkdirs() }, out, sr)
+        }
     }
 
     private fun writeWav(f: java.io.File, s: List<Float>, sr: Int) {

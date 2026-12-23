@@ -104,7 +104,7 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
         var style by remember { mutableStateOf(settings.engineSound) }
         ChoiceRow(
             "Sonido del motor",
-            "Por los altavoces, sincronizado con las revoluciones, como el sonido activo de los deportivos: suena al acelerar y queda de fondo al ir constante. Eléctrico: un silbido que sube con la velocidad, solo al acelerar de bajas a medias vueltas. Parado al ralentí, nada; la música sigue sonando.",
+            "Por los altavoces, sincronizado con las revoluciones, como el sonido activo de los deportivos: suena al acelerar y queda de fondo al ir constante. Eléctrico: un silbido que sube con la velocidad, solo al acelerar de bajas a medias vueltas. Leyenda: música de banda sonora que cambia de acorde con la velocidad y brilla al acelerar. Parado al ralentí, nada; la música sigue sonando.",
             com.cockpitf30.drive.EngineSound.Style.entries.map { it.label }, style,
         ) { style = it; settings.engineSound = it; es.reload() }
         var level by remember { mutableStateOf(settings.engineSoundLevel) }
