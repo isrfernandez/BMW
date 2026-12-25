@@ -170,10 +170,10 @@ fun DiagnosticsScreen() {
             }
             item {
                 DiagCard("Quién conduce (llave)") {
-                    Info("Tramas de la llave de este arranque: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()}")
-                    Info("Se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "aún sin mirar"}")
+                    Info("Tramas de ajustes de este arranque: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()}")
+                    Info("Conductor por la llave: ${com.cockpitf30.system.DriverId.keyMatch ?: "aún sin mirar"}")
                     Info("Bytes que distinguen las llaves guardadas: ${com.cockpitf30.system.CarKey.distinguishing(context)}")
-                    Info("Huella de arranque (arranca con cada llave y mira si cambia algún byte):")
+                    Info("La caja no da el número de llave. Arranca con cada llave, con su conductor puesto, y mira si cambia algo en las tramas 43 a 47 (la 12 son litros, cinturones y freno de mano: cambia siempre):")
                     com.cockpitf30.system.DriverId.starts(context).ifEmpty { listOf("Aún ninguna: se guarda 20 s después de arrancar, si llegan tramas de la caja.") }
                         .forEach { Info(it) }
                 }

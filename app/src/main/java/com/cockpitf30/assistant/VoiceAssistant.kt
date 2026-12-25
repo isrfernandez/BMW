@@ -896,7 +896,7 @@ object VoiceAssistant {
         }
     }
 
-    // ---------------------------------------------------------------- conductores (por la llave)
+    // ---------------------------------------------------------------- conductores
 
     /** «Buenos días, Luis. Te reconozco la voz. Ajusto tu perfil: …», con los ajustes ya cargados. */
     private fun welcome(name: String, how: String = ""): String {
@@ -936,32 +936,12 @@ object VoiceAssistant {
         if (p.id != cur.id) announceIfFree(welcome(p.name, "Te he reconocido ${how.text}."))
     }
 
-    /**
-     * 1.0.84: se ha arrancado con una llave que no es de ningún conductor. Sin modo invitado: se sigue
-     * con el último perfil y la pantalla pregunta de quién es la llave (usuario nuevo o uno que ya existe).
-     */
-    fun unknownKey(context: Context) {
-        app = context.applicationContext
-        com.cockpitf30.system.DriverId.greeting.value = null
-        announceIfFree("Esta llave es nueva para mí. Dime en la pantalla de quién es y guardaré con ella sus ajustes.")
-    }
-
-    /**
-     * Pantalla «Llave nueva»: la llave de este arranque es de [name]. Pasa a su perfil (lo crea, con los
-     * ajustes de fábrica, si no existe) y le asocia la llave, para entrar directamente la próxima vez.
-     */
-    fun newKeyOwner(context: Context, name: String) {
-        app = context.applicationContext
-        com.cockpitf30.system.DriverId.newKey.value = false
-        val existed = com.cockpitf30.system.Profiles.find(app, name) != null
-        switchUser(name)
-        val now = com.cockpitf30.system.Profiles.current(app)
-        com.cockpitf30.system.CarKey.associate(app, now.id)
-        com.cockpitf30.system.DriverId.greeting.value = com.cockpitf30.system.DriverId.Greeting(now.id, now.name, now.capi, com.cockpitf30.system.DriverId.How.KEY)
-        announceIfFree(
-            if (existed) "Hecho, ${now.name}. Esta llave ya es tuya: la próxima vez entrarás directamente con tus ajustes."
-            else "Encantado, ${now.name}. He creado tu usuario y lo he unido a esta llave: la próxima vez entrarás directamente con tus ajustes.",
-        )
+    /** Aviso de arranque: «Soy Luis». El perfil de Zeus sigue pidiendo su PIN si lo tiene. */
+    fun pickDriver(context: Context, p: com.cockpitf30.system.Profile) {
+        if (p.capi && com.cockpitf30.system.Profiles.hasPin(context)) {
+            com.cockpitf30.system.DriverId.greeting.value = null
+            com.cockpitf30.system.DriverId.askPin.value = p.name
+        } else selectUser(context, p.name)
     }
 
     /** Ajustes › Usuarios: se ha cambiado el nombre del perfil actual. */
@@ -978,9 +958,8 @@ object VoiceAssistant {
     }
 
     /** «No soy yo»: los conductores se cambian en Ajustes › Usuarios (sin voz). */
-    fun askWho(context: Context, atStart: Boolean = false) {
+    fun askWho(context: Context) {
         app = context.applicationContext
-        if (atStart) return
         com.cockpitf30.system.DriverId.greeting.value = null
         com.cockpitf30.ui.screens.SettingsNav.pending = com.cockpitf30.ui.screens.SettingsSection.USERS
         navigator?.invoke(Screen.SETTINGS)
@@ -1664,19 +1643,18 @@ object VoiceAssistant {
         val now = com.cockpitf30.system.Profiles.current(app)
         loadProfileState()
         com.cockpitf30.system.DriverId.greeting.value = com.cockpitf30.system.DriverId.Greeting(now.id, now.name, now.capi, com.cockpitf30.system.DriverId.How.SAID)
-        val key = if (com.cockpitf30.system.CarKey.has(app, now.id)) "" else " Si quieres que te reconozca al arrancar, asocia tu llave en Ajustes, Usuarios."
         return when (r) {
             com.cockpitf30.system.ProfileSwitch.SAME -> welcome(now.name)
-            com.cockpitf30.system.ProfileSwitch.SWITCHED -> welcome(now.name) + key
-            com.cockpitf30.system.ProfileSwitch.CREATED -> "Encantado, $name. He creado tu perfil, con los ajustes de fábrica.$key"
-            com.cockpitf30.system.ProfileSwitch.NAMED -> if (now.capi) "Encantado, $name. Eres el primero, así que tienes el rol Zeus.$key" else "Encantado, $name.$key"
+            com.cockpitf30.system.ProfileSwitch.SWITCHED -> welcome(now.name)
+            com.cockpitf30.system.ProfileSwitch.CREATED -> "Encantado, $name. He creado tu perfil, con los ajustes de fábrica."
+            com.cockpitf30.system.ProfileSwitch.NAMED -> if (now.capi) "Encantado, $name. Eres el primero, así que tienes el rol Zeus." else "Encantado, $name."
         }
     }
 
     private fun listUsers(): String {
         val all = com.cockpitf30.system.Profiles.list(app).filter { it.name.isNotBlank() }
         val cur = com.cockpitf30.system.Profiles.current(app)
-        if (all.isEmpty()) return "Aún no hay usuarios. Te abro Ajustes, Usuarios: cada conductor va con su llave del coche."
+        if (all.isEmpty()) return "Aún no hay usuarios. Te abro Ajustes, Usuarios, para crear el tuyo."
         if (all.size == 1) return "Solo te conozco a ti, ${all[0].name}."
         val names = all.map { it.name }
         val list = names.dropLast(1).joinToString(", ") + " y " + names.last()
@@ -1793,7 +1771,7 @@ object VoiceAssistant {
         return "Hola de nuevo, $name. He cargado tus ajustes: humor al ${st.assistantHumor} por ciento y $copilot."
     }
 
-    private const val USERS_BY_KEY = "Te reconozco por la llave del coche. Los conductores se crean y se cambian en Ajustes, Usuarios."
+    private const val USERS_BY_KEY = "Al arrancar sigo con quien condujo la última vez, y en la pantalla puedes cambiar. Los conductores se crean en Ajustes, Usuarios."
 
     private fun saveRecent() { runCatching { settings().assistantRecentLines = Personality.recent.save() } }
 
@@ -2326,8 +2304,8 @@ object VoiceAssistant {
             conversation.ask(Pending.Confirm(Command.Chat("riddle")), now)
             "$r ${Personality.line("offer.riddle")}"
         }
-        // Los conductores ya no se crean ni se cambian por voz: van por la llave y Ajustes › Usuarios.
-        is Command.SetName, Command.Guest -> USERS_BY_KEY
+        // Los conductores ya no se crean ni se cambian por voz: van por el aviso de arranque y Ajustes › Usuarios.
+        is Command.SetName -> USERS_BY_KEY
         is Command.DeleteUser -> "Los usuarios se borran en Ajustes, Usuarios."
         Command.ListUsers -> {
             // También abre Ajustes › Usuarios, donde se cambian, se ven sus preferencias y se borran.

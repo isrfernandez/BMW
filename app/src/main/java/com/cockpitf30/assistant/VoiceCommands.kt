@@ -46,8 +46,6 @@ sealed interface Command {
     /** «Repite», «¿qué has dicho?». */
     data object Repeat : Command
     data object Thanks : Command
-    /** Sin identificar o sin querer perfil: sigue como invitado. */
-    data object Guest : Command
     /** «Sí», «vale», «venga»: contesta a lo último que preguntó el asistente. */
     data object Yes : Command
     /** «No» a una pregunta del asistente (sale de [Conversation], no del texto). */

@@ -28,7 +28,7 @@ import com.cockpitf30.ui.theme.Cockpit
 
 /**
  * Usuarios: cada conductor con sus preferencias guardadas y su llave; se puede crear, pasar a otro o borrarlo (el
- * borrado pide confirmar con un segundo toque). Al arrancar, la llave elige el conductor. Por voz solo
+ * borrado pide confirmar con un segundo toque). Al arrancar sigue el último, con un botón para cambiar. Por voz solo
  * «¿qué usuarios hay?».
  */
 @Composable
@@ -39,11 +39,11 @@ internal fun UserSettings() {
     SettingGroup("Conductores") {
         Labels(
             "Cada conductor tiene sus propios ajustes y Athoox recuerda quién condujo el último.",
-            "Al arrancar te reconoce por la llave del coche: asocia la tuya aquí abajo, en «Tu llave». Los conductores se crean y se cambian aquí (ya no por voz). Al perfil de Zeus se entra con su llave o con su PIN.",
+            "Al arrancar sigue el último y arriba sale un botón para cambiar con un toque. Los conductores se crean aquí (no por voz). Al perfil de Zeus se entra con su PIN, si lo tiene.",
             true, Modifier.fillMaxWidth(),
         )
         var adding by remember { mutableStateOf(false) }
-        ActionRow("Nuevo conductor", "Crea un perfil con los ajustes de fábrica y pasa a él. Luego asocia su llave.", "Crear") { adding = true }
+        ActionRow("Nuevo conductor", "Crea un perfil con los ajustes de fábrica y pasa a él.", "Crear") { adding = true }
         if (adding) TextDialog("Nombre del nuevo conductor", "", onDismiss = { adding = false }, keyboard = androidx.compose.ui.text.input.KeyboardType.Text) { v ->
             val n = v.trim().split(Regex("\\s+")).joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
             when {
@@ -116,28 +116,29 @@ internal fun UserSettings() {
     }
 }
 
-/** La llave del coche del conductor actual: con ella le reconoce al arrancar. */
+/** Prueba de si la caja distingue las llaves: solo entonces se reconoce al conductor por ella. */
 @Composable
 private fun KeyOf(ctx: android.content.Context, me: com.cockpitf30.system.Profile) {
     var has by remember(me.id) { mutableStateOf(com.cockpitf30.system.CarKey.has(ctx, me.id)) }
     var note by remember { mutableStateOf<String?>(null) }
-    SettingGroup("Tu llave, ${com.cockpitf30.system.Profiles.callName(me)}") {
+    SettingGroup("Prueba de llaves, ${com.cockpitf30.system.Profiles.callName(me)}") {
         ActionRow(
             "Llave del coche",
-            note ?: if (has) "Asociada. Al arrancar con ella, Athoox pasa a tu perfil. Si cambias de llave, arranca con la nueva y pulsa Cambiar."
-            else "Sin asociar. Arranca el coche con tu llave y pulsa Asociar: desde entonces, al arrancar con ella, Athoox sabrá que eres tú.",
-            if (has) "Cambiar" else "Asociar",
+            note ?: if (has) "Guardada. Falta saber si la caja del coche distingue tus dos llaves: guarda también la otra, arrancando con ella y con su conductor puesto."
+            else "La caja del coche no da el número de llave. Guarda aquí las dos (cada una arrancando con ella y con su conductor puesto) y Athoox te dirá si puede distinguirlas.",
+            if (has) "Volver a guardar" else "Guardar",
         ) {
             if (com.cockpitf30.system.CarKey.associate(ctx, me.id)) {
                 has = true
                 val twin = com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)
-                note = if (twin != null) "Ojo: esta llave da la misma huella que la de ${twin.name}. La caja del coche no las distingue, así que al arrancar con cualquiera de las dos Athoox preguntará de quién es."
-                else "Asociada a la llave de este arranque. Si la pulsas en otros arranques con la misma llave, Athoox aprende mejor qué datos la identifican."
+                note = if (twin != null) "La caja del coche da lo mismo con esta llave que con la de ${twin.name}: no las distingue. Al arrancar, cambia de conductor con el botón de arriba."
+                else if (com.cockpitf30.system.Profiles.list(ctx).count { com.cockpitf30.system.CarKey.has(ctx, it.id) } < 2) "Guardada la llave de este arranque. Ahora falta la otra para compararlas."
+                else "Guardada, y es distinta de la otra: al arrancar, Athoox probará a reconocerte por ella."
             }
             else note = "Aún no llegan los datos de la caja del coche. Espera unos segundos con el contacto puesto y vuelve a pulsar."
         }
         if (has) com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)?.let { twin ->
-            Labels("La huella de tu llave es igual que la de ${twin.name}: la caja no distingue las dos llaves.", null, false, Modifier.fillMaxWidth())
+            Labels("Tu llave da lo mismo que la de ${twin.name}: la caja no distingue las dos.", null, false, Modifier.fillMaxWidth())
         }
         if (has) ActionRow("Quitar la llave", null, "Quitar") { com.cockpitf30.system.CarKey.forget(ctx, me.id); has = false; note = null }
     }
@@ -231,21 +232,13 @@ internal fun TextDialog(
 ) {
     var value by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                androidx.compose.material3.OutlinedTextField(
-                    value = value, onValueChange = { value = it.take(80) }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboard),
-                )
-                error?.let { Text(it, color = Cockpit.Alert, style = MaterialTheme.typography.labelLarge) }
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { error = onConfirm(value) }) { Text("Guardar") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } },
-    )
+    com.cockpitf30.ui.components.AppDialog(title, "Guardar", onConfirm = { error = onConfirm(value) }, onDismiss = onDismiss) {
+        androidx.compose.material3.OutlinedTextField(
+            value = value, onValueChange = { value = it.take(80) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboard),
+        )
+        error?.let { Text(it, color = Cockpit.Alert, style = MaterialTheme.typography.labelLarge) }
+    }
 }
 
 /** Diálogo con [fields] casillas de PIN (cifras ocultas). [onConfirm] devuelve el error o null si vale. */
@@ -253,25 +246,17 @@ internal fun TextDialog(
 internal fun PinDialog(title: String, fields: List<String>, onDismiss: () -> Unit, onConfirm: (List<String>) -> String?) {
     val values = remember { mutableStateListOf(*Array(fields.size) { "" }) }
     var error by remember { mutableStateOf<String?>(null) }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                fields.forEachIndexed { i, label ->
-                    androidx.compose.material3.OutlinedTextField(
-                        value = values[i],
-                        onValueChange = { v -> values[i] = v.filter { it.isDigit() }.take(8) },
-                        label = { Text(label) },
-                        singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
-                    )
-                }
-                error?.let { Text(it, color = Cockpit.Alert, style = MaterialTheme.typography.labelLarge) }
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { error = onConfirm(values.toList()) }) { Text("Aceptar") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } },
-    )
+    com.cockpitf30.ui.components.AppDialog(title, "Aceptar", onConfirm = { error = onConfirm(values.toList()) }, onDismiss = onDismiss) {
+        fields.forEachIndexed { i, label ->
+            androidx.compose.material3.OutlinedTextField(
+                value = values[i],
+                onValueChange = { v -> values[i] = v.filter { it.isDigit() }.take(8) },
+                label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+            )
+        }
+        error?.let { Text(it, color = Cockpit.Alert, style = MaterialTheme.typography.labelLarge) }
+    }
 }

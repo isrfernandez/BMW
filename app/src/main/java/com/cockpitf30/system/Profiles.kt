@@ -124,10 +124,27 @@ object Profiles {
         val (all, cur) = ensure(p)
         if (id == cur || all.none { it.id == id } || all.first { it.id == id }.capi) return false
         p.edit().remove(KEY_DATA + id).apply()
-        VoicePrint.forget(ctx, id); DriverId.setWifi(ctx, id, null)
+        VoicePrint.forget(ctx, id); DriverId.setWifi(ctx, id, null); CarKey.forget(ctx, id)
         save(p, all.filter { it.id != id }, cur)
         return true
     }
+
+    /**
+     * 1.0.130: quita, una sola vez, el perfil «Invitado» de versiones antiguas (el coche no arranca sin
+     * llave, no hay invitados). Si era el que estaba puesto, vuelve antes al de Zeus con sus ajustes.
+     */
+    fun dropGuest(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean(KEY_NO_GUEST, false)) return
+        val (all, cur) = ensure(p)
+        val guests = all.filter { !it.capi && norm(it.name) in GUEST_NAMES }
+        if (guests.any { it.id == cur }) switchTo(ctx, all.first { it.capi }.name)
+        guests.forEach { delete(ctx, it.id) }
+        p.edit().putBoolean(KEY_NO_GUEST, true).apply()
+    }
+
+    private const val KEY_NO_GUEST = "profiles_no_guest"
+    private val GUEST_NAMES = setOf("invitado", "invitada", "modo invitado")
 
     fun capi(ctx: Context): Profile = list(ctx).first { it.capi }
 

@@ -559,7 +559,6 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             TripSummaryOverlay()
             ParkingOverlay()
             com.cockpitf30.ui.components.ZeusPinDialog()
-            com.cockpitf30.ui.components.NewKeyDialog()
             // En la pantalla del juego lo que dice y oye va en ella, en grande: la burbuja taparía las respuestas.
             val quizHere by com.cockpitf30.assistant.Quiz.onScreen.collectAsState()
             val quiz by com.cockpitf30.assistant.Quiz.game.collectAsState()

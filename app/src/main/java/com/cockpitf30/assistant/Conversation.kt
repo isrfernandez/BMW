@@ -101,7 +101,7 @@ class Conversation {
             }
             Pending.Name -> {
                 if (parsed is Command.SetName) return parsed
-                if (parsed == Command.Cancel || parsed == Command.No) return Command.Guest
+                if (parsed == Command.Cancel || parsed == Command.No) return Command.No
                 VoiceCommands.bareName(t)?.let { return Command.SetName(it) }
             }
             Pending.PassengerName -> {
