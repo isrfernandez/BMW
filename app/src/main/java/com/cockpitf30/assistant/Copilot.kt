@@ -15,6 +15,8 @@ data class CopilotSnapshot(
     val rhythm: com.cockpitf30.drive.Rhythm? = null,
     /** Tiempo en movimiento del viaje en curso. */
     val movingMs: Long? = null,
+    /** Duración total, paradas incluidas: la que cuadra con [tripAvgKmh] y con la pantalla Viaje. */
+    val tripMs: Long? = null,
     val tripKm: Double? = null,
     val tripAvgKmh: Int? = null,
     val rangeKm: Int? = null,
@@ -99,7 +101,7 @@ object Copilot {
         },
         Topic("trip", false, 20) { s ->
             val k = s.tripKm ?: return@Topic null
-            val ms = s.movingMs ?: return@Topic null
+            val ms = s.tripMs ?: return@Topic null
             if (k < 2) return@Topic null
             val avg = s.tripAvgKmh?.let { ". Media de $it kilómetros por hora" } ?: ""
             CopilotLine("trip", "Llevamos ${km(k)} kilómetros en ${duration(ms)}$avg.")

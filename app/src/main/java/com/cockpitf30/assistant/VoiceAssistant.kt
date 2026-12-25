@@ -3013,6 +3013,7 @@ object VoiceAssistant {
             speedKmh = car.speedKmh,
             rhythm = com.cockpitf30.drive.DriveCoach.state.value.rhythm,
             movingMs = trip?.movingMillis,
+            tripMs = trip?.durationMillis,
             tripKm = trip?.distanceKm,
             tripAvgKmh = trip?.avgSpeedKmh,
             rangeKm = car.rangeKm,
