@@ -69,8 +69,8 @@ enum class UiStyle(val label: String, val subtitle: String) {
 /**
  * Vídeo de la intro, de la vista Athoox y logo del botón Home. 1.0.109: se elige aparte del estilo, y
  * vale cualquiera con los dos (antes iDrive llevaba siempre el suyo). Athoox Original: la presentación de siempre (cristal en bucle y el
- * «cinematic boom») y el cristal con órbitas en la vista Athoox. Athoox Avanzado: la intro «Signature
- * Orbit Rubí Plasma» con su propia música y el emblema rubí en bucle. iDrive: el rótulo ATHOOX y el poliedro de cristal.
+ * «cinematic boom») y el cristal con órbitas en la vista Athoox. Athoox Avanzado: la intro en
+ * primera persona («El umbral») con su propia música y el emblema rubí en bucle. iDrive: el rótulo ATHOOX y el poliedro de cristal.
  */
 enum class VideoScene(val label: String) {
     ORIGINAL("Athoox Original"),

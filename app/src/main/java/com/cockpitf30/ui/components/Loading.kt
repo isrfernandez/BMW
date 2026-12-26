@@ -131,7 +131,7 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
     // 1.0.84: en el estilo iDrive Lux la presentación es el vídeo del rótulo ATHOOX de Israel.
     val lux = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE }
-    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro «Signature» (11,6 s) trae su propia música,
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro (11,6 s) trae su propia música,
     // así que no suena el logo; se ve entera una sola vez y la app carga detrás mientras tanto.
     val advanced = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED }
     val enabled = remember { com.cockpitf30.system.AppSettings(ctx).startSound }
@@ -244,7 +244,8 @@ private const val HOLD_MS = 3_500L
 private const val FADE_OUT_MS = 500
 private const val LUX_HOLD_MS = 4_100L
 private const val LUX_FADE_OUT_MS = 600
-// res/raw/athoox_intro_adv.mp4 (1.0.104): «ATHOOX_Signature_Orbit_Rubi_Plasma» de Israel (antes «Órbitas ondulantes»), 1920×720 a
+// res/raw/athoox_intro_adv.mp4 (1.0.131): viaje en primera persona, un arco por golpe de música, explosión con el
+// emblema rubí de Israel y entrada en el núcleo. Se genera con tools/intro (make.py y sound.py). 1920×720 a
 // 30 fps (H.264 Main sin B, una imagen clave por segundo) con su música en AAC; 11,6 s, la música se
 // apaga en el último medio segundo. Fundido de entrada + espera + fundido de salida = lo que dura.
 private const val ADV_INTRO_MS = 11_600L
