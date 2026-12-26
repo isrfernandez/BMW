@@ -373,6 +373,7 @@ object VoiceAssistant {
         lastActivityAt = System.currentTimeMillis()
         initTts()
         CueSound.load(app)
+        if (google == null) GoogleBeep.restore(app) // por si la app se cerró a media escucha
         refresh()
         startCopilot()
         // El reconocedor de Google se prepara ya (conectarse a su servicio tarda): así el pitido tras
@@ -408,6 +409,7 @@ object VoiceAssistant {
         dropRecognizer()
         stopSpeaking()
         CueSound.release()
+        GoogleBeep.restore(app)
         _state.update { it.copy(phase = AssistantPhase.PAUSED, level = 0f) }
     }
 
@@ -1278,6 +1280,7 @@ object VoiceAssistant {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        GoogleBeep.hush(app)
         runCatching {
             r.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -1326,6 +1329,7 @@ object VoiceAssistant {
         google?.let { runCatching { it.cancel() } }
         google = null
         googleSession++
+        if (::app.isInitialized) GoogleBeep.release(app, scope)
     }
 
     /** Desconecta el reconocedor de Google (la app sale de pantalla o falla): se creará otro. */
