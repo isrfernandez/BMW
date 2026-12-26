@@ -90,9 +90,11 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     val videoBg = if (light) VIDEO_DAY_BG else VIDEO_NIGHT_BG
     // 1.0.84: en el estilo iDrive Lux, el vídeo del poliedro de Israel (oscuro, de día y de noche).
     val lux = DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE
-    // 1.0.101: estilo Athoox con vídeos «Avanzado»: el emblema rubí de Israel (oscuro, de día y de noche).
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: el emblema 3D de la intro (oscuro, de día y de noche).
     val advanced = DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED
     val lightVideo = light && !lux && !advanced
+    // 1.0.133: fondo del propio vídeo. De día, los oscuros dejaban ver el gris claro del tema al deslizar y al aparecer.
+    val ownBg = when { lux -> VIDEO_LUX_BG; advanced -> VIDEO_ADV_BG; else -> videoBg }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.
     val lightSetting = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
@@ -182,7 +184,11 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
                 // Vídeo ligero: el SurfaceView no se puede recortar con una forma (y recortar cada
                 // fotograma es justo lo caro). Se pinta entero y se tapan las esquinas del hexágono con
                 // el color de fondo; mientras se desliza la página no se ve (aparece al pararse).
-                if (page() > -0.999f) return@drawWithContent
+                if (page() > -0.999f) {
+                    val dx = (-1f - page()) * panelW.toPx()
+                    clipPath(panel) { drawRect(ownBg, Offset(left.toPx() + dx, top.toPx()), androidx.compose.ui.geometry.Size(panelW.toPx(), panelH.toPx())) }
+                    return@drawWithContent
+                }
                 drawContent()
                 val mask = androidx.compose.ui.graphics.Path().apply {
                     addRect(Rect(box.left - 2f, box.top - 2f, box.right + 2f, box.bottom + 2f))
@@ -190,14 +196,14 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
                 }
                 drawPath(mask, videoBg)
                 val a = cover.value
-                if (a > 0.004f) drawPath(panel, videoBg.copy(alpha = a))
+                if (a > 0.004f) drawPath(panel, ownBg.copy(alpha = a))
             } else clipPath(panel) { this@drawWithContent.drawContent() }
         },
     ) {
         Box(
             Modifier.offset(left, top).size(panelW, panelH)
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
-                .background(when { lux -> VIDEO_LUX_BG; advanced -> VIDEO_ADV_BG; else -> videoBg }),
+                .background(ownBg),
         ) {
             androidx.compose.runtime.key(surface, lightVideo, lux, advanced, fast) { LoopVideo(
                 if (fast) when { lux -> R.raw.athoox_core60_lux; advanced -> R.raw.athoox_core60_adv; light -> R.raw.athoox_core60_day; else -> R.raw.athoox_core60_night }
@@ -253,12 +259,12 @@ private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
 private val VIDEO_LUX_BG = Color(0xFF0A111A)
 private val LUX_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.514f)
 /**
- * athoox_core_adv.mp4 (1.0.101, Athoox «Avanzado»): «ATHOOX_Rubi_5s» de Israel (1920×720, 60 fps, ya
- * enlaza sin salto) a 30 fps, reducido a 1280×480 y centrado en una franja de 1920×480 en negro (su
- * fondo). H.264 Main 3.1, sin B, ~2 Mb/s. El foco es el centro del emblema (sin el reflejo).
+ * athoox_core_adv.mp4 (1.0.133, Athoox «Avanzado»): el emblema 3D de la intro en reposo, con el ADN
+ * ondulando y el núcleo respirando; bucle exacto de 10 s sobre negro, con el núcleo en el centro
+ * del anillo. Se genera con tools/intro (make.py --loop y loop.sh). El foco es el centro del núcleo.
  */
 private val VIDEO_ADV_BG = Color(0xFF000000)
-private val ADV_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.38f)
+private val ADV_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.52f)
 
 /** Sube el negro del vídeo a [bg] sin tocar el blanco: c' = c·(1 − bg) + bg. */
 internal fun liftMatrix(bg: Color): android.graphics.ColorMatrix {

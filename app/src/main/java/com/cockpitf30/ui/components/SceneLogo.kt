@@ -30,8 +30,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 1.0.109: logo del botón Home, el del vídeo elegido: los cristales (Athoox Original), el emblema con
- * órbitas rubí (Athoox Avanzado) o el poliedro (iDrive). Los dibujos son recortes de los propios vídeos.
+ * 1.0.109: logo del botón Home, el del vídeo elegido: los cristales (Athoox Original), el emblema de
+ * metal, sin órbitas (Athoox Avanzado) o el poliedro (iDrive). Los dibujos son recortes de los propios vídeos.
  * Se anima solo con [animate] (Home activo) y la app delante, como ya hacía el de iDrive.
  */
 @Composable
@@ -39,13 +39,13 @@ fun SceneLogo(modifier: Modifier = Modifier, animate: Boolean = true) {
     when (DriveModes.videoScene) {
         VideoScene.IDRIVE -> LuxAthooxLogo(modifier, animate)
         VideoScene.ORIGINAL -> OrbitLogo(R.drawable.logo_scene_original, Color(0xFF7CC4FF), Color(0xFFFFB070), -8f, modifier, animate)
-        VideoScene.ADVANCED -> OrbitLogo(R.drawable.logo_scene_advanced, Color(0xFF3FA9FF), Color(0xFFFF2A3C), -22f, modifier, animate)
+        VideoScene.ADVANCED -> OrbitLogo(R.drawable.logo_scene_advanced, Color(0xFF3FA9FF), Color(0xFFE08A4E), 0f, modifier, animate, orbiting = false)
     }
 }
 
 /** Dibujo [res] con un halo que respira, dos órbitas de luz (por detrás y por delante) y un destello que lo cruza. */
 @Composable
-private fun OrbitLogo(res: Int, first: Color, second: Color, tiltDeg: Float, modifier: Modifier, animate: Boolean) {
+private fun OrbitLogo(res: Int, first: Color, second: Color, tiltDeg: Float, modifier: Modifier, animate: Boolean, orbiting: Boolean = true) {
     val clock = remember { mutableFloatStateOf(0.9f) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
@@ -89,6 +89,7 @@ private fun OrbitLogo(res: Int, first: Color, second: Color, tiltDeg: Float, mod
         }
     }
     fun DrawScope.orbits(front: Boolean) {
+        if (!orbiting) return
         val tilt = Math.toRadians(tiltDeg.toDouble()).toFloat()
         val rx = size.width * 0.46f
         orbit(first, 0f, 3.4f, rx, size.height * 0.17f, tilt, front)

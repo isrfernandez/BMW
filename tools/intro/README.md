@@ -9,4 +9,8 @@ Criterio de Israel: **premium es insinuar, no mostrar**. Negros profundos, azul 
 2. `sound.py sonido.wav [a|b]` sintetiza el sonido entero. `a` (la elegida) monta el emblema con encajes de precisión; `b` lo enciende como un reactor.
 3. `encode.sh <ffmpeg> master.mp4 sonido.wav salida.mp4` codifica en H.264 Main **sin fotogramas B**, clave cada 30, unos 3 Mb/s y AAC (lo que la radio decodifica con fluidez).
 
+## El emblema en bucle del cuadro
+
+`make.py <ffmpeg> bucle.mkv --loop` saca el mismo emblema en reposo: 10 s a 60 fps, con el ADN ondulando y el núcleo respirando. Todas las velocidades son vueltas enteras cada 10 s, así que empalma sin fundido. `loop.sh <ffmpeg> bucle.mkv <carpeta>` codifica los dos vídeos de la app: `athoox_core_adv.mp4` y `athoox_core60_adv.mp4`.
+
 Necesita numpy, scipy, pillow y moderngl. Los tiempos del guion (`HIT`, `END`, `BEATS`) están repetidos en `make.py` y `sound.py`: si cambian en uno, hay que cambiarlos en el otro.

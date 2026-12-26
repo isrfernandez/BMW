@@ -1,6 +1,7 @@
 """Intro «Avanzado» de Athoox: el emblema modelado en 3D y descubierto por la luz. 1920x720, 30 fps, 11,6 s.
 
 Uso: python make.py <ffmpeg> <salida.mp4> [--still t1,t2,... hoja.png]
+     python make.py <ffmpeg> <salida.mkv> --loop   el emblema en bucle del cuadro (10 s, 60 fps, 1280x320 sin pérdidas)
 Necesita numpy, pillow y moderngl.
 """
 import subprocess, sys, os
@@ -8,6 +9,8 @@ import numpy as np, moderngl
 from PIL import Image, ImageDraw, ImageFilter
 FF, OUT = sys.argv[1:3]; HERE = os.path.dirname(os.path.abspath(__file__))
 W, H, FPS, DUR, NS = 1920, 720, 30, 11.6, 48
+LOOP = "--loop" in sys.argv; T = 10.
+if LOOP: DUR, NS = T, 32
 def ss(a, b, x): u = np.clip((x - a) / (b - a), 0, 1); return float(u * u * (3 - 2 * u))
 nrm = lambda v: np.asarray(v, float) / (np.linalg.norm(v) + 1e-12)
 
@@ -72,7 +75,7 @@ word = (np.stack([met, blu * (1 - met), rim], 2).clip(0, 1) * 255).astype(np.uin
 
 ctx = moderngl.create_standalone_context(); rd = lambda n: open(os.path.join(HERE, n), encoding="utf-8").read()
 VS = "#version 330\nin vec2 p; out vec2 q; void main(){ q=p; gl_Position=vec4(p,0,1); }"
-pm = ctx.program(vertex_shader=rd("mesh.vert"), fragment_shader=rd("mesh.frag")); pr = ctx.program(vertex_shader=rd("ray.vert"), fragment_shader=rd("ray.frag"))
+pm = ctx.program(vertex_shader=rd("mesh.vert"), fragment_shader=rd("mesh.frag").replace("#version 330", "#version 330\n#define LOOP", 1) if LOOP else rd("mesh.frag")); pr = ctx.program(vertex_shader=rd("ray.vert"), fragment_shader=rd("ray.frag"))
 pp = ctx.program(vertex_shader=VS, fragment_shader=rd("post.glsl")); pb = ctx.program(vertex_shader=VS, fragment_shader=rd("blur.glsl"))
 vm = ctx.vertex_array(pm, [(ctx.buffer(mesh.tobytes()), "3f 3f 3f 3f 3f 3f 3f 1f", "p", "n", "h", "e0", "e1", "e2", "fl", "m")])
 rb = ctx.buffer(reserve=60000 * 40); qb = ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
@@ -139,11 +142,15 @@ def lights(t):
 # Rayos finos de esfera de plasma: del cristal a la cara interior del emblema, ondulan y saltan de sitio.
 RG = np.random.default_rng(5); PH = RG.uniform(0, 6.283, (24, 6, 3)); FRQ = RG.uniform(.7, 1.4, (24, 6, 3))
 def rays(t, en):
-    out, cont = [], []; NR = 8
+    out, cont = [], []; NR = 5 if LOOP else 8; tg = t
     if en < .004: return np.zeros((0, 10), "f4"), cont
     s = np.linspace(0, 1, 56); env_ = np.sin(np.pi * s) ** .8
     for i in range(NR):
-        per = 1.15 + .13 * i; c = t / per + i * .37; n = int(np.floor(c)); f = c - n; r = np.random.default_rng(i * 977 + n); life = ss(0, .10, f) * (1 - ss(.62, .98, f)) * (.55 + .45 * r.random())
+        per = 1.15 + .13 * i
+        if LOOP: per = T / (8, 7, 6, 5, 6, 5, 7, 8)[i]
+        c = tg / per + i * .37; n = int(np.floor(c)); f = c - n
+        if LOOP: n %= round(T / per); t = f * per + 3. * n   # tiempo propio de cada rayo: nace y muere apagado, así el empalme no se ve
+        r = np.random.default_rng(i * 977 + n); life = ss(0, .10, f) * (1 - ss(.62, .98, f)) * (.55 + .45 * r.random())
         sd = -1 if (i + n) % 2 else 1; q = np.clip(r.uniform(.04, .95) + .05 * np.sin(t * 1.3 + i), 0, 1); E_, D_ = np.array([0, 6.25, 1.03]), np.array([3.46, .56, 1.03]); B = (E_ + (D_ - E_) * q) * [sd, 1, 1]
         st = piv + nrm(B - piv + [0, 0, .5]) * [.55, .45, .35]
         def path(a, b, j, amp):
@@ -156,15 +163,29 @@ def rays(t, en):
             j0 = 24 + int(r.integers(0, 12)); B2 = (E_ + (D_ - E_) * np.clip(q + r.choice([-1, 1]) * r.uniform(.07, .16), 0, 1)) * [sd, 1, 1]; add(path(P[j0], B2, i % 12 + 12, .09), lit * 1.6 * (1 - .5 * s[:, None]), .004); dot(B2, lit * 3.0, .030); cont.append((B2, np.array([.16, .42, 1.]) * lit * .3))
     return np.vstack(out).astype("f4"), cont
 
+if LOOP:   # Emblema en reposo: sin cámara ni golpes, solo respira. Todo se repite exactamente cada T segundos.
+    CUTS = [(-9, -8), (-8, -7), (-7, 99)]; lights0, lap = lights, lambda a, b, t: ss(a, b, t % T)
+    def breath(t): return .5 - .5 * np.cos(4 * np.pi * t / T)
+    def core(t): return .46 + .26 * breath(t)
+    def camera(t): return np.array([0, 34.4 / 3 / 4.62, 34.4]), np.array([0, 34.4 / 3 / 4.62, 0]), 4.62, .02
+    def lights(t):
+        WH, CU, RB, BL = np.array([1., .95, .9]), np.array([1., .50, .24]), np.array([1., .03, .07]), np.array([.10, .38, 1.]); e0 = np.array([0, 2.5, 34.4]); b = breath(t); a = 1.3 * np.sin(2 * np.pi * t / T); z = .80
+        L = [aim(0, -1, e0, (-3.5 + a, .4), (3.0, 1.5), (WH * 2.7 + BL * .5) * z, 22), aim(0, 1, e0, (-1.0 - a, -.4), (3.4, 1.4), (WH * 2.3 + CU * .3) * z, 22),
+             aim(1, -1, e0, (-1.5 - a, 0), (2.6, 1.0), WH * 1.25 * z, 22), aim(1, 1, e0, (2.4 + a, 0), (2.2, .9), WH * .8 * z, 22), aim(4, 1, e0, (1 + a, 0), (3., 1.), WH * z, 22), aim(2, -1, e0, (5.5 + a, -.5), (1.6, 2.2), (CU * .5 + WH * .15) * z, 22),
+             aim(5, -1, e0, (-3.2, 0), (1.6, .7), RB * 1.2 * z, 22), aim(5, 1, e0, (-3.2, 0), (1.6, .7), RB * 1.2 * z, 22), aim(3, -1, e0, (7 + 2 * a, 0), (3.6, 1.0), WH * (1.0 + .3 * b) * z, 22)]
+        for sd, t0 in ((-1, 1.6), (1, 6.6)):   # un reflejo lento por cada lado, uno en cada mitad del bucle
+            u = lap(t0, t0 + 2.6, t); g = lap(t0, t0 + .5, t) * (1 - lap(t0 + 2.0, t0 + 2.6, t)); L += [aim(0, sd, e0, (-14 + 30 * u, 0), (1.5, 5.), WH * 1.5 * g, 22)]
+        return L
+
 hal = lambda i, b: (lambda f: f(f, i))(lambda f, n: 0 if n == 0 else (n % b) / b + f(f, n // b) / b)
 def frame(t):
     fa.use(); fa.clear(); k = shot(min(t, DUR)); n = 0
     if k >= 0:
-        cr = core(t); en = cr * .8 * ss(4.75, 5.0, t); R, cont = rays(t, en); 
+        cr = core(t); en = cr * (.62 if LOOP else .8 * ss(4.75, 5.0, t)); R, cont = rays(t, en); 
         if len(R): rb.write(R.tobytes())
         cont = sorted(cont, key=lambda c: -c[1].sum())[:9]; cp = [tuple(piv + [0, 0, .5])] + [tuple(c[0] + [0, 0, .25]) for c in cont]; cc = [tuple(np.array([.05, .30, 1.]) * cr * 2.0)] + [tuple(c[1]) for c in cont]
-        cp += [(0., 0., 0.)] * (10 - len(cp)); cc += [(0., 0., 0.)] * (10 - len(cc)); put(pm, Cp=cp, Cc=cc, core=cr, hexl=min(cr, 1.6) , gen=.16 if k == 1 else 0. if k == 0 else min(.10 + core(t) * .55, .85) if t < HIT else .50 + .22 * breath(t) + .35 * float(np.exp(-(t - HIT) * 1.5)), amb=.004 + .006 * ss(HIT, HIT + 1, t), piv=piv)
-        a = .42 * np.sin((t - 6) * .62) ; c_, s_ = np.cos(a), np.sin(a); pm["rot"].write(np.array([c_, 0, -s_, 0, 1, 0, s_, 0, c_], "f4").tobytes())
+        cp += [(0., 0., 0.)] * (10 - len(cp)); cc += [(0., 0., 0.)] * (10 - len(cc)); put(pm, Cp=cp, Cc=cc, core=cr, hexl=min(cr, 1.6) , gen=.52 + .20 * breath(t) if LOOP else .16 if k == 1 else 0. if k == 0 else min(.10 + core(t) * .55, .85) if t < HIT else .50 + .22 * breath(t) + .35 * float(np.exp(-(t - HIT) * 1.5)), amb=.010 if LOOP else .004 + .006 * ss(HIT, HIT + 1, t), piv=piv)
+        a = .42 * np.sin(2 * np.pi * t / T if LOOP else (t - 6) * .62); c_, s_ = np.cos(a), np.sin(a); pm["rot"].write(np.array([c_, 0, -s_, 0, 1, 0, s_, 0, c_], "f4").tobytes())
         for i in range(NS):
             ts = t + (hal(i + 1, 5) - .5) * .5 / FPS; ts = min(max(ts, CUTS[k][0]), CUTS[k][1] - 1e-4); e, tg, foc, ap = camera(ts); fw = nrm(tg - e); rg = nrm(np.cross(fw, [0, 1, 0])); up = np.cross(rg, fw)
             r, th = np.sqrt(hal(i + 1, 2)) * ap, 2 * np.pi * hal(i + 1, 3); cam = dict(eye=e, fwd=fw, rgt=rg, up=up, foc=foc, focus=float(np.linalg.norm(tg - e)), lens=(r * np.cos(th), r * np.sin(th)), aa=((hal(i + 1, 7) - .5) * 2 / W * 1.2, (hal(i + 1, 11) - .5) * 2 / H * 1.2))
@@ -181,13 +202,19 @@ def frame(t):
         for s_, f_, d_, th_ in ((src, fa_, (1.3 / w, 0), .9 * n if src is acc else 0.), (ta, fb_, (0, 1.3 / h), 0.)): f_.use(); s_.use(0); put(pb, d=d_, thr=th_); vbk.render()
         src = tb
     fl.use(); acc.use(0); [b[1][0].use(i + 1) for i, b in enumerate(bl)]; tw.use(5); br = breath(t)
-    put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, fade=1., off=float(np.clip((t - 10.35) / 1.2, 0, 1)), wt=t - END, sheen=float(300 + 1500 * ss(HIT + 1.2, HIT + 2.7, t) if t < END - .2 else 1700 - 1500 * ss(END, END + 1.3, t)), sweep=ss(7.55, 8.9, t) if t > 7.55 else 0., wfade=1., bloom=1., glow=ss(HIT + 1.0, HIT + 2.4, t) * (.8 + .5 * br), flash=float(.10 * ss(HIT - .3, HIT + .2, t) * np.exp(-max(t - HIT - .2, 0) * 3) + .24 * ss(END - .03, END + .02, t) * np.exp(-max(t - END, 0) * 4))); vp.render()
+    if LOOP: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, off=0., wt=-9., sheen=0., sweep=0., glow=.55 + .25 * br, flash=0.); vp.render()
+    else: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, fade=1., off=float(np.clip((t - 10.35) / 1.2, 0, 1)), wt=t - END, sheen=float(300 + 1500 * ss(HIT + 1.2, HIT + 2.7, t) if t < END - .2 else 1700 - 1500 * ss(END, END + 1.3, t)), sweep=ss(7.55, 8.9, t) if t > 7.55 else 0., wfade=1., bloom=1., glow=ss(HIT + 1.0, HIT + 2.4, t) * (.8 + .5 * br), flash=float(.10 * ss(HIT - .3, HIT + .2, t) * np.exp(-max(t - HIT - .2, 0) * 3) + .24 * ss(END - .03, END + .02, t) * np.exp(-max(t - END, 0) * 4))); vp.render()
     return np.frombuffer(fl.read(components=3, alignment=1), np.uint8).reshape(H, W, 3)[::-1]
 if "--still" in sys.argv:
     i = sys.argv.index("--still"); ts = [float(x) for x in sys.argv[i + 1].split(",")]; ims = [Image.fromarray(frame(x)) for x in ts]
     if len(ts) > 2: ims = [x.resize((960, 360), Image.LANCZOS) for x in ims]
     c = 1 if len(ts) <= 2 else 2; w, h = ims[0].size; sh = Image.new("RGB", (w * c, h * ((len(ims) + c - 1) // c)))
     [sh.paste(x, (w * (j % c), h * (j // c))) for j, x in enumerate(ims)]; sh.save(sys.argv[i + 2]); sys.exit()
+if LOOP:   # La franja del cuadro (4:1), con el núcleo en el centro del anillo (RING_Y) y los bordes fundidos a negro.
+    x = np.clip(np.minimum(np.arange(W), W - 1 - np.arange(W)) / 420, 0, 1); y = np.clip((561 - np.arange(562)) / 70, 0, 1); mask = ((x * x * (3 - 2 * x))[None] * (y * y * (3 - 2 * y))[:, None])[..., None].astype("f4")
+    enc = subprocess.Popen([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x562", "-r", "60", "-i", "-", "-vf", "pad=2264:566:172:4:black,scale=1280:320:flags=area", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0", OUT], stdin=subprocess.PIPE)
+    for i in range(int(T * 60)): enc.stdin.write((frame(i / 60)[:562] * mask + .5).astype(np.uint8).tobytes())
+    enc.stdin.close(); enc.wait(); sys.exit()
 enc = subprocess.Popen([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-pix_fmt", "yuv444p", OUT], stdin=subprocess.PIPE)
 for i in range(int(round(DUR * FPS))): enc.stdin.write(frame(i / FPS).tobytes())
 enc.stdin.close(); enc.wait()
