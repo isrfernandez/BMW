@@ -14,7 +14,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -373,6 +372,7 @@ object VoiceAssistant {
         if (!recentLoaded) { recentLoaded = true; Personality.recent.load(settings().assistantRecentLines) }
         lastActivityAt = System.currentTimeMillis()
         initTts()
+        CueSound.load(app)
         refresh()
         startCopilot()
         // El reconocedor de Google se prepara ya (conectarse a su servicio tarda): así el pitido tras
@@ -407,7 +407,7 @@ object VoiceAssistant {
         stopAudio()
         dropRecognizer()
         stopSpeaking()
-        releaseTones()
+        CueSound.release()
         _state.update { it.copy(phase = AssistantPhase.PAUSED, level = 0f) }
     }
 
@@ -1004,7 +1004,7 @@ object VoiceAssistant {
             if (spoke) {
                 logState("siguió hablando tras «Hola Athoox» sin esperar al pitido: se pide repetir")
                 val now = System.currentTimeMillis()
-                _state.update { it.copy(reply = "Dímelo otra vez, después del pitido", replyAt = now, replyUntil = now + 5_000) }
+                _state.update { it.copy(reply = "Dímelo otra vez, después del aviso", replyAt = now, replyUntil = now + 5_000) }
             }
             return
         }
@@ -1015,25 +1015,10 @@ object VoiceAssistant {
         beep()
     }
 
-    private fun beep() { tone(loud = true)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP2, 150) } } }
+    private fun beep() = CueSound.play(app, soft = false)
 
     /** Aviso suave de «ya te escucho» en la conversación seguida (antes no había ninguno y se hablaba antes de tiempo). */
-    private fun cue() { tone(loud = false)?.let { runCatching { it.startTone(ToneGenerator.TONE_PROP_BEEP, 60) } } }
-
-    /**
-     * 1.0.86: los dos tonos se crean una vez y se reutilizan. Antes se creaba un ToneGenerator (con su
-     * AudioTrack) en cada pitido: en la radio eso retrasaba el pitido justo cuando ya se podía hablar.
-     */
-    private var beepTone: ToneGenerator? = null
-    private var cueTone: ToneGenerator? = null
-    private fun tone(loud: Boolean): ToneGenerator? = runCatching {
-        if (loud) beepTone ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70).also { beepTone = it }
-        else cueTone ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 35).also { cueTone = it }
-    }.getOrNull()
-    private fun releaseTones() {
-        beepTone?.let { runCatching { it.release() } }; beepTone = null
-        cueTone?.let { runCatching { it.release() } }; cueTone = null
-    }
+    private fun cue() = CueSound.play(app, soft = true)
 
     // ---------------------------------------------------------------- toque en la tarjeta
 

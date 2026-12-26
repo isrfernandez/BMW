@@ -1,6 +1,6 @@
 # Intro «Athoox Avanzado»
 
-Genera `app/src/main/res/raw/athoox_intro_adv.mp4` (1920×720, 30 fps, 11,6 s). La luz descubre el emblema, modelado en 3D: dos planos de detalle, el núcleo despierta, la cámara retrocede sin cortes, aparece el rótulo y a los 9,3 s un único grave lanza una onda que deforma el espacio.
+Genera `app/src/main/res/raw/athoox_intro_adv.mp4` (1920×720, 30 fps, 12,6 s). La luz descubre el emblema, modelado en 3D: dos planos de detalle, el núcleo despierta, la cámara retrocede sin cortes, aparece el rótulo y a los 9,3 s el núcleo lanza una onda que deforma el espacio, sobre un grave limpio que crece poco a poco y se va con el fundido.
 
 Criterio de Israel: **premium es insinuar, no mostrar**. Negros profundos, azul cepillado y cobre, con el rubí solo como acento.
 

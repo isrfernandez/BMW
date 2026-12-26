@@ -2,7 +2,7 @@
 import sys
 import numpy as np, scipy.io.wavfile as wf
 from scipy.signal import butter, sosfilt, fftconvolve
-SR = 48000; DUR = 11.6; N = int(DUR * SR); t = np.arange(N) / SR; rng = np.random.default_rng(8)
+SR = 48000; DUR = 12.6; N = int(DUR * SR); t = np.arange(N) / SR; rng = np.random.default_rng(8)
 BEATS = ((4.85, .55), (5.45, .75), (5.95, .95)); HIT, END = 6.50, 9.30
 S = lambda a, b, x=t: (lambda u: u * u * (3 - 2 * u))(np.clip((x - a) / (b - a), 0, 1))
 fil = lambda x, f, k: sosfilt(butter(2, f, k, fs=SR, output="sos"), x, axis=0)
@@ -31,8 +31,8 @@ dry += pan(thump(2.55, .20, 90, 42, 20, 6) + thump(4.45, .26, 90, 38, 20, 5), 0)
 for c, a in BEATS: dry += pan(thump(c - .02,   .34 * a, 95, 46, 26, 9) + thump(c + .17, .20 * a, 80, 42, 26, 9), 0)
 # Electricidad fina: crepitar granulado que sigue a los rayos.
 core = sum(a * np.exp(-np.maximum(t - c, 0) * 4.5) * (t > c) for c, a in BEATS) + (t > HIT) * (.30 + 1.2 * np.exp(-np.maximum(t - HIT, 0) * 2.4) + .8 * (t > END) * np.exp(-np.maximum(t - END, 0) * 2.2)) * (1 - S(9.9, 11.2))
-gr = (rng.random((N, 2)) < 90 / SR) * rng.exponential(1, (N, 2)); gr = fil(fil(gr, 1800, "high"), 9000, "low"); buzz = np.sign(np.sin(ph(100.))) * .5 * air[:, 0]
-crk = gr * .55 + 0 * (buzz * (.5 + .5 * np.sin(ph(7.3) + 3 * np.sin(ph(1.9)))))[:, None] * .012; wet += crk * core[:, None]
+gr = (rng.random((N, 2)) < 90 / SR) * np.minimum(rng.exponential(1, (N, 2)), 1.6); gr = fil(fil(gr, 1800, "high"), 9000, "low"); buzz = np.sign(np.sin(ph(100.))) * .5 * air[:, 0]
+crk = gr * .55 + 0 * (buzz * (.5 + .5 * np.sin(ph(7.3) + 3 * np.sin(ph(1.9)))))[:, None] * .012; wet += crk * (core * (1 - .8 * S(9.0, 9.3)))[:, None]   # sobre el grave final, casi nada: un chasquido encima suena a altavoz roto
 # Cada rayo que toca el metal suelta un chispazo diminuto, en su lado y en su instante.
 for i in range(8):
     per = 1.15 + .13 * i
@@ -44,11 +44,6 @@ for i in range(8):
 e = S(6.45, 6.9) * (1 - S(6.9, 8.3)); wet += (low * .05 + mid * .018 * (1 - S(6.6, 7.8))[:, None]) * e[:, None]
 # Subida y vacío: todo se recoge justo antes del golpe.
 r = S(4.6, 6.36) ** 2.5 * (1 - S(6.40, 6.85)); wet += (mid * .05 + air * .035) * r[:, None] + pan((np.sin(ph(110 * 2 ** (2 * S(4.6, 6.4)))) + np.sin(ph(110.7 * 2 ** (2 * S(4.6, 6.4))))) * r * .035, 0)
-# Revelación y golpe de cierre: subgrave largo, metal grave (re-la) que se abre y se cierra, y chispa de aire.
-def impact(c, a, tail):
-    d = np.maximum(t - c, 0); on = t >= c; dr = pan(thump(c, .95 * a, 120, 36.7, 9, tail) + thump(c, .35 * a, 240, 60, 40, 14), 0); e = on * (1 - np.exp(-d * 60)) * np.exp(-d * tail * .95); cut = 120 + 1900 * np.exp(-d * 2.6) * (1 - .5 * np.exp(-d * 25))
-    b = np.stack([sum(saw(f * z, cut) for f in (36.71, 55.0, 73.42)) for z in (.9965, 1.0035)], 1); b = np.tanh(b * .8) * e[:, None] * .21 * a
-    w = b * .5 + air * (on * np.exp(-d * 7) * .10 * a)[:, None] + low * (on * np.exp(-d * 3.5) * .13 * a)[:, None]; return dr + b, w
 # Creación tecnológica (6,2-8,1 s). Tonos limpios y afinados en re, sin vibrato ni formantes. MODO a: ensamblaje de precisión; b: encendido de un reactor.
 MODO = sys.argv[2] if len(sys.argv) > 2 else "a"
 def campana(c, f, a, dec, idx=1.6, p=0.):
@@ -71,22 +66,17 @@ else:
     x = cierre(6.55, .12) + cierre(7.62, .22); dry += x * .5; wet += x * .6
     for k, f in enumerate((587.3, 880, 1174.7, 1760, 2349.3)): wet += campana(7.62 + .05 * k, f, .034 - .004 * k, 2.4, .6, (-.6, .6, -.3, .3, 0)[k])
 # Electricidad fina: solo chispa aguda, sin zumbido.
-gr2 = (rng.random((N, 2)) < 260 / SR) * rng.exponential(1, (N, 2)); wet += fil(gr2, 3500, "high") * (S(6.3, 6.6) * (1 - S(6.9, 8.0)) * .28)[:, None]
-# Un único grave final: abre la onda, florece un instante después del golpe y se queda resonando hasta el negro.
-hush = 1 - .9 * S(9.02, 9.24) * (t < END); dry *= hush[:, None]; wet *= hush[:, None]
-d = np.maximum(t - END, 0); on = t >= END; flor = on * (1 - np.exp(-d * 7)) * np.exp(-d * .62)
-dry += pan((np.sin(ph(36.71)) * .55 + np.sin(ph(73.42)) * .30 + np.sin(ph(110.1)) * .10) * flor * .85, 0)
-wet += np.stack([sum(saw(f_ * z, 90 + 620 * np.exp(-d * 1.1)) for f_ in (73.42, 110.1, 146.8)) for z in (.997, 1.003)], 1) * (flor * .060)[:, None]
-for c, a, tl in ((END, 1.35, .80),):
-    x, w = impact(c, a, tl); dry += x; wet += w
+gr2 = (rng.random((N, 2)) < 260 / SR) * np.minimum(rng.exponential(1, (N, 2)), 1.6); wet += fil(gr2, 3500, "high") * (S(6.3, 6.6) * (1 - S(6.9, 8.0)) * .28)[:, None]
+# Todo se recoge justo antes de la onda; el grave final va aparte, abajo, fuera del compresor.
+hush = 1 - .8 * S(8.85, 9.20) * (1 - S(9.25, 9.6)); dry *= hush[:, None]; wet *= hush[:, None]
 # Onda del núcleo: el tono se dobla hacia abajo y tiembla mientras se abre hacia los lados; justo antes, el espacio se recoge.
 d = np.maximum(t - END, 0); on = t >= END; wob = np.sin(ph(5.5 - 3 * S(END, END + 1.6)))
 for sgn in (-1, 1):
     fz = (62 + 250 * np.exp(-d * 2.4)) * (1 + .012 * sgn + 0.008 * wob * np.exp(-d * 1.2)); x = (np.sin(ph(fz)) + .45 * np.sin(ph(fz * 2.01)) + .2 * np.sin(ph(fz * 3.02))) * on * (1 - np.exp(-d * 30)) * np.exp(-d * 1.9)
-    wet += pan(x * .11, sgn * np.clip(d * 1.6, 0, 1)); wet += pan(mid[:, 0 if sgn < 0 else 1] * on * np.exp(-d * 2.2) * (.5 + .5 * np.sin(ph(3 + 22 * np.exp(-d * 1.5)))) * .055, sgn * np.clip(d * 1.6, 0, 1))
+    wet += pan(x * .045, sgn * np.clip(d * 1.6, 0, 1)); wet += pan(mid[:, 0 if sgn < 0 else 1] * on * np.exp(-d * 2.2) * (.5 + .5 * np.sin(ph(3 + 22 * np.exp(-d * 1.5)))) * .055, sgn * np.clip(d * 1.6, 0, 1))
 e = S(END - .5, END - .02) ** 3 * (t < END); wet += (air * .05 + mid * .04) * e[:, None]
 # Acorde abierto y limpio sobre el emblema: re, la, mi. Respira con la luz.
-br = .5 + .5 * np.cos(2 * np.pi * (t - END) / 2.4); pad = S(6.7, 8.4) * (1 - S(9.6, 11.3)) * (.65 + .35 * br)
+br = .5 + .5 * np.cos(2 * np.pi * (t - END) / 2.4); pad = S(6.7, 8.4) * (1 - S(9.9, 12.2)) * (.65 + .35 * br)
 for i, (f, a) in enumerate(((146.8, 1), (220, .8), (329.6, .55), (440, .35), (659.3, .22))): wet += np.stack([np.sin(ph(f * .9988) + i), np.sin(ph(f * 1.0012) + 2 * i)], 1) * (pad * a * .024)[:, None]
 # El rótulo: cinco notas de cristal, una por zona que descubre la luz.
 for i, f in enumerate((587.3, 880, 1174.7, 1318.5, 1760)):
@@ -95,5 +85,11 @@ for i, f in enumerate((587.3, 880, 1174.7, 1318.5, 1760)):
 ir_t = np.arange(int(2.8 * SR)) / SR; ir = rng.standard_normal((len(ir_t), 2)) * np.exp(-ir_t * 2.3)[:, None] * (1 - np.exp(-ir_t * 60))[:, None]; ir = fil(fil(ir, 180, "high"), 6500, "low"); ir /= np.sqrt((ir ** 2).sum(0))
 rev = np.stack([fftconvolve(wet[:, c] + dry[:, c] * .10, ir[:, c])[:N] for c in (0, 1)], 1); rev *= (1 - .75 * S(9.05, 9.26) * (t < END))[:, None]
 x = dry + wet * .8 + rev * .55
-x = np.tanh(x * 1.35); x *= .93 / np.abs(x).max(); x *= (S(0, .15) * (1 - S(10.95, 11.58)))[:, None]
+x = np.tanh(x * 1.35) * .93
+# Grave final, como el de la pista original: un tono casi puro (46 a 40 Hz) que crece poco a poco, se sostiene y se va con la imagen.
+# Se suma sin saturar y con margen de sobra: ningún altavoz tiene que recortarlo.
+f = 40 + 7 * np.exp(-np.maximum(t - 9.0, 0) * 2.2); e = S(8.95, 9.85) * (1 - S(10.7, 12.5))
+x += pan((np.sin(ph(f)) + .20 * np.sin(ph(2 * f)) + .07 * np.sin(ph(3 * f))) * e * .33 + thump(END, .07, 95, 48, 12, 4.5), 0)
+x *= (S(0, .15) * (1 - S(11.6, 12.55)))[:, None]
+pk = np.abs(x).max(1); assert pk.max() < .95, (pk.max(), t[pk.argmax()])
 wf.write(sys.argv[1], SR, (x * 32767).astype(np.int16))

@@ -1,4 +1,4 @@
-"""Intro «Avanzado» de Athoox: el emblema modelado en 3D y descubierto por la luz. 1920x720, 30 fps, 11,6 s.
+"""Intro «Avanzado» de Athoox: el emblema modelado en 3D y descubierto por la luz. 1920x720, 30 fps, 12,6 s.
 
 Uso: python make.py <ffmpeg> <salida.mp4> [--still t1,t2,... hoja.png]
      python make.py <ffmpeg> <salida.mkv> --loop   el emblema en bucle del cuadro (10 s, 60 fps, 1280x320 sin pérdidas)
@@ -8,7 +8,7 @@ import subprocess, sys, os
 import numpy as np, moderngl
 from PIL import Image, ImageDraw, ImageFilter
 FF, OUT = sys.argv[1:3]; HERE = os.path.dirname(os.path.abspath(__file__))
-W, H, FPS, DUR, NS = 1920, 720, 30, 11.6, 48
+W, H, FPS, DUR, NS = 1920, 720, 30, 12.6, 48
 LOOP = "--loop" in sys.argv; T = 10.
 if LOOP: DUR, NS = T, 32
 def ss(a, b, x): u = np.clip((x - a) / (b - a), 0, 1); return float(u * u * (3 - 2 * u))
@@ -203,7 +203,7 @@ def frame(t):
         src = tb
     fl.use(); acc.use(0); [b[1][0].use(i + 1) for i, b in enumerate(bl)]; tw.use(5); br = breath(t)
     if LOOP: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, off=0., wt=-9., sheen=0., sweep=0., glow=.55 + .25 * br, flash=0.); vp.render()
-    else: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, fade=1., off=float(np.clip((t - 10.35) / 1.2, 0, 1)), wt=t - END, sheen=float(300 + 1500 * ss(HIT + 1.2, HIT + 2.7, t) if t < END - .2 else 1700 - 1500 * ss(END, END + 1.3, t)), sweep=ss(7.55, 8.9, t) if t > 7.55 else 0., wfade=1., bloom=1., glow=ss(HIT + 1.0, HIT + 2.4, t) * (.8 + .5 * br), flash=float(.10 * ss(HIT - .3, HIT + .2, t) * np.exp(-max(t - HIT - .2, 0) * 3) + .24 * ss(END - .03, END + .02, t) * np.exp(-max(t - END, 0) * 4))); vp.render()
+    else: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, fade=1., off=float(np.clip((t - 10.35) / 2.15, 0, 1)), wt=t - END, sheen=float(300 + 1500 * ss(HIT + 1.2, HIT + 2.7, t) if t < END - .2 else 1700 - 1500 * ss(END, END + 1.3, t)), sweep=ss(7.55, 8.9, t) if t > 7.55 else 0., wfade=1., bloom=1., glow=ss(HIT + 1.0, HIT + 2.4, t) * (.8 + .5 * br), flash=float(.10 * ss(HIT - .3, HIT + .2, t) * np.exp(-max(t - HIT - .2, 0) * 3) + .24 * ss(END - .03, END + .02, t) * np.exp(-max(t - END, 0) * 4))); vp.render()
     return np.frombuffer(fl.read(components=3, alignment=1), np.uint8).reshape(H, W, 3)[::-1]
 if "--still" in sys.argv:
     i = sys.argv.index("--still"); ts = [float(x) for x in sys.argv[i + 1].split(",")]; ims = [Image.fromarray(frame(x)) for x in ts]
