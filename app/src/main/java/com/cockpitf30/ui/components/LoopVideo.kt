@@ -54,6 +54,7 @@ internal object SharedLoop {
         /** Parado unos segundos entre vuelta y vuelta (ver [pauseMs] en [LoopVideo]). */
         var holding = false
         var retries = 0
+        var badDrops = 0
         val endHold = Runnable { holding = false; update() }
         val releaseIdle = Runnable { if (owners.isEmpty()) release() }
         fun update() { player.playWhenReady = !holding && wants.values.any { it } }
@@ -62,14 +63,23 @@ internal object SharedLoop {
     private val entries = HashMap<Int, Entry>()
     private val main = Handler(Looper.getMainLooper())
 
-    private fun entry(ctx: Context, @RawRes id: Int, pauseMs: Long): Entry = entries.getOrPut(id) {
+    private fun entry(ctx: Context, @RawRes id: Int, pauseMs: Long, once: Boolean, volume: Float): Entry = entries.getOrPut(id) {
         Entry(
             ExoPlayer.Builder(ctx.applicationContext)
                 // Vídeo local de 1–2 MB: basta con poco búfer (menos memoria y arranca antes).
                 .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_500, 5_000, 250, 250).build())
                 .build().apply {
-                    repeatMode = if (pauseMs > 0) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
-                    volume = 0f
+                    repeatMode = if (pauseMs > 0 || once) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                    // Con sonido (la intro «Avanzado» trae su música): como multimedia y sin pedir el
+                    // foco de audio, igual que el sonido del logo; suena encima de la radio sin pararla.
+                    if (volume > 0f) setAudioAttributes(
+                        androidx.media3.common.AudioAttributes.Builder()
+                            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build(),
+                        false,
+                    )
+                    this.volume = volume
                     playWhenReady = false
                     setMediaItem(MediaItem.fromUri(RawResourceDataSource.buildRawResourceUri(id)))
                     prepare()
@@ -86,6 +96,21 @@ internal object SharedLoop {
                     main.postDelayed({ if (entries[id] === e) { e.player.prepare(); e.update() } }, 600L * e.retries)
                 }
                 override fun onRenderedFirstFrame() { e.retries = 0 }
+            })
+            e.player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onDroppedVideoFrames(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, dropped: Int, elapsedMs: Long) {
+                    val perSecond = dropped * 1000f / elapsedMs.coerceAtLeast(1)
+                    val name = runCatching { ctx.resources.getResourceEntryName(id) }.getOrDefault("?")
+                    if (perSecond >= 1f) note("$name: $dropped fotogramas perdidos en ${"%.1f".format(elapsedMs / 1000f)} s")
+                    // Los primeros segundos (arranque, cambio de vista) no cuentan; dos avisos malos seguidos, sí.
+                    if ("core60" !in name) return
+                    if (elapsedMs > 1_000 && perSecond >= BAD_DROPS) e.badDrops++ else e.badDrops = 0
+                    if (e.badDrops >= 2 && AthooxVideoMode.bad60.value != true) {
+                        note("$name: este aparato no llega a 60 fps; el vídeo pasa a 30")
+                        com.cockpitf30.system.AppSettings(ctx).video60Bad = true
+                        AthooxVideoMode.bad60.value = true
+                    }
+                }
             })
             // Con pausa: al acabar vuelve al fotograma 0 (enlaza con el último, así que no se nota
             // el salto), se queda quieto [pauseMs] y sigue.
@@ -110,11 +135,13 @@ internal object SharedLoop {
         errors.value = (listOf("$time $msg") + errors.value).take(5)
     }
 
-    fun join(ctx: Context, @RawRes id: Int, owner: Any, pauseMs: Long = 0): ExoPlayer {
+    fun join(ctx: Context, @RawRes id: Int, owner: Any, pauseMs: Long = 0, once: Boolean = false, volume: Float = 0f): ExoPlayer {
         // Los que ya no ve nadie se liberan al pedir otro (p. ej. el vídeo de día al pasar a noche):
         // la radio tiene pocos decodificadores y el nuevo podría quedarse sin ninguno.
         entries.filter { (k, v) -> k != id && v.owners.isEmpty() }.values.toList().forEach { main.removeCallbacks(it.releaseIdle); it.release() }
-        val e = entry(ctx, id, pauseMs)
+        // Un vídeo de una sola pasada que aún no se había liberado («Ver la intro» seguido) empieza de cero.
+        if (once) entries[id]?.let { it.player.seekTo(0); it.player.volume = volume }
+        val e = entry(ctx, id, pauseMs, once, volume)
         e.owners += owner
         main.removeCallbacks(e.releaseIdle)
         return e.player
@@ -152,6 +179,8 @@ internal object SharedLoop {
     }
 
     private const val IDLE_RELEASE_MS = 20_000L
+    /** Fotogramas perdidos por segundo a partir de los cuales 60 fps se ve peor que 30. */
+    private const val BAD_DROPS = 8f
 }
 
 /**
@@ -191,13 +220,17 @@ fun LoopVideo(
     onView: (TextureView) -> Unit = {},
     surface: Boolean = false,
     pauseMs: Long = 0,
+    once: Boolean = false,
+    volume: Float = 0f,
+    /** Con [surface]: por encima de otro vídeo que también vaya directo a la pantalla (la intro sobre el del cuadro). */
+    onTop: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val owner = remember { Any() }
     val firstFrame = rememberUpdatedState(onFirstFrame)
     val isAttached = rememberUpdatedState(attached)
     val holder = remember { arrayOfNulls<android.view.View>(1) }
-    val player = remember(res) { SharedLoop.join(ctx, res, owner, pauseMs) }
+    val player = remember(res) { SharedLoop.join(ctx, res, owner, pauseMs, once, volume) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() { if (isAttached.value) firstFrame.value() }
@@ -222,7 +255,7 @@ fun LoopVideo(
         // Más grande que el hueco: se coloca desde la esquina (unbounded) y el sobrante se recorta.
         AndroidView(
             factory = { c ->
-                val v: android.view.View = if (surface) android.view.SurfaceView(c) else TextureView(c).also(onView)
+                val v: android.view.View = if (surface) android.view.SurfaceView(c).apply { if (onTop) setZOrderMediaOverlay(true) } else TextureView(c).also(onView)
                 v.also { holder[0] = it; if (attached) SharedLoop.attach(player, it) }
             },
             modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)

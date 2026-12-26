@@ -8,6 +8,10 @@ sealed interface Pending {
     data class Confirm(val yes: Command, val no: Command = Command.No) : Pending
     /** Ha preguntado «¿cómo te llamas?» al identificar al conductor: basta el nombre solo. */
     data object Name : Pending
+    /** «¿Cómo se llama?» tu acompañante. */
+    data object PassengerName : Pending
+    /** Pregunta del juego en el aire, con sus tres opciones. */
+    data class Quiz(val options: List<String>) : Pending
     /** Hay varios contactos con ese nombre: la siguiente frase es el nombre completo o «el segundo». */
     data class ChooseContact(val names: List<String>) : Pending
     /** Ha preguntado algo de charla («¿y tú qué tal?»): lo que se conteste sin sentido de orden se comenta. */
@@ -65,6 +69,10 @@ class Conversation {
         turns.lastOrNull { it.command != null && it.command !is Command.Repeat }
             ?.takeIf { now - it.at < CONTEXT_MS }?.command
 
+    /** Lo último que se ha hablado (para la charla con Gemini), lo más antiguo primero. */
+    fun recent(now: Long, n: Int = 6): List<ChatBrain.Turn> =
+        turns.filter { now - it.at < HISTORY_MS && it.reply.isNotBlank() }.takeLast(n).map { ChatBrain.Turn(it.heard, it.reply) }
+
     /** ¿Se ha preguntado lo mismo hace poco? (para «te lo acabo de decir»). */
     fun askedRecently(c: Command, now: Long): Boolean =
         turns.any { it.command == c && now - it.at < AGAIN_MS }
@@ -93,14 +101,35 @@ class Conversation {
             }
             Pending.Name -> {
                 if (parsed is Command.SetName) return parsed
-                if (parsed == Command.Cancel || parsed == Command.No) return Command.Guest
+                if (parsed == Command.Cancel || parsed == Command.No) return Command.No
                 VoiceCommands.bareName(t)?.let { return Command.SetName(it) }
+            }
+            Pending.PassengerName -> {
+                if (parsed is Command.Passenger || parsed == Command.Cancel || parsed == Command.No) return parsed
+                VoiceCommands.passengerNames(text.replace(",", " y ").replace(Regex("(?i)^\\s*(?:se llaman?|es|son)\\s+"), ""), text)?.let { return Command.Passenger(it) }
+            }
+            is Pending.Quiz -> {
+                if (parsed is Command.QuizStop || parsed is Command.QuizPause || parsed is Command.QuizScore) return parsed
+                if (parsed == Command.Pause || parsed == Command.Cancel) return Command.QuizPause
+                if (Regex("\\b(?:no (?:lo )?se|ni idea|paso|pasamos|me rindo|siguiente pregunta|no tengo ni idea)\\b").containsMatchIn(t)) return Command.QuizAnswer(null)
+                if (t == "como vamos") return Command.QuizScore
+                val again = parsed == Command.Repeat || Regex("^(?:repite.*|repitela|como|que|otra vez|cuales eran|que opciones .*|las opciones)$").matches(t)
+                if (again) return Command.QuizRepeat
+                // Una orden de verdad y larga («el tiempo en Sevilla») no es la respuesta «Sevilla».
+                val own = parsed is Command.Unknown || parsed is Command.Chat || parsed is Command.InfoAbout || parsed is Command.Yes || parsed is Command.No || parsed is Command.Another
+                if (own || t.split(' ').size < 4) com.cockpitf30.assistant.Quiz.match(p.options, text)?.let { return Command.QuizAnswer(it) }
+                if (own) return Command.QuizUnclear
             }
             is Pending.ChooseContact -> {
                 ordinal(t)?.let { i -> p.names.getOrNull(i)?.let { return Command.Call(VoiceCommands.normalize(it)) } }
                 if (parsed is Command.Unknown) return Command.Call(t)
             }
-            Pending.Reply -> if (parsed is Command.Unknown && t.isNotBlank()) return Command.Chat("chat.answer")
+            // Una pregunta de verdad no es «contestar a la charla»: antes «¿qué tal el día?» → «¿quién ganó la liga?»
+            // se comentaba con una frase hecha.
+            Pending.Reply -> {
+                if (parsed is Command.Unknown && t.isNotBlank() && !VoiceCommands.isRealQuestion(t)) return Command.Chat("chat.answer")
+                if (Talk.isAnswer(t, parsed)) return Command.Chat("chat.answer")
+            }
             is Pending.Guess -> {
                 val giveUp = parsed == Command.Cancel || parsed == Command.No ||
                     Regex("\\b(?:me rindo|no se|ni idea|no lo se|dimelo|dime la respuesta|la respuesta|cual es|no caigo|ni flores|paso)\\b").containsMatchIn(t)
@@ -111,6 +140,9 @@ class Conversation {
             null -> Unit
         }
 
+        // «Baja a 75», «súbelo un poco», «ponlo al 50» sin decir qué: lo último de lo que se ha hablado
+        // (humor, volumen de la radio, brillo, voz…). Antes «¿qué humor tienes?» → «baja a 75 %» era una frase de relleno.
+        adjustLast(t, last)?.let { return it }
         val stations = stationCount > 0 && last != null && last.aboutStations()
         when (parsed) {
             Command.Another -> return when {
@@ -152,6 +184,26 @@ class Conversation {
         return "Hemos hablado de $list"
     }
 
+    /** Un ajuste sin decir de qué ([t] normalizado) aplicado a [last], o null si no lo es o no hay a qué. */
+    private fun adjustLast(t: String, last: Command?): Command? {
+        if (last == null || t.isBlank()) return null
+        val words = t.split(' ').filter { it.isNotBlank() }
+        if (words.size > 8 || words.any { it !in ADJUST_WORDS && VoiceCommands.number(it) == null }) return null
+        // «un poco» no es el número 1.
+        val n = VoiceCommands.number(words.filter { it != "un" && it != "una" }.joinToString(" "))?.coerceIn(0, 100)
+        val up = words.any { it in UP_WORDS }
+        val down = words.any { it in DOWN_WORDS }
+        if (n == null && up == down) return null
+        val dir = if (up) 1 else -1
+        return when {
+            last is Command.Humor -> if (n != null) Command.Humor(set = n) else Command.Humor(delta = 25 * dir)
+            last is Command.RadioVolume -> if (n != null) Command.RadioVolume(set = n) else Command.RadioVolume(delta = 10 * dir)
+            last is Command.Setting && last.key in LEVEL_SETTINGS ->
+                if (n != null) Command.Setting(last.key, SettingOp.SET, n) else Command.Setting(last.key, if (up) SettingOp.UP else SettingOp.DOWN)
+            else -> null
+        }
+    }
+
     private fun Command.aboutStations() = this is Command.Station || (this is Command.Info && topic == InfoTopic.FUEL_NEAR)
 
     companion object {
@@ -159,6 +211,19 @@ class Conversation {
         const val AGAIN_MS = 90_000L
         const val HISTORY_MS = 20 * 60_000L
         const val MAX_TURNS = 30
+
+        private val UP_WORDS = setOf("sube", "subelo", "subela", "subele", "mas", "aumenta", "aumentalo", "subir")
+        private val DOWN_WORDS = setOf("baja", "bajalo", "bajala", "bajale", "menos", "reduce", "reducelo", "bajar")
+        /** Lo único que puede llevar «baja a 75» además del número: si hay otra palabra, es otra orden. */
+        private val ADJUST_WORDS = UP_WORDS + DOWN_WORDS + setOf(
+            "pues", "vale", "venga", "y", "ahora", "mejor", "entonces", "oye", "por", "favor", "ciento", "porciento", "%",
+            "pon", "ponlo", "ponla", "ponle", "dejalo", "dejala", "cambialo", "cambiala", "ajustalo", "ajustala", "ajusta", "cambia",
+            "a", "al", "en", "hasta", "un", "una", "poco", "poquito", "el", "la", "lo", "le", "nivel", "y", "solo", "tan", "ya",
+        )
+        private val LEVEL_SETTINGS = setOf(
+            VoiceSetting.BRIGHTNESS, VoiceSetting.NIGHT_BRIGHTNESS, VoiceSetting.CONTRAST, VoiceSetting.COLOR,
+            VoiceSetting.VOICE_RATE, VoiceSetting.VOICE_PITCH, VoiceSetting.VOICE_VOLUME,
+        )
 
         private val ORDINALS = listOf(
             listOf("primero", "primera", "uno", "1"), listOf("segundo", "segunda", "dos", "2"),

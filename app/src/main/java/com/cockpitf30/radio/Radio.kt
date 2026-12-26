@@ -118,7 +118,7 @@ object Radio {
                     when (st.phase) {
                         com.cockpitf30.assistant.AssistantPhase.LISTENING -> AssistantActivity.LISTENING
                         com.cockpitf30.assistant.AssistantPhase.ANSWERING -> AssistantActivity.SPEAKING
-                        else -> AssistantActivity.IDLE
+                        else -> if (st.thinking) AssistantActivity.LISTENING else AssistantActivity.IDLE
                     }
                 }
                 .distinctUntilChanged()
@@ -142,7 +142,7 @@ object Radio {
         val s = settings()
         if (!s.radioAutoPlay || _state.value.playing) return
         val last = RadioLogic.autoPlaySource(s.radioLastPlayed, s.radioSource, _state.value.station != null) ?: return
-        kotlinx.coroutines.withTimeoutOrNull(15_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } }
+        kotlinx.coroutines.withTimeoutOrNull(30_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } } // 1.0.101: la intro Avanzado dura 11,6 s y lleva música
         // Después del barrido de agujas: arrancar la emisora a la vez daba tirones en la vista Athos.
         delay(3_500)
         if (_state.value.playing) return

@@ -11,6 +11,11 @@ object CardOrder {
         return known + available.filter { it !in known }
     }
 
+    /** Tarjeta nueva [id] en un orden ya guardado: junto a [after], en vez de perdida al final de la fila. */
+    fun insertAfter(saved: List<String>, id: String, after: String): List<String> =
+        if (saved.isEmpty() || id in saved) saved
+        else saved.toMutableList().apply { add(indexOf(after) + 1, id) }
+
     /** Mueve el elemento de [from] a [to] (índices acotados a la lista). */
     fun <T> move(list: List<T>, from: Int, to: Int): List<T> {
         if (from !in list.indices) return list

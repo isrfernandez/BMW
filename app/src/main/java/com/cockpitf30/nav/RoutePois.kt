@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +82,29 @@ object RoutePois {
     val state: StateFlow<PoiState> = _state.asStateFlow()
 
     private var job: Job? = null
+    private var fetchJob: Job? = null
+    /** Durante la demo, lo de verdad se guarda aquí (null = no hay demo) y la app ve lo de [DemoData]. */
+    private var real: PoiState? = null
+
+    /** Cambia los datos de verdad, los esté viendo la app o los tape la demo. */
+    @Synchronized private fun edit(f: (PoiState) -> PoiState) {
+        val r = real
+        if (r != null) real = f(r) else _state.update(f)
+    }
+
+    /** 1.0.125: la demo enseña sus sitios de Madrid sin descargar nada; al acabar vuelven los de verdad. */
+    @Synchronized fun setDemo(on: Boolean) {
+        if (on == (real != null)) return
+        if (on) {
+            real = _state.value.copy(near = emptyList())
+            _state.value = PoiState(pois = DemoData.sights, updatedAt = System.currentTimeMillis(), position = RouteTracker.state.value.position)
+            RouteTracker.state.value.let { r -> r.position?.let { update(it, r.bearing) } }
+        } else {
+            _state.value = real ?: PoiState()
+            real = null
+        }
+    }
+
     private var center: GeoPoint? = null
     private var lastFail = 0L
     @Volatile private var forceFetch = false
@@ -100,9 +124,10 @@ object RoutePois {
                     com.cockpitf30.weather.WeatherRepository.lastKnownLocation(ctx)?.let { GeoPoint(it.latitude, it.longitude) }
                 }.getOrNull()
                 if (pos != null) {
-                    if (_state.value.position != pos) _state.value = _state.value.copy(position = pos)
+                    if (_state.value.position != pos) _state.update { it.copy(position = pos) }
+                    // Aparte: la descarga puede tardar minutos y no debe parar las distancias ni los avisos.
+                    if (real == null && fetchJob?.isActive != true) fetchJob = scope.launch { runCatching { maybeFetch(ctx, pos) } }
                     runCatching {
-                        maybeFetch(ctx, pos)
                         update(pos, route.bearing)
                         RouteAlerts.tick(ctx, scope, pos, route.bearing, route.live)
                     }
@@ -112,7 +137,12 @@ object RoutePois {
         }
     }
 
-    fun stop() { job?.cancel(); job = null }
+    fun stop() {
+        job?.cancel(); job = null
+        // Una descarga cortada a medias no puede dejar «cargando» puesto: no se volvería a pedir.
+        fetchJob?.cancel(); fetchJob = null
+        edit { it.copy(loading = false) }
+    }
 
     /** Volver a pedir los puntos ya (p. ej. al preguntar «¿qué hay por aquí?» sin datos). */
     fun requestRefresh() { forceFetch = true }
@@ -127,26 +157,25 @@ object RoutePois {
         if (!(stale || far || force) || s.loading) return
         if (!force && System.currentTimeMillis() - lastFail < 120_000) return
         forceFetch = false
-        _state.value = s.copy(loading = true)
+        edit { it.copy(loading = true) }
         val result = withContext(Dispatchers.IO) { runCatching { fetch(pos) } }
         result.onSuccess { pois ->
             center = pos
-            _state.value = _state.value.copy(pois = pois, loading = false, error = null, updatedAt = System.currentTimeMillis())
+            edit { it.copy(pois = pois, loading = false, error = null, updatedAt = System.currentTimeMillis()) }
             saveCache(ctx, pos, pois)
         }.onFailure {
             lastFail = System.currentTimeMillis()
-            _state.value = _state.value.copy(loading = false, error = it.message ?: it.javaClass.simpleName)
+            edit { s -> s.copy(loading = false, error = it.message ?: it.javaClass.simpleName) }
         }
     }
 
-    fun update(pos: GeoPoint, bearing: Float) {
-        val s = _state.value
+    fun update(pos: GeoPoint, bearing: Float) = _state.update { s ->
         val near = s.pois.asSequence()
             .map { PoiView(it, RouteTracker.distance(pos, it.point), relative(RouteTracker.bearingBetween(pos, it.point), bearing)) }
             .filter { it.meters < NEAR_M }
             .sortedBy { it.meters }
             .toList()
-        _state.value = s.copy(near = near)
+        s.copy(near = near)
     }
 
     fun relative(target: Float, heading: Float): Float {
@@ -298,7 +327,7 @@ object RoutePois {
             )
         }
         center = GeoPoint(o.getDouble("lat"), o.getDouble("lon"))
-        _state.value = _state.value.copy(pois = pois, updatedAt = o.getLong("time"))
+        edit { it.copy(pois = pois, updatedAt = o.getLong("time")) }
     }
 
     /** Para pruebas y capturas. */

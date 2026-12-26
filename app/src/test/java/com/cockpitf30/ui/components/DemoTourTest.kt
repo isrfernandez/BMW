@@ -33,12 +33,24 @@ class DemoTourTest {
     }
 
     @Test
+    fun elTemaDiurnoSeVeTambienDeNoche() {
+        val day = DemoTour.steps.filter { it.daylight == true }
+        assertTrue(day.isNotEmpty() && day.all { it.mode == com.cockpitf30.ui.theme.DriveMode.NORMAL })
+    }
+
+    @Test
     fun demoQuestionsAreUnderstood() {
         assertEquals(Command.Info(InfoTopic.RANGE), VoiceCommands.parse(DemoTour.ASK_RANGE))
         assertEquals(Command.Info(InfoTopic.FUEL_NEAR), VoiceCommands.parse(DemoTour.ASK_FUEL))
         assertEquals(Command.Chat("fact"), VoiceCommands.parse(DemoTour.ASK_CHAT))
         assertTrue(VoiceCommands.parse(DemoTour.ASK_EAT) is Command.Stays)
         assertEquals(Command.Info(InfoTopic.WEATHER), VoiceCommands.parse(DemoTour.ASK_WEATHER))
+        assertEquals(Command.QuizStart, VoiceCommands.parse(DemoTour.ASK_QUIZ))
+        assertTrue(VoiceCommands.parse(DemoTour.ASK_SLEEP).let { it is Command.Stays && com.cockpitf30.nav.StayKind.SLEEP in it.kinds })
+        assertEquals(Command.Nearby, VoiceCommands.parse(DemoTour.ASK_NEARBY))
+        assertEquals(Command.Passenger(listOf(DemoTour.PASSENGER)), VoiceCommands.parse(DemoTour.ASK_PASSENGER))
+        assertEquals(Command.PassengerLeft(listOf(DemoTour.PASSENGER)), VoiceCommands.parse(DemoTour.ASK_PASSENGER_BYE))
+        assertEquals(2, com.cockpitf30.assistant.Quiz.match(listOf("Madrid", "Lisboa", "Roma"), "tres"))
         assertEquals(Command.Info(InfoTopic.WIND), VoiceCommands.parse("¿de dónde sopla el viento?"))
         assertEquals(Command.Info(InfoTopic.WIND), VoiceCommands.parse("¿tenemos viento en contra?"))
     }

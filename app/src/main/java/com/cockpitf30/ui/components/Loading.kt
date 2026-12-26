@@ -130,13 +130,19 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     val firstFrame = remember { kotlinx.coroutines.CompletableDeferred<Unit>() }
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
     // 1.0.84: en el estilo iDrive Lux la presentación es el vídeo del rótulo ATHOOX de Israel.
-    val lux = remember { com.cockpitf30.ui.theme.DriveModes.idriveStyle }
+    val lux = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE }
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro «Signature» (11,6 s) trae su propia música,
+    // así que no suena el logo; se ve entera una sola vez y la app carga detrás mientras tanto.
+    val advanced = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED }
+    val enabled = remember { com.cockpitf30.system.AppSettings(ctx).startSound }
     LaunchedEffect(Unit) {
         val started = System.currentTimeMillis()
         if (replay) { Startup.replaying.value = true; Startup.clusterVideo.value = false }
+        // La intro larga da tiempo de sobra: el modelo de voz se carga ya, detrás, y el asistente
+        // escucha nada más acabar (antes esperaba al final de la presentación para no dar tirones).
+        if (advanced && !replay) com.cockpitf30.assistant.VoiceAssistant.preloadModel(delayMs = ADV_PRELOAD_DELAY_MS)
         // El sonido se prepara fuera del hilo principal mientras el vídeo prepara su primer fotograma.
-        val enabled = com.cockpitf30.system.AppSettings(ctx).startSound
-        val sound = if (!enabled) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val sound = if (!enabled || advanced) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { logoPlayer(ctx) }.onFailure { com.cockpitf30.assistant.VoiceAssistant.note("sonido de inicio: no se pudo preparar (${it.javaClass.simpleName}: ${it.message})") }.getOrNull()
         }
         sound?.setOnErrorListener { _, what, extra -> com.cockpitf30.assistant.VoiceAssistant.note("sonido de inicio: error $what/$extra"); true }
@@ -157,6 +163,7 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         runCatching { sound?.start() }.onFailure { com.cockpitf30.assistant.VoiceAssistant.note("sonido de inicio: no arranca (${it.message})") }
         com.cockpitf30.assistant.VoiceAssistant.note(
             if (!enabled) "sonido de inicio: desactivado en Ajustes"
+            else if (advanced) "sonido de inicio: el de la intro Avanzado (volumen multimedia ${mediaVolume(ctx)})"
             else if (sound?.isPlaying == true) "sonido de inicio: sonando (volumen multimedia ${mediaVolume(ctx)})" else "sonido de inicio: no suena",
         )
         // Arranca el vídeo y se retira el velo a la vez que el sonido (su subida acompaña el fundido).
@@ -165,10 +172,10 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
         // iDrive Lux: el vídeo con el rótulo dura lo que el sonido del logo (5,65 s, se apaga hacia
         // 5,5 s): el negro final llega con el último eco.
-        delay(if (lux) LUX_HOLD_MS else HOLD_MS)
+        delay(when { advanced -> ADV_HOLD_MS; lux -> LUX_HOLD_MS; else -> HOLD_MS })
         // Si la app aún no ha terminado de cargar, el vídeo sigue en bucle (como mucho hasta maxMs).
         while (!Startup.ready.value && System.currentTimeMillis() - started < maxMs) delay(50)
-        veil.animateTo(1f, androidx.compose.animation.core.tween(if (lux) LUX_FADE_OUT_MS else FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
+        veil.animateTo(1f, androidx.compose.animation.core.tween(if (lux || advanced) LUX_FADE_OUT_MS else FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
         // En negro: el vídeo pasa al cuadro y, cuando ya se ve allí, el negro se funde al Inicio.
         handedOver = true
         if (replay) {
@@ -187,7 +194,11 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         if (!handedOver) {
             LoopVideo(
-                if (lux) com.cockpitf30.R.raw.athoox_intro_lux else com.cockpitf30.R.raw.athos_intro, aspect = 1920f / 720f, playing = playing, surface = true,
+                when { lux -> com.cockpitf30.R.raw.athoox_intro_lux; advanced -> com.cockpitf30.R.raw.athoox_intro_adv; else -> com.cockpitf30.R.raw.athos_intro },
+                aspect = 1920f / 720f, playing = playing, surface = true,
+                // 1.0.115: el vídeo del cuadro, ya preparado detrás, se colaba por encima de la intro.
+                onTop = true,
+                once = advanced, volume = if (advanced && enabled) 1f else 0f,
                 modifier = Modifier.fillMaxSize(),
                 onFirstFrame = { firstFrame.complete(Unit) },
             )
@@ -233,6 +244,13 @@ private const val HOLD_MS = 3_500L
 private const val FADE_OUT_MS = 500
 private const val LUX_HOLD_MS = 4_100L
 private const val LUX_FADE_OUT_MS = 600
+// res/raw/athoox_intro_adv.mp4 (1.0.104): «ATHOOX_Signature_Orbit_Rubi_Plasma» de Israel (antes «Órbitas ondulantes»), 1920×720 a
+// 30 fps (H.264 Main sin B, una imagen clave por segundo) con su música en AAC; 11,6 s, la música se
+// apaga en el último medio segundo. Fundido de entrada + espera + fundido de salida = lo que dura.
+private const val ADV_INTRO_MS = 11_600L
+private const val ADV_HOLD_MS = ADV_INTRO_MS - FADE_IN_MS - LUX_FADE_OUT_MS
+/** Cuándo empieza a cargarse el modelo de voz durante la intro Avanzado (ya arrancada y fluida). */
+private const val ADV_PRELOAD_DELAY_MS = 2_500L
 private const val FIRST_FRAME_MAX_MS = 2_000L
 private const val SCREEN_WAIT_MAX_MS = 8_000L
 private const val HANDOVER_MAX_MS = 800L

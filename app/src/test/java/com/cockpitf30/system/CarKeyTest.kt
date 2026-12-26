@@ -26,7 +26,8 @@ class CarKeyTest {
     fun unknownKeyIsNobody() {
         val keys = listOf("isra" to listOf(fp("64")))
         assertNull(CarKey.identify(keys, fp("70")))
-        assertEquals("isra", CarKey.identify(keys, fp("64"))?.first)
+        // Con una sola llave guardada, coincidir no demuestra nada.
+        assertNull(CarKey.identify(keys, fp("64")))
     }
 
     /** En el coche hay ~40 bytes: otra llave que solo cambia en uno NO es la del Capi (fallo de la 1.0.60). */
@@ -36,7 +37,7 @@ class CarKeyTest {
 
     @Test
     fun oneByteOfFortyIsAnotherKey() {
-        val keys = listOf("capi" to listOf(big("64")))
+        val keys = listOf("capi" to listOf(big("64")), "lourdes" to listOf(big("66")))
         assertNull(CarKey.identify(keys, big("65")))
         assertEquals("capi", CarKey.identify(keys, big("64"))?.first)
     }
@@ -77,5 +78,16 @@ class CarKeyTest {
         val keys = listOf("capi" to listOf(start("64", "20", "31", "44")), "lourdes" to listOf(start("65", "27", "38", "4A")))
         assertEquals("capi", CarKey.identify(keys, start("64", "22", "33", "46"))?.first)
         assertEquals("lourdes", CarKey.identify(keys, start("65", "28", "39", "4B"))?.first)
+    }
+
+    /** Tramas reales del coche (24/12): sin la 0x12, y si solo coincide lo que no distingue, nadie. */
+    @Test
+    fun carStateIsNotTheKey() {
+        assertEquals(listOf(0x43, 0x44, 0x45, 0x46, 0x47), CarKey.TYPES)
+        val s43 = CarKey.parse(mapOf(0x43 to "43 00 28 00 00 00 00 00 07 07 07 28 00 00 00 01 01 01", 0x47 to "47 0A"))
+        val s46 = CarKey.parse(mapOf(0x46 to "46 01 64 00"))
+        // Cada llave guardada con tramas distintas: no hay ningún byte común que comparar.
+        assertNull(CarKey.identify(listOf("capi" to listOf(s43), "lourdes" to listOf(s46)), s43))
+        assertNull(CarKey.identify(listOf("capi" to listOf(s46), "lourdes" to listOf(s46)), s46))
     }
 }

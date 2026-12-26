@@ -36,6 +36,14 @@ class CopilotTest {
     }
 
     @Test
+    fun tripTimeMatchesItsAverage() {
+        // 18 minutos de viaje, 14 en movimiento: 14,4 km a 48 de media salen en los 18.
+        val s = CopilotSnapshot(now = 0, hour = 12, tripKm = 14.4, tripAvgKmh = 48, movingMs = 14 * 60_000L, tripMs = 18 * 60_000L)
+        val trip = (0 until 200).firstNotNullOf { i -> Copilot.next(s, Copilot.Memory(), random = Random(i))?.takeIf { it.id == "trip" } }
+        assertTrue(trip.text, "en 18 minutos. Media de 48" in trip.text)
+    }
+
+    @Test
     fun doesNotRepeatTheSameLine() {
         val mem = Copilot.Memory()
         val ids = (0 until 10).map { Copilot.next(CopilotSnapshot(now = it * 120_000L, hour = 12, demo = true), mem, random = Random(it))!!.id }

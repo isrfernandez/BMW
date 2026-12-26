@@ -73,8 +73,12 @@ class PersonalityTest {
     @Test
     fun acknowledgesByNameLikeTars() {
         val r = Random(3)
-        val a = Personality.acknowledged("Abro los ajustes", 75, "Capi", r)
-        assertTrue(a, a.endsWith(", Capi, abro los ajustes"))
+        // 1.0.105: a veces sin «Entendido» y el nombre solo a veces; siempre termina en la respuesta.
+        val all = (1..200).map { Personality.acknowledged("Abro los ajustes", 75, "Capi", r) }
+        assertTrue(all.all { it == "Abro los ajustes" || it.endsWith(", abro los ajustes") })
+        assertTrue(all.any { it == "Abro los ajustes" })
+        assertTrue(all.any { it.endsWith(", Capi, abro los ajustes") })
+        assertTrue(all.any { !it.contains("Capi") && it != "Abro los ajustes" })
         assertTrue(Personality.ack(10, null, r) in setOf("Entendido", "Hecho"))
         assertEquals("Entendido, te paso al iDrive original", "Entendido, " + Personality.lowerFirst("Te paso al iDrive original"))
         assertEquals("iDrive", Personality.lowerFirst("iDrive"))

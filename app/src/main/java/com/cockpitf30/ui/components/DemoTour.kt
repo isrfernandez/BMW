@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,7 +60,6 @@ import com.cockpitf30.vehicle.source.DemoDrive
 import com.cockpitf30.vehicle.telemetry.DragTimes
 import com.cockpitf30.vehicle.trip.TripComputer
 import com.cockpitf30.weather.Place
-import com.cockpitf30.weather.WeatherRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
 /**
  * Modo demo (botón en Diagnóstico): recorre solo, en unos 3 minutos y medio, todo lo que hace la app
  * y lo pone a prueba, sobre una ruta de ejemplo por Madrid (Atocha–Castellana–Plaza de Castilla, ver
- * DemoRoute) con el tiempo de Madrid: las tres vistas del cuadro, el asistente contestando por voz
+ * DemoRoute) con datos de ejemplo que van en la app (ver DemoData: nada depende de Internet ni del GPS): las tres vistas del cuadro, el asistente contestando por voz
  * (sin micrófono) y charlando, la barra lateral reordenándose (sin guardar), las gasolineras y dónde
  * comer por voz, el resumen del viaje, el tiempo con el viento, el viento en ruta en términos
  * náuticos, un aviso turístico en ruta, Turismo con sus
@@ -85,6 +85,10 @@ object DemoTour {
     /** Lo que puede hacer un paso mientras se ve: cambiar el rótulo y esperar. */
     class Cue(val app: Context, val scope: CoroutineScope) {
         fun caption(text: String) { DemoTour.caption = text }
+        /** Espera a que Athoox empiece a hablar (como mucho [maxMs]). */
+        suspend fun speaks(maxMs: Long = 8_000L) { var w = 0L; while (!assistantTalking() && w < maxMs) { delay(100); w += 100 } }
+        /** Espera a que Athoox acabe de hablar (como mucho [maxMs]). */
+        suspend fun quiet(maxMs: Long = 25_000L) { delay(300); var w = 0L; while (assistantTalking() && w < maxMs) { delay(100); w += 100 } }
     }
 
     /** Un paso del recorrido: qué pantalla, con qué modo, cuánto tiempo y qué hace mientras. */
@@ -94,12 +98,16 @@ object DemoTour {
         val text: String,
         val seconds: Int = 6,
         val section: SettingsSection? = null,
-        val mode: DriveMode = DriveMode.NORMAL,
-        val daylight: Boolean = false,
+        /** Modo de color que se enseña (null = el del conductor, con su estilo y su vídeo). */
+        val mode: DriveMode? = null,
+        /** Tema diurno impuesto (null = el del conductor). Va con [mode] NORMAL: de noche manda Night y salía oscuro. */
+        val daylight: Boolean? = null,
         /** Vista del centro del cuadro del Inicio: −1 Athos, 0 coche, 1 mapa. */
         val clusterPage: Int? = null,
         /** Diseño del Inicio que se enseña (cuadro y tarjetas, o pantalla completa). */
         val layout: HomeLayout = HomeLayout.CLASSIC,
+        /** No se cambia de escena hasta que el guion acabe (false: el guion dura lo que la escena). */
+        val hold: Boolean = true,
         val run: (suspend Cue.() -> Unit)? = null,
     )
 
@@ -109,15 +117,29 @@ object DemoTour {
     const val ASK_CHAT = "cuéntame una curiosidad"
     const val ASK_EAT = "¿dónde puedo comer por aquí?"
     const val ASK_WEATHER = "¿qué tiempo hace?"
+    const val ASK_QUIZ = "vamos a jugar"
+    const val ASK_SLEEP = "¿dónde puedo dormir esta noche?"
+    const val ASK_NEARBY = "¿qué hay por aquí?"
+    /** La acompañante de la demo. */
+    const val PASSENGER = "Lourdes"
+    const val PASSENGER_WELCOME = "¡Bienvenida a bordo, $PASSENGER! Soy Athoox, el copiloto de serie. Cinturón, buena música y conversación: del resto me ocupo yo."
+    const val ASK_PASSENGER = "me acompaña $PASSENGER"
+    const val ASK_PASSENGER_BYE = "$PASSENGER se baja aquí"
 
-    /** El tiempo de la demo: el del recorrido de ejemplo, en Madrid. */
-    val MADRID = Place("Madrid", "Comunidad de Madrid", "España", 40.4168, -3.7038)
+    /** Destino de la demo: el final del recorrido, para enseñar la ruta con destino. */
+    val PLAZA_CASTILLA = Place("Plaza de Castilla", "Madrid", "España", 40.4669, -3.6889)
 
-    /** Duración máxima que pidió el usuario para toda la demo. */
-    const val MAX_SECONDS = 240
+    /** La charla de la demo: la pregunta del copiloto, lo que «contestas», su réplica y la foto. */
+    const val CHAT_QUESTION = "Por cierto, ¿cuál fue tu primer coche? Los primeros nunca se olvidan."
+    const val CHAT_ANSWER = "Un SEAT 600 blanco, el de mi padre."
+    const val CHAT_REPLY = "¡Un Seiscientos! El coche que motorizó España. Con sus seiscientos centímetros cúbicos subía los puertos con paciencia y toda la familia dentro. Seguro que aún te acuerdas del olor a verano."
+    const val CHAT_TOPIC = "SEAT 600"
+
+    /** Duración máxima de toda la demo (1.0.118: 6 minutos, para que se vea todo lo que hace). */
+    const val MAX_SECONDS = 360
 
     val steps: List<Step> = listOf(
-        Step(Screen.HOME, "Inicio · vista Athoox", "Demo por Madrid: de Atocha por el Prado y la Castellana hasta Plaza de Castilla. El cuadro tiene tres vistas: Athoox, coche y mapa.", 6, clusterPage = -1),
+        Step(Screen.HOME, "Inicio · vista Athoox", "Demo por Madrid: de Atocha por el Prado y la Castellana hasta Plaza de Castilla. Con tu estilo y tu vídeo; el cuadro tiene tres vistas: Athoox, coche y mapa.", 6, clusterPage = -1),
         Step(Screen.HOME, "Asistente Athoox", "«Athoox, ¿cuánta autonomía me queda?»: contesta por voz y el triángulo late con su voz.", 11, clusterPage = -1) {
             delay(400)
             VoiceAssistant.demoAsk(ASK_RANGE)
@@ -126,10 +148,28 @@ object DemoTour {
             delay(400)
             VoiceAssistant.demoAsk(ASK_CHAT)
         },
+        Step(Screen.HOME, "Copiloto · charla con foto", "El copiloto saca conversación: «¿Cuál fue tu primer coche?». Contestas tras el pitido y te sigue el hilo.", 20, clusterPage = -1) {
+            delay(400)
+            VoiceAssistant.demoChatQuestion(CHAT_QUESTION)
+            speaks(); quiet()
+            caption("Tú: «$CHAT_ANSWER» Athoox reacciona a lo que dices y saca la foto de lo que habláis.")
+            delay(900)
+            VoiceAssistant.demoChatAnswer(CHAT_ANSWER, CHAT_REPLY, CHAT_TOPIC)
+            speaks(); delay(4500)
+            caption("Mientras piensa sale «Pensando…»; si se queda sin la voz de Google, lo dice con humor y vuelve a avisar cuando la recupera.")
+        },
+        Step(Screen.HOME, "Acompañantes · se sube", "«Me acompaña $PASSENGER»: le saluda por su nombre y desde entonces reparte la conversación entre los dos.", 18, clusterPage = -1) {
+            delay(400)
+            VoiceAssistant.demoPassenger(PASSENGER, ASK_PASSENGER, PASSENGER_WELCOME)
+            speaks(); quiet()
+            caption("Su turno: curiosidades, adivinanzas o un recado para $PASSENGER. Al conductor se le sigue hablando igual.")
+            delay(500)
+            VoiceAssistant.demoPassengerTalk()
+        },
         Step(Screen.HOME, "Inicio · coche", "Barras metálicas de velocidad y vueltas: cobre, cobre rosado y rojo según subes. Marcha, consejo de cambio y la ficha de mantenimiento o ITV.", 7, clusterPage = 0),
         Step(Screen.HOME, "Inicio · mapa", "Mapa propio con la ruta por la Castellana, girando con la marcha; se aleja solo al ir más rápido.", 6, clusterPage = 1),
-        Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
-        Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 6,
+        Step(Screen.HOME, "Inicio · tarjetas", "Tiempo, radio, viaje, gasolineras, rendimiento, turismo, juego… Cada tarjeta abre su pantalla.", 5, clusterPage = 1),
+        Step(Screen.HOME, "Pantalla completa", "Otro diseño (Ajustes › Diseño de la pantalla): sin la fila de tarjetas, el cuadro ocupa toda la altura y se ve más grande.", 5,
             clusterPage = -1, layout = HomeLayout.FULL),
         Step(Screen.CARDS, "Pantalla completa · tarjetas", "Con Home (o diciendo «menú») se abren las tarjetas en grande; Home vuelve al cuadro.", 6, layout = HomeLayout.FULL),
         Step(Screen.HOME, "Barra lateral", "Mantén pulsado un botón y arrástralo (o OK mantenido y ruleta) para cambiar el orden. La demo no lo guarda.", 7, clusterPage = 1) {
@@ -145,20 +185,24 @@ object DemoTour {
                 SidebarMove.cancel?.invoke()
             }
         },
-        Step(Screen.HOME, "Gasolineras por voz", "«Athoox, busca la gasolinera más cercana»: abre los precios del Ministerio y te dice la mejor.", 10) {
+        Step(Screen.HOME, "Gasolineras por voz", "«Athoox, busca la gasolinera más cercana»: abre los precios del Ministerio (aquí, de ejemplo) y te dice la mejor.", 10) {
             delay(300)
             VoiceAssistant.demoAsk(ASK_FUEL)
             // Si el asistente no abre la pantalla (p. ej. sin voz instalada), se abre igual.
             delay(2500)
             navigator?.invoke(Screen.FUEL)
         },
-        Step(Screen.HOME, "Comer y dormir", "«¿Dónde puedo comer por aquí?»: busca restaurantes cerca, te dice el mejor y pregunta «¿te llevo?».", 11, clusterPage = 1) {
+        Step(Screen.HOME, "Dónde comer", "«¿Dónde puedo comer por aquí?»: busca restaurantes cerca, te dice el mejor con su foto y pregunta «¿te llevo?».", 11, clusterPage = 1) {
             delay(400)
             VoiceAssistant.demoAsk(ASK_EAT)
             delay(5000)
             caption("En ruta avisa solo: restaurantes a la hora de comer o cenar, y hoteles o campings de noche.")
         },
-        Step(Screen.TRIP, "Viaje", "Ordenador de a bordo: viaje actual y anteriores, consumo, distancia y tiempo.", 8) {
+        Step(Screen.HOME, "Dónde dormir", "«¿Dónde puedo dormir esta noche?»: hoteles, hostales y campings cerca de la ruta, el mejor con «¿te llevo?».", 11, clusterPage = 1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_SLEEP)
+        },
+        Step(Screen.TRIP, "Viaje", "Ordenador de a bordo: viaje actual y anteriores, consumo, distancia y tiempo.", 8, hold = false) {
             delay(3000)
             caption("Al parar el motor sale el resumen del trayecto con la nota de eficiencia y la semana.")
             TripComputer.showSummary()
@@ -176,28 +220,70 @@ object DemoTour {
             delay(4500)
             caption("Barlovento es el lado por donde entra el viento; sotavento, el contrario. De través fuerte, avisa de las rachas.")
         },
-        Step(Screen.ROUTE, "Ruta", "Lo que hay por delante: radares, peligros, áreas de descanso y turismo a 10, 25 y 50 km.", 8) {
+        Step(Screen.ROUTE, "Ruta a Plaza de Castilla", "Con destino: la llegada, el tiempo que te espera por el camino y los radares de la ruta.", 10) {
+            delay(5000)
+            caption("Sin destino mira 10, 25 y 50 km por delante: radares, peligros, áreas de descanso y turismo.")
+        },
+        Step(Screen.ROUTE, "Ruta · la seguridad manda", "Lo que hay por delante: radares, peligros, áreas de descanso y turismo a 10, 25 y 50 km.", 16) {
             delay(1500)
             caption("Al pasar cerca de algo que merece la pena (el Prado, Cibeles…), aviso con foto y explicación por voz.")
-            RouteAlerts.test(this@DemoTour.scope)
+            RouteAlerts.test(this@DemoTour.scope, demo = true)
+            speaks(10_000L)
+            delay(4_000)
+            caption("Un peligro no espera: corta lo turístico («Un segundo…»), avisa y luego dice «Retomo la información turística».")
+            RouteAlerts.safetyTest()
         },
-        Step(Screen.TOURISM, "Turismo", "Qué ver en Madrid, ordenado por recomendados, cercanía o popularidad, con foto, horario y web.", 12) {
+        Step(Screen.HOME, "¿Qué hay por aquí?", "«¿Qué hay por aquí?»: los sitios de interés cercanos, y en la ventanita el más próximo con su foto.", 12, clusterPage = 1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_NEARBY)
+        },
+        Step(Screen.TOURISM, "Turismo", "Qué ver en Madrid, ordenado por recomendados, cercanía o popularidad, con foto, horario y web.", 21) {
             val texts = listOf(
-                "Para ver: museos, monumentos y parques cerca de la ruta, con su resumen de Wikipedia.",
+                "Para ver: museos, monumentos y parques cerca de la ruta, con su foto y su resumen de Wikipedia.",
                 "Comer: restaurantes, bares y cafeterías con horario, teléfono y tipo de cocina.",
                 "Dormir: hoteles, hostales y campings; con «¿te llevo?» abre la ruta en Google Maps.",
             )
-            for (tab in 0..2) {
-                tourTab = tab
-                caption(texts[tab])
-                delay(4000)
-            }
+            try {
+                for (tab in 0..2) {
+                    tourTab = tab
+                    caption(texts[tab])
+                    for (pick in 0..2) { delay(300); tourPick = pick; delay(1_950) }
+                }
+            } finally { tourPick = null }
         },
-        Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 6),
+        Step(Screen.RADIO, "Radio", "Radio por Internet con favoritas. Al arrancar vuelve sola la última emisora; baja cuando hablan Maps o Athoox.", 5),
         Step(Screen.PHONE, "Teléfono", "Agenda y llamadas; también por voz: «Athoox, llama a…».", 4),
-        Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 5),
-        Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 5),
-        Step(Screen.APPS, "Apps", "Todas las apps de la radio, en grupos y en el orden que quieras.", 5),
+        Step(Screen.QUIZ, "Juego de preguntas", "Más de 600 preguntas por turnos entre quienes vais en el coche, con marcador y logro final. «¡Vamos a jugar!»", 40) {
+            // En un semáforo: con el coche parado la pregunta del conductor también se enseña (en marcha, solo de viva voz).
+            DemoDrive.target = 0f
+            var w = 0L
+            while ((VehicleRepository.state.value.speedKmh ?: 0) > 3 && w < 6_000) { delay(100); w += 100 }
+            VoiceAssistant.demoQuiz(PASSENGER, ASK_QUIZ)
+            caption("Última ronda. Parado en el semáforo, tu pregunta sale en pantalla; en marcha solo se oye: ojos en la carretera.")
+            speaks(); quiet(20_000L)
+            val g = com.cockpitf30.assistant.Quiz.game.value ?: return@Step
+            val said = "la ${listOf("uno", "dos", "tres")[g.right.coerceIn(0, 2)]}"
+            caption("Tú: «${said.replaceFirstChar { it.uppercase() }}». Se contesta de viva voz, con el número o con la respuesta.")
+            delay(500)
+            VoiceAssistant.demoQuizRight(said)
+            speaks()
+            delay(2_500)
+            caption("La pregunta decisiva es para $PASSENGER: puede decirla o tocarla en la pantalla.")
+            quiet(20_000L)
+            delay(900)
+            val g2 = com.cockpitf30.assistant.Quiz.game.value?.takeIf { !it.over } ?: return@Step
+            VoiceAssistant.quizTap(g2.asked, g2.right)
+            caption("¡Gana $PASSENGER! Gráfico de aciertos, racha y logro de la partida.")
+            speaks(); quiet(20_000L)
+            delay(1_500)
+        },
+        Step(Screen.HOME, "Acompañantes · se baja", "«$PASSENGER se baja aquí»: se despide; si no lo dices, al acabar el viaje se olvida solo.", 8, clusterPage = -1) {
+            delay(400)
+            VoiceAssistant.demoAsk(ASK_PASSENGER_BYE)
+        },
+        Step(Screen.CONNECTIONS, "Conexiones", "Wi-Fi, Bluetooth, cobertura de la SIM 4G y GPS sin salir de Athoox: conectar, emparejar y ver la señal.", 4),
+        Step(Screen.MAINTENANCE, "Mantenimiento", "Aceite, frenos, ITV y demás avisos con los kilómetros que faltan.", 4),
+        Step(Screen.APPS, "Apps", "Todas las apps de la radio, en grupos y en el orden que quieras.", 3),
         Step(Screen.PERFORMANCE, "Rendimiento · modo Sport", "Paleta roja, potencia y par estimados, G-meter, altitud y cronómetro automático.", 27, mode = DriveMode.SPORT) {
             caption("Primero, parado: con 1 s quieto el cronómetro queda armado.")
             DemoDrive.target = 0f
@@ -216,8 +302,8 @@ object DemoTour {
         },
         Step(Screen.HOME, "Modo Sport · Inicio", "El Inicio con la paleta Sport; se elige en Rendimiento o por voz («modo sport»).", 5, mode = DriveMode.SPORT, clusterPage = 0),
         Step(Screen.HOME, "Modo Night", "Ámbar y más apagado: se pone solo al anochecer, en túneles o con los faros.", 5, mode = DriveMode.NIGHT, clusterPage = -1),
-        Step(Screen.HOME, "Modo diurno", "Fondos claros y letra oscura para leer a pleno sol.", 5, daylight = true, clusterPage = 1),
-        Step(Screen.FUEL, "Modo diurno · Gasolineras", "Todas las pantallas tienen el tema diurno.", 4, daylight = true),
+        Step(Screen.HOME, "Modo diurno", "Fondos claros y letra oscura para leer a pleno sol.", 5, mode = DriveMode.NORMAL, daylight = true, clusterPage = 1),
+        Step(Screen.FUEL, "Modo diurno · Gasolineras", "Todas las pantallas tienen el tema diurno.", 4, mode = DriveMode.NORMAL, daylight = true),
         // Ajustes: un repaso rápido de cada sección.
         *SettingsSection.entries.map { s ->
             Step(Screen.SETTINGS, "Ajustes · ${s.title}", s.hint, 2, section = s)
@@ -254,6 +340,10 @@ object DemoTour {
     var tourTab by mutableStateOf<Int?>(null)
         private set
 
+    /** Sitio de la lista de Turismo que abre la demo (0, 1, 2…; null = el primero). */
+    var tourPick by mutableStateOf<Int?>(null)
+        private set
+
     /** Fila de Ajustes que está enseñando su cambio (−1 ninguna); la mueve la pantalla de Ajustes. */
     var settingsFlip by mutableIntStateOf(-1)
 
@@ -285,6 +375,8 @@ object DemoTour {
     private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private var job: Job? = null
     private var saved: Saved? = null
+    /** La partida del juego que hubiera a medias: la demo juega la suya y luego la devuelve. */
+    private var savedQuiz: com.cockpitf30.assistant.QuizGame? = null
 
     private data class Saved(val source: SourceMode)
 
@@ -306,14 +398,21 @@ object DemoTour {
         settings.demoRestoreSource = before.name
         // Durante la demo el asistente no escucha: solo se para al final o con «Detener».
         VoiceAssistant.setDemoHold(true)
+        savedQuiz = com.cockpitf30.assistant.Quiz.game.value?.copy(paused = true)
+        VoiceAssistant.demoPassengersStart()
+        com.cockpitf30.assistant.Quiz.game.value = null
         if (settings.sourceMode != SourceMode.DEMO) {
             settings.sourceMode = SourceMode.DEMO
             VehicleService.restart(app)
         }
         DragTimes.demo = true
+        // Los avisos en ruta los pone el guion; solo los de seguridad van por libre (y cortan, luego retoman).
+        RouteAlerts.demoScripted = true
         RouteTracker.setDemoOverride(true)
-        WeatherRepository.demoPlace = MADRID
-        scope.launch { runCatching { WeatherRepository.refresh(app) } }
+        // 1.0.125: sitios, restaurantes, hoteles, radares, tiempo y ruta, de ejemplo: antes se pedían a
+        // Internet y, si tardaban, salían los de donde estuviera el coche o se quedaba en «Buscando…».
+        com.cockpitf30.nav.DemoData.prepare(app, scope)
+        com.cockpitf30.nav.DemoData.install(true)
         preparing = true
         recording = record
         blackoutFadeMs = 0
@@ -337,6 +436,8 @@ object DemoTour {
                 for ((i, s) in steps.withIndex()) {
                     current = i
                     caption = null
+                    // La ventanita de la escena anterior tapaba la ficha de Turismo y el resumen del viaje.
+                    RouteAlerts.hide()
                     DemoDrive.target = null
                     DriveModes.demoMode = s.mode
                     DriveModes.demoDaylight = s.daylight
@@ -356,9 +457,14 @@ object DemoTour {
                     // un tope), y un respiro corto antes de cambiar.
                     progress = 1f
                     var extra = 0L
-                    if (assistantTalking()) {
-                        while (assistantTalking() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
+                    // Tras un aviso que ha cortado algo, retoma al momento («Retomo la información turística»):
+                    // se vuelve a mirar después del respiro para no cambiar de escena a mitad.
+                    // Y con el guion a medias tampoco: el juego se cortaba esperando la última respuesta.
+                    fun busy() = assistantTalking() || (s.hold && cue?.isActive == true)
+                    while (busy() && extra < MAX_WAIT_SPEECH_MS) {
+                        while (busy() && extra < MAX_WAIT_SPEECH_MS) { delay(TICK_MS); extra += TICK_MS }
                         delay(AFTER_SPEECH_MS)
+                        extra += AFTER_SPEECH_MS
                     }
                     cue?.cancel()
                     left -= total
@@ -413,15 +519,17 @@ object DemoTour {
         DriveModes.demoMode = null
         DriveModes.demoDaylight = null
         DriveModes.demoLayout = null
+        RouteAlerts.demoScripted = false
+        com.cockpitf30.assistant.Quiz.game.value = savedQuiz
+        savedQuiz = null
+        VoiceAssistant.demoPassengersEnd()
+        tourPick = null
         TripComputer.dismissSummary()
         RouteAlerts.hide()
         DragTimes.demo = false
         DragTimes.reload()
         RouteTracker.setDemoOverride(false)
-        if (WeatherRepository.demoPlace != null) {
-            WeatherRepository.demoPlace = null
-            scope.launch { runCatching { WeatherRepository.refresh(app) } }
-        }
+        com.cockpitf30.nav.DemoData.install(false)
         if (s != null) restoreSource(app, s.source)
         navigator?.invoke(Screen.HOME)
     }
@@ -459,7 +567,7 @@ object DemoTour {
 
     private const val TICK_MS = 100L
     /** Lo más que espera una escena a que Athoox termine de hablar. */
-    private const val MAX_WAIT_SPEECH_MS = 25_000L
+    private const val MAX_WAIT_SPEECH_MS = 40_000L
     /** Respiro tras la frase antes de cambiar de escena. */
     private const val AFTER_SPEECH_MS = 700L
     /** Fundido a negro del final. */
@@ -506,9 +614,15 @@ fun DemoTourBanner(modifier: Modifier = Modifier) {
         // Siempre oscuro, también con el tema diurno: así se lee igual encima de cualquier pantalla.
         val accent = Color(0xFF4FA3FF)
         val left = DemoTour.remaining
+        // Con la ventanita de turismo/charla arriba a la derecha, el rótulo se estrecha para no taparla.
+        val popupOn = RouteAlerts.current.collectAsState().value != null
+        val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+        val width by androidx.compose.animation.core.animateDpAsState(
+            if (popupOn) (screenW - 150 - 440 - 24 - 20).coerceIn(420, 1080).dp else 1080.dp, label = "demoBannerW",
+        )
         Column(
             Modifier
-                .width(1080.dp)
+                .width(width)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xEB101318))
                 .padding(start = 24.dp, end = 12.dp, top = 10.dp, bottom = 9.dp),

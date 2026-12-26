@@ -400,7 +400,11 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
             // Radares, peligros, viento y descanso se dicen aunque Athoox esté en silencio.
             val important = a.category == com.cockpitf30.nav.AlertCategory.RADAR || a.category == com.cockpitf30.nav.AlertCategory.SAFETY ||
                 a.category == com.cockpitf30.nav.AlertCategory.WIND || a.category == com.cockpitf30.nav.AlertCategory.REST
-            VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech), important)
+            // 1.0.117: un peligro en ruta no espera, como un radar: corta el turismo o la charla y luego los retoma.
+            if (a.category == com.cockpitf30.nav.AlertCategory.SAFETY) {
+                VoiceAssistant.announce(com.cockpitf30.assistant.Personality.addressed(a.speech), urgent = true)
+                true
+            } else VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech), important)
         }
         com.cockpitf30.nav.RouteAlerts.deliver = deliver
         onDispose { if (com.cockpitf30.nav.RouteAlerts.deliver === deliver) com.cockpitf30.nav.RouteAlerts.deliver = null }
@@ -454,7 +458,8 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     BackHandler(enabled = com.cockpitf30.ui.components.DemoTour.running) { com.cockpitf30.ui.components.DemoTour.stop() }
     LaunchedEffect(Unit) { MainActivity.requestedScreen.collect { s -> if (s != null) { MainActivity.requestedScreen.value = null; go(s) } } }
     DisposableEffect(Unit) {
-        val nav: (Screen) -> Unit = go
+        // «Pantalla principal», «inicio»: a la vista Athoox, como el botón Home.
+        val nav: (Screen) -> Unit = { if (it == Screen.HOME) ClusterIntro.showAthos(); go(it) }
         VoiceAssistant.navigator = nav
         onDispose { if (VoiceAssistant.navigator === nav) VoiceAssistant.navigator = null }
     }
@@ -541,17 +546,23 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
                 Screen.RADIO -> com.cockpitf30.ui.screens.RadioScreen()
                 Screen.TOURISM -> com.cockpitf30.ui.screens.TourismScreen()
                 Screen.CONNECTIONS -> com.cockpitf30.ui.screens.ConnectionsScreen()
+                Screen.QUIZ -> com.cockpitf30.ui.screens.QuizScreen()
             }
         }
             com.cockpitf30.ui.components.MapsGuidanceBanner(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 14.dp))
             com.cockpitf30.ui.components.DriverBanner(Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 14.dp))
-            com.cockpitf30.ui.components.RouteAlertPopup(Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(top = 20.dp, end = 24.dp))
+            // Arriba, a la altura de la línea superior del cuadro (1.0.123: a 8 dp quedaba demasiado alta); en la demo el
+            // rótulo se estrecha mientras se ve (antes la ventanita bajaba y pisaba los botones).
+            com.cockpitf30.ui.components.RouteAlertPopup(Modifier.align(androidx.compose.ui.Alignment.TopEnd)
+                .padding(top = com.cockpitf30.ui.components.POPUP_TOP_DP.dp, end = 24.dp))
             com.cockpitf30.ui.components.AmbientGlow()
             TripSummaryOverlay()
             ParkingOverlay()
             com.cockpitf30.ui.components.ZeusPinDialog()
-            com.cockpitf30.ui.components.NewKeyDialog()
-            AssistantOverlay()
+            // En la pantalla del juego lo que dice y oye va en ella, en grande: la burbuja taparía las respuestas.
+            val quizHere by com.cockpitf30.assistant.Quiz.onScreen.collectAsState()
+            val quiz by com.cockpitf30.assistant.Quiz.game.collectAsState()
+            if (!(quizHere && quiz != null)) AssistantOverlay()
             // Arriba a la izquierda: abajo van los subtítulos del asistente y arriba a la derecha los avisos en ruta.
             com.cockpitf30.ui.components.DemoTourBanner(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 150.dp, top = 10.dp))
         }
