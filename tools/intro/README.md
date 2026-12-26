@@ -1,9 +1,12 @@
 # Intro «Athoox Avanzado»
 
-Genera `app/src/main/res/raw/athoox_intro_adv.mp4` (1920×720, 30 fps, 11,6 s): vuelo raso, un arco por golpe de música, explosión a los 5,9 s, rótulo y entrada en el núcleo azul.
+Genera `app/src/main/res/raw/athoox_intro_adv.mp4` (1920×720, 30 fps, 11,6 s). La luz descubre el emblema, modelado en 3D: dos planos de detalle, el núcleo despierta, la cámara retrocede sin cortes, aparece el rótulo y a los 9,3 s un único grave lanza una onda que deforma el espacio.
 
-1. `make.py <ffmpeg> <emblema 60 fps> <intro 1.0.104> master.mp4` renderiza la imagen con OpenGL (`intro.glsl`, `blur.glsl`, `post.glsl`). Con `--still 1.5,6.2 hoja.png` saca solo esos instantes.
-2. `sound.py musica.wav sonido.wav` añade a la música el paso de los arcos y el golpe grave.
+Criterio de Israel: **premium es insinuar, no mostrar**. Negros profundos, azul cepillado y cobre, con el rubí solo como acento.
+
+1. `make.py <ffmpeg> master.mp4` renderiza la imagen con OpenGL, sin ningún vídeo de partida. Con `--still 1.5,9.5 hoja.png` saca solo esos instantes.
+   - `mesh.*`: metal, tejido con la doble hélice y cristal del núcleo. `ray.*`: rayos y puntos de contacto. `post.glsl`: rótulo, onda y fundido.
+2. `sound.py sonido.wav [a|b]` sintetiza el sonido entero. `a` (la elegida) monta el emblema con encajes de precisión; `b` lo enciende como un reactor.
 3. `encode.sh <ffmpeg> master.mp4 sonido.wav salida.mp4` codifica en H.264 Main **sin fotogramas B**, clave cada 30, unos 3 Mb/s y AAC (lo que la radio decodifica con fluidez).
 
-Los vídeos de partida son de Israel (`ATHOOX_Rubi_5s_1920x720_60fps.mp4` y `ATHOOX_Signature_Orbit_Rubi_Plasma_1920x720_30fps.mp4`) y no están en el repositorio.
+Necesita numpy, scipy, pillow y moderngl. Los tiempos del guion (`HIT`, `END`, `BEATS`) están repetidos en `make.py` y `sound.py`: si cambian en uno, hay que cambiarlos en el otro.
