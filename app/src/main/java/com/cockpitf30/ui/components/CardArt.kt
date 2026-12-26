@@ -51,6 +51,7 @@ enum class CardTheme(val from: Color, val to: Color) {
     RADIO(Color(0xFF1C69D8), Color(0xFF3DDC97)),
     TOURISM(Color(0xFFB8733F), Color(0xFF7FD3FF)),
     CONNECT(Color(0xFF1C69D8), Color(0xFF7C8CFF)),
+    QUIZ(Color(0xFFE0409A), Color(0xFFFFA3D1)),
 }
 
 /**
@@ -126,6 +127,12 @@ fun BoxScope.CardArt(theme: CardTheme) {
             Canvas(Modifier.fillMaxSize()) { rings(theme) }
             GlassBadge(theme, Modifier.align(Alignment.Center).size(110.dp)) {
                 Canvas(Modifier.size(58.dp)) { wifiWaves(theme) }
+            }
+        }
+        CardTheme.QUIZ -> Box(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 30.dp).size(160.dp)) {
+            Canvas(Modifier.fillMaxSize()) { rings(theme) }
+            GlassBadge(theme, Modifier.align(Alignment.Center).size(110.dp)) {
+                Canvas(Modifier.size(64.dp)) { gamepad(Color.White) }
             }
         }
         CardTheme.WEATHER, CardTheme.MODE, CardTheme.RADAR, CardTheme.RADIO -> Unit

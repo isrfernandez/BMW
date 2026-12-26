@@ -92,6 +92,7 @@ fun CardTheme.luxEdge(): Color = when (this) {
     CardTheme.TOURISM -> Lux.Gold
     CardTheme.SERVICE -> Color(0xFF00C2A8)
     CardTheme.PHONE -> Lux.Green
+    CardTheme.QUIZ -> Color(0xFFFF5FB0)
     CardTheme.CONNECT -> Color(0xFF7C8CFF)
     CardTheme.DIAG -> Color(0xFFFF8C00)
     CardTheme.NAV -> Color(0xFF00C9A7)
@@ -427,10 +428,21 @@ fun DrawScope.luxIcon(art: SideArt, color: Color) {
     }
 }
 
+/** Color del filo izquierdo de cada botón lateral Lux (como el de las tarjetas de abajo). */
+fun SideArt.luxEdge(): Color = when (this) {
+    SideArt.HOME -> Lux.Blue
+    SideArt.NAV -> Color(0xFF00C9A7)
+    SideArt.PERF -> Lux.Red
+    SideArt.MUSIC -> Lux.Purple
+    SideArt.APPS -> Color(0xFF7C8CFF)
+    SideArt.SETTINGS -> Color(0xFF9AA5B5)
+}
+
 /**
- * Contenido de un botón de la barra lateral Lux: icono de línea y rótulo debajo. El activo va en
- * azul (#66B2FF) sobre degradado azul con borde y halo; los demás en gris plata. Home lleva el
- * cristal de Athoox girando.
+ * Contenido de un botón de la barra lateral Lux: placa de grafito mate (1.0.121) con el filo de
+ * 3 dp del color de su función a la izquierda, icono de línea y rótulo debajo. El activo lleva el
+ * filo más ancho, su color insinuado hacia dentro y borde; con el foco, borde claro. De día la
+ * placa es gris perla mate. Home lleva el cristal de Athoox girando.
  */
 @Composable
 fun LuxSideContent(item: SideItem, lit: Boolean, focused: Boolean, modifier: Modifier = Modifier) {
@@ -442,23 +454,32 @@ fun LuxSideContent(item: SideItem, lit: Boolean, focused: Boolean, modifier: Mod
     }
     Box(
         modifier.drawWithCache {
-            val r = CornerRadius(14.dp.toPx())
+            val r = CornerRadius(12.dp.toPx())
             val w = size.width; val h = size.height
             val stroke = 1.dp.toPx()
-            val activeFill = Brush.linearGradient(
-                listOf(Lux.Blue.copy(alpha = if (Cockpit.Light) 0.16f else 0.24f), Lux.Blue.copy(alpha = 0.05f)), Offset(0f, 0f), Offset(w, h),
+            val light = Cockpit.Light
+            val edge = item.art.luxEdge().let { if (light) androidx.compose.ui.graphics.lerp(it, Color.Black, 0.18f) else it }
+            // Grafito mate: casi plano, apenas más claro arriba, sin brillos.
+            val plate = Brush.verticalGradient(
+                if (light) listOf(Color(0xFFE6E8EC), Color(0xFFD9DCE1)) else listOf(Color(0xFF2B2E33), Color(0xFF1E2024)),
             )
-            val halo = Lux.Blue.copy(alpha = 0.22f)
+            val rim = if (light) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.06f)
+            val shape = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, r)) }
+            val edgeW = (if (active) 4.dp else 3.dp).toPx()
             onDrawBehind {
-                if (active) {
-                    // Halo azul (box-shadow 0 0 15px de la propuesta) hecho con dos trazos anchos.
-                    drawRoundRect(halo.copy(alpha = 0.10f), Offset(-3.dp.toPx(), -3.dp.toPx()), Size(w + 6.dp.toPx(), h + 6.dp.toPx()), CornerRadius(r.x + 3.dp.toPx()))
-                    drawRoundRect(activeFill, cornerRadius = r)
-                    drawRoundRect(Lux.Blue.copy(alpha = 0.45f), Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(r.x - stroke / 2), style = Stroke(stroke))
-                } else if (lit) {
-                    drawRoundRect(Cockpit.Ink.copy(alpha = 0.06f), cornerRadius = r)
-                    drawRoundRect(Cockpit.Ink.copy(alpha = 0.12f), Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(r.x - stroke / 2), style = Stroke(stroke))
+                drawRoundRect(plate, cornerRadius = r)
+                clipPath(shape) {
+                    drawRect(Brush.horizontalGradient(listOf(edge.copy(alpha = if (active) 0.26f else 0.10f), Color.Transparent), endX = w * (if (active) 0.75f else 0.45f)))
+                    if (!light) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f)), startY = h * 0.55f, endY = h))
+                    drawRect(edge, size = Size(edgeW, h))
+                    drawRect(Brush.horizontalGradient(listOf(edge.copy(alpha = 0.40f), Color.Transparent), startX = edgeW, endX = edgeW + 10.dp.toPx()), Offset(edgeW, 0f), Size(10.dp.toPx(), h))
                 }
+                val border = when {
+                    active -> edge.copy(alpha = 0.55f)
+                    focused -> (if (light) Cockpit.Ink else Color.White).copy(alpha = 0.35f)
+                    else -> rim
+                }
+                drawRoundRect(border, Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke), CornerRadius(r.x - stroke / 2), style = Stroke(stroke))
             }
         },
         contentAlignment = Alignment.Center,
@@ -466,7 +487,7 @@ fun LuxSideContent(item: SideItem, lit: Boolean, focused: Boolean, modifier: Mod
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (item.art == SideArt.HOME) {
                 // Logo de Athoox animado solo en el Inicio (activo); en las demás pantallas, quieto.
-                LuxAthooxLogo(Modifier.size(62.dp), animate = active)
+                SceneLogo(Modifier.size(62.dp), animate = active)
             } else {
                 Canvas(Modifier.size(34.dp)) { luxIcon(item.art, color) }
                 Spacer(Modifier.height(8.dp))
@@ -587,6 +608,7 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
                     drawPath(pin, ink, style = st)
                     drawCircle(ink, s * 0.11f, p(0.5f, 0.36f), style = st)
                 }
+                CardTheme.QUIZ -> gamepad(ink, s)
                 CardTheme.PHONE -> {
                     drawRoundRect(ink, p(0.28f, 0.06f), Size(s * 0.44f, s * 0.88f), CornerRadius(s * 0.09f), style = st)
                     drawLine(ink, p(0.43f, 0.80f), p(0.57f, 0.80f), s * 0.06f, StrokeCap.Round)
@@ -620,6 +642,16 @@ fun androidx.compose.foundation.layout.BoxScope.LuxCardArt(theme: CardTheme) {
             }
         }
     }
+}
+
+/** Mando de juego en un cuadrado de lado [s]: cruceta a la izquierda y dos botones a la derecha. */
+internal fun DrawScope.gamepad(ink: Color, s: Float = size.minDimension) {
+    val w = s * 0.07f
+    drawRoundRect(ink, Offset(s * 0.04f, s * 0.24f), Size(s * 0.92f, s * 0.54f), CornerRadius(s * 0.25f), style = Stroke(w))
+    drawLine(ink, Offset(s * 0.20f, s * 0.51f), Offset(s * 0.42f, s * 0.51f), w, StrokeCap.Round)
+    drawLine(ink, Offset(s * 0.31f, s * 0.40f), Offset(s * 0.31f, s * 0.62f), w, StrokeCap.Round)
+    drawCircle(ink, s * 0.055f, Offset(s * 0.63f, s * 0.58f))
+    drawCircle(ink, s * 0.055f, Offset(s * 0.76f, s * 0.44f))
 }
 
 // ------------------------------------------------------------------ logo de Athoox animado

@@ -105,6 +105,7 @@ fun RouteScreen() {
             TopBar("Radares y ruta") {
                 Text(
                     when {
+                        com.cockpitf30.nav.RouteTracker.demoOverride -> "${cams.cameras.size} radares · datos de ejemplo de la demo"
                         cams.loading -> "Descargando radares…"
                         cams.error != null && cams.cameras.isEmpty() -> "Radares: sin conexión (${cams.error})"
                         else -> "${cams.cameras.size} radares fijos en 40 km · OpenStreetMap"

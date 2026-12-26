@@ -21,6 +21,8 @@ object CanBoxFrames {
     const val TYPE_DYNAMIC = 0x16
     const val TYPE_TRAVEL = 0x27
     const val TYPE_VERSION = 0x30
+    /** El dedo en la pantalla: `01 00 FF xL xH yL yH` mientras toca (cada 20 ms) y `00` al soltar. No es del coche. */
+    const val TYPE_TOUCH = 0x50
     private const val CMD_QUERY = 0x90
 
     data class Frame(val type: Int, val data: ByteArray) {

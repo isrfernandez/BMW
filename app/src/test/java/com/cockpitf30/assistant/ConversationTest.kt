@@ -140,11 +140,11 @@ class ConversationTest {
         c.ask(Pending.Name, 2_000)
         assertEquals(Command.SetName("Ana Maria"), c.say("ana maria", 3_000))
         c.ask(Pending.Name, 4_000)
-        assertEquals(Command.Guest, c.say("no", 5_000))
-        // Crear perfil: con «no», modo invitado.
-        c.ask(Pending.Confirm(Command.SetName("Pepe", confirmed = true), no = Command.Guest), 6_000)
-        assertEquals(Command.Guest, c.say("no", 7_000))
-        c.ask(Pending.Confirm(Command.SetName("Pepe", confirmed = true), no = Command.Guest), 8_000)
+        assertEquals(Command.No, c.say("no", 5_000))
+        // Crear perfil: con «no», no se hace nada.
+        c.ask(Pending.Confirm(Command.SetName("Pepe", confirmed = true), no = Command.No), 6_000)
+        assertEquals(Command.No, c.say("no", 7_000))
+        c.ask(Pending.Confirm(Command.SetName("Pepe", confirmed = true), no = Command.No), 8_000)
         assertEquals(Command.SetName("Pepe", confirmed = true), c.say("sí", 9_000))
         assertNull(VoiceCommands.bareName("pon la radio"))
     }

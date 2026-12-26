@@ -35,6 +35,10 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
             minutes = options[it]; settings.copilotMinutes = minutes
         }
         ActionRow("Probar el copiloto", null, "Probar") { VoiceAssistant.copilotNow(ctx) }
+        ActionRow("Juego de preguntas", "Di «vamos a jugar»: más de 600 preguntas, por turnos y con marcador, de viva voz. El acompañante también puede tocar la respuesta.", "Jugar") { VoiceAssistant.quizStart(ctx) }
+        var company by remember { mutableStateOf(VoiceAssistant.passengersText(ctx)) }
+        if (company == null) Hint("¿Viene alguien? Dile «mi acompañante es Marta»: le saluda y reparte los turnos entre los dos. Solo para este viaje.")
+        else ActionRow("Acompañante: $company", "Se olvida solo al terminar el viaje, o di «ya voy solo».", "Se baja") { VoiceAssistant.clearPassengers(ctx); company = null }
     }
     SettingGroup("Al arrancar y al parar") {
         var sound by remember { mutableStateOf(settings.startSound) }
@@ -93,6 +97,35 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
                 !com.cockpitf30.nav.ParkingSpot.validEmail(v) -> "Ese correo no parece válido."
                 else -> { com.cockpitf30.nav.ParkingSpot.setEmail(ctx, v); email = v.trim(); editing = false; null }
             }
+        }
+    }
+    SettingGroup("Sonido deportivo") {
+        val es = com.cockpitf30.drive.EngineSound
+        var style by remember { mutableStateOf(settings.engineSound) }
+        ChoiceRow(
+            "Sonido del motor",
+            "Por los altavoces, sincronizado con las revoluciones, como el sonido activo de los deportivos: suena al acelerar y queda de fondo al ir constante. Eléctrico: un silbido que sube con la velocidad, solo al acelerar de bajas a medias vueltas. Leyenda: música de banda sonora que cambia de acorde con la velocidad y brilla al acelerar. Parado al ralentí, nada; la música sigue sonando.",
+            com.cockpitf30.drive.EngineSound.Style.entries.map { it.label }, style,
+        ) { style = it; settings.engineSound = it; es.reload() }
+        var level by remember { mutableStateOf(settings.engineSoundLevel) }
+        StepperRow("Intensidad", "Respecto al volumen de la radio.", "$level %",
+            onMinus = { level = (level - 10).coerceAtLeast(10); settings.engineSoundLevel = level; es.reload() },
+            onPlus = { level = (level + 10).coerceAtMost(100); settings.engineSoundLevel = level; es.reload() })
+        var pops by remember { mutableStateOf(settings.engineSoundPops) }
+        ToggleRow("Petardeo al soltar gas", "Algún petardeo del escape al cortar gas desde arriba.", pops, enabled = style != 0) {
+            pops = it; settings.engineSoundPops = it; es.reload()
+        }
+        ActionRow("Probar el sonido", "Dos acelerones de 7 s, aunque el coche esté parado.", "Probar") {
+            if (style == 0) { style = 1; settings.engineSound = 1 }
+            es.test()
+        }
+        var query by remember { mutableStateOf(settings.canQueryMs) }
+        val queries = listOf(100, 70, 50, 30)
+        // Se refresca al volver a la pantalla: basta para ver si la caja aguanta.
+        val measured = if (es.gapAvgMs > 0) "Llegan cada ${es.gapAvgMs} ms de media (la más lenta, ${es.gapMaxMs} ms)." else "Aún no han llegado rpm de la caja CAN."
+        ChoiceRow("Leer revoluciones cada", "Más rápido, mejor sincronía (y aguja más fluida) si la caja aguanta. $measured",
+            queries.map { "$it ms" }, queries.indexOf(query).coerceAtLeast(0)) {
+            query = queries[it]; settings.canQueryMs = query
         }
     }
     SettingGroup("Cuadro") {

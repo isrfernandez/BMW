@@ -55,9 +55,14 @@ internal fun DisplaySettings() {
         ) { DriveModes.setHomeLayout(ctx, HomeLayout.entries[it]) }
         ChoiceRow(
             "Estilo visual",
-            "Athoox: tarjetas de metal y cristal. iDrive Lux: obsidiana, cristal y oro, con el logo de cristal y tarjetas con borde de color.",
+            "Athoox: tarjetas de metal y cristal. iDrive: obsidiana, cristal y oro, y tarjetas con borde de color. El vídeo se elige debajo.",
             UiStyle.entries.map { it.label }, DriveModes.uiStyle.ordinal,
         ) { DriveModes.setUiStyle(ctx, UiStyle.entries[it]) }
+        ChoiceRow(
+            "Vídeo",
+            "La intro, el fondo de la vista Athoox y el logo del botón Home. Vale cualquiera con los dos estilos. La intro se ve al arrancar o con «Ver la intro».",
+            com.cockpitf30.ui.theme.VideoScene.entries.map { it.label }, DriveModes.videoScene.ordinal,
+        ) { DriveModes.setVideoScene(ctx, com.cockpitf30.ui.theme.VideoScene.entries[it]) }
         ChoiceRow(
             "Modo diurno",
             "Fondos claros y letra oscura para leer a pleno sol. Automático: de día sí, al oscurecer pasa a Night. También por voz («modo diurno»).",
@@ -122,8 +127,8 @@ private fun PanelSettings() {
             onMinus = { P.setLook(ctx, saturation = look.saturation - 10) }, onPlus = { P.setLook(ctx, saturation = look.saturation + 10) })
         if (!look.neutral) ActionRow("Contraste y color", "Vuelve a como se diseñó.", "Restaurar") { P.setLook(ctx, 100, 100) }
         var lightVideo by remember { mutableStateOf(AppSettings(ctx).athooxVideoLight) }
-        ToggleRow("Vídeo de Athoox ligero", "Para la radio: el vídeo va directo a la pantalla, como la presentación, sin filtros ni recortes. Al hablar solo salen los rayos (sin destello del cristal) y al deslizar de página aparece al pararse.", lightVideo) {
-            lightVideo = it; AppSettings(ctx).athooxVideoLight = it; com.cockpitf30.ui.components.AthooxVideoMode.light.value = it
+        ToggleRow("Vídeo de Athoox fluido", "Recomendado en la radio: el vídeo va directo a la pantalla, a 60 fotogramas por segundo. Al hablar solo salen los rayos (sin destello del cristal) y al deslizar de página aparece al pararse. Con el contraste o el color cambiados no se aplica.", lightVideo) {
+            lightVideo = it; AppSettings(ctx).athooxVideoLight = it; AppSettings(ctx).video60Bad = false; com.cockpitf30.ui.components.AthooxVideoMode.bad60.value = false; com.cockpitf30.ui.components.AthooxVideoMode.light.value = it
         }
         Hint("La nitidez y el contraste del propio panel los fija la radio al encender (configuración de fábrica) y ninguna app los puede cambiar.")
         message?.let { Hint(it) }

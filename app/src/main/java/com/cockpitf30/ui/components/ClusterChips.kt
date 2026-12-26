@@ -64,6 +64,8 @@ import kotlin.math.sin
 internal fun TabValue(
     value: String, caption: String, modifier: Modifier = Modifier, alignEnd: Boolean, glow: Color, intensity: Float,
     shift: com.cockpitf30.vehicle.Shift? = null,
+    /** Fondo claro debajo (el mapa, de día): cifras oscuras y sin halo. */
+    onLight: Boolean = false,
     below: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
@@ -73,18 +75,21 @@ internal fun TabValue(
         // Cifra sobre la imagen: sombra oscura para que se lea y, encima, halo del color de su barra.
         Box(Modifier.padding(horizontal = 20.dp)) {
             val big = numeric(80, FontWeight.Bold)
+            if (onLight) Text(value, style = big.copy(shadow = Shadow(Color.White, Offset.Zero, 14f)), color = Cockpit.Text, maxLines = 1)
+            else {
             Text(value, style = big.copy(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 3f), 18f)), color = Cockpit.OnDark, maxLines = 1)
             Text(
                 value,
                 style = big.copy(shadow = Shadow(glow.copy(alpha = 0.55f + 0.4f * intensity), Offset.Zero, 26f + 20f * intensity)),
                 color = Cockpit.OnDark, maxLines = 1,
             )
+            }
         }
         }
         Text(
             caption,
             style = numeric(20, FontWeight.Medium),
-            color = glow,
+            color = if (onLight) Cockpit.TextDim else glow,
             modifier = Modifier.padding(horizontal = 24.dp),
         )
         // Lo de debajo no ocupa sitio: si no, al aparecer subiría la cifra de la velocidad.
@@ -103,7 +108,8 @@ internal fun TabValue(
  * para no recomponer el cuadro entero cada segundo.
  */
 @Composable
-internal fun RoadNote() {
+internal fun RoadNote(onLight: Boolean = false) {
+    val color = if (onLight) Cockpit.TextDim else RoadNoteColor
     val drive by com.cockpitf30.drive.DriveCoach.state.collectAsStateWithLifecycle()
     val label = drive.road?.label
     var last by remember { mutableStateOf("") }
@@ -122,10 +128,10 @@ internal fun RoadNote() {
                     else { moveTo(0f, 0f); lineTo(size.width, size.height); lineTo(0f, size.height) }
                     close()
                 }
-                drawPath(path, RoadNoteColor.copy(alpha = 0.85f))
+                drawPath(path, color.copy(alpha = 0.85f))
             }
             Spacer(Modifier.width(8.dp))
-            Text(last, style = numeric(18, FontWeight.Medium).copy(letterSpacing = 0.5.sp), color = RoadNoteColor, maxLines = 1)
+            Text(last, style = numeric(18, FontWeight.Medium).copy(letterSpacing = 0.5.sp), color = color, maxLines = 1)
         }
     }
 }

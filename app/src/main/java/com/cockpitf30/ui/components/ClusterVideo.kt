@@ -89,8 +89,10 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     // filtro ninguno; solo al hablar se aplica el destello.
     val videoBg = if (light) VIDEO_DAY_BG else VIDEO_NIGHT_BG
     // 1.0.84: en el estilo iDrive Lux, el vídeo del poliedro de Israel (oscuro, de día y de noche).
-    val lux = com.cockpitf30.ui.theme.DriveModes.idriveStyle
-    val lightVideo = light && !lux
+    val lux = DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: el emblema rubí de Israel (oscuro, de día y de noche).
+    val advanced = DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED
+    val lightVideo = light && !lux && !advanced
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // «Vídeo de Athoox ligero» (Ajustes › Pantalla): directo a la pantalla, como la presentación.
     val lightSetting = AthooxVideoMode.light.value ?: remember { com.cockpitf30.system.AppSettings(ctx).athooxVideoLight }.also { AthooxVideoMode.light.value = it }
@@ -98,6 +100,11 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     // SurfaceView no se ve a través de ella: entonces el vídeo va en TextureView, como sin «ligero».
     val look by com.cockpitf30.system.PanelTuning.look.collectAsState()
     val surface = lightSetting && look.neutral
+    // Directo a la pantalla, a 60 fps y 960×240 (1.0.113): la mitad de píxeles por segundo que el antiguo
+    // 1920×480 a 30, que es lo que la radio mueve con holgura. Si aun así pierde fotogramas, se pasa solo al de
+    // reserva, que es también el de la tablet: 1280×320 a 30 (igual de ligero).
+    val bad60 = AthooxVideoMode.bad60.value ?: remember { com.cockpitf30.system.AppSettings(ctx).video60Bad }.also { AthooxVideoMode.bad60.value = it }
+    val fast = surface && !bad60
     LaunchedEffect(visible, resumed, lightVideo, surface) {
         val tv = texture[0]
         val base: android.graphics.Paint? = null
@@ -190,11 +197,12 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
         Box(
             Modifier.offset(left, top).size(panelW, panelH)
                 .graphicsLayer { translationX = (-1f - page()) * panelW.toPx() }
-                .background(if (lux) VIDEO_LUX_BG else videoBg),
+                .background(when { lux -> VIDEO_LUX_BG; advanced -> VIDEO_ADV_BG; else -> videoBg }),
         ) {
-            androidx.compose.runtime.key(surface, lightVideo, lux) { LoopVideo(
-                when { lux -> R.raw.athoox_core_lux; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
-                modifier = Modifier.fillMaxSize(), focus = if (lux) LUX_CORE_FOCUS else CORE_FOCUS,
+            androidx.compose.runtime.key(surface, lightVideo, lux, advanced, fast) { LoopVideo(
+                if (fast) when { lux -> R.raw.athoox_core60_lux; advanced -> R.raw.athoox_core60_adv; light -> R.raw.athoox_core60_day; else -> R.raw.athoox_core60_night }
+                else when { lux -> R.raw.athoox_core_lux; advanced -> R.raw.athoox_core_adv; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
+                modifier = Modifier.fillMaxSize(), focus = when { lux -> LUX_CORE_FOCUS; advanced -> ADV_CORE_FOCUS; else -> CORE_FOCUS },
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
                 onView = { texture[0] = it; it.isOpaque = true },
                 surface = surface,
@@ -225,7 +233,11 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
  * el dibujo (al hablar).
  */
 /** «Vídeo de Athoox ligero» elegido en Ajustes (null = aún sin leer de las preferencias). */
-object AthooxVideoMode { val light = androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+object AthooxVideoMode {
+    val light = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+    /** 60 fps descartado en este aparato (null = aún sin leer). */
+    val bad60 = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+}
 
 /** Fondos con los que se han horneado los vídeos de la vista Athoox (athoox_core_night/day). */
 /** Fundido de entrada del vídeo ligero al pararse la página. */
@@ -240,6 +252,13 @@ private val VIDEO_DAY_BG = Color(0xFFE9EDF2)
  */
 private val VIDEO_LUX_BG = Color(0xFF0A111A)
 private val LUX_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.514f)
+/**
+ * athoox_core_adv.mp4 (1.0.101, Athoox «Avanzado»): «ATHOOX_Rubi_5s» de Israel (1920×720, 60 fps, ya
+ * enlaza sin salto) a 30 fps, reducido a 1280×480 y centrado en una franja de 1920×480 en negro (su
+ * fondo). H.264 Main 3.1, sin B, ~2 Mb/s. El foco es el centro del emblema (sin el reflejo).
+ */
+private val VIDEO_ADV_BG = Color(0xFF000000)
+private val ADV_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.38f)
 
 /** Sube el negro del vídeo a [bg] sin tocar el blanco: c' = c·(1 − bg) + bg. */
 internal fun liftMatrix(bg: Color): android.graphics.ColorMatrix {

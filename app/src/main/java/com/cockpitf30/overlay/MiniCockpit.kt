@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -144,6 +147,7 @@ object MiniCockpit {
             // Por debajo de la barra superior de la radio (antes quedaba encima y costaba moverlo).
             this.y = if (y >= topMin()) y else defaultY()
         }
+        wantedX = p.x
         val o = OverlayOwner()
         val v = ComposeView(app).apply {
             setViewTreeLifecycleOwner(o)
@@ -154,7 +158,7 @@ object MiniCockpit {
                     MiniCockpitBar(
                         onDrag = { dx, dy -> moveBy(dx, dy) },
                         onDragEnd = { savePosition() },
-                        onSize = { size -> if (x < 0) centerOnce(size) },
+                        onSize = { size -> if (x < 0) centerOnce(size); fit(size) },
                     )
                 }
             }
@@ -175,6 +179,24 @@ object MiniCockpit {
         params = null
     }
 
+    /**
+     * 1.0.112: la ventana mide lo que mide la barra. Con WRAP_CONTENT, Android le pone un tope de ancho propio de
+     * los diálogos: al pasar a 110 km/h la barra crecía, no cabía y se comía el micrófono y el botón de volver.
+     * Además, si al crecer se sale por la derecha, se aparta; y vuelve a su sitio cuando cabe.
+     */
+    private fun fit(size: IntSize) {
+        val p = params ?: return
+        if (size.width <= 0) return
+        val w = app.resources.displayMetrics.widthPixels
+        val x = wantedX.coerceIn(0, (w - size.width).coerceAtLeast(0))
+        if (p.width == size.width && p.x == x) return
+        p.width = size.width
+        p.x = x
+        update()
+    }
+    /** Dónde lo ha dejado el conductor. */
+    private var wantedX = 0
+
     private var centered = false
 
     /** La primera vez (sin posición guardada) se centra arriba. */
@@ -184,6 +206,7 @@ object MiniCockpit {
         val p = params ?: return
         val w = app.resources.displayMetrics.widthPixels
         p.x = ((w - size.width) / 2).coerceAtLeast(0)
+        wantedX = p.x
         update()
     }
 
@@ -198,6 +221,7 @@ object MiniCockpit {
         val m = app.resources.displayMetrics
         val v = view ?: return
         p.x = (p.x + dx.toInt()).coerceIn(0, (m.widthPixels - v.width).coerceAtLeast(0))
+        wantedX = p.x
         p.y = (p.y + dy.toInt()).coerceIn(topMin(), (m.heightPixels - v.height).coerceAtLeast(topMin()))
         update()
     }
@@ -265,6 +289,8 @@ internal fun MiniCockpitBar(
 
     Column(
         Modifier
+            // Su ancho de verdad, aunque la ventana aún sea más estrecha (ver MiniCockpit.fit).
+            .wrapContentWidth(Alignment.Start, unbounded = true)
             .onSizeChanged(onSize)
             .pointerInput(Unit) {
                 detectDragGestures(onDragEnd = onDragEnd) { change, drag ->
@@ -287,7 +313,8 @@ internal fun MiniCockpitBar(
                 },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(car.speedKmh?.toString() ?: "--", style = numeric(48, FontWeight.SemiBold), color = Cockpit.Text)
+                // Siempre el sitio de tres cifras: así la barra no cambia de ancho al pasar de 99.
+                Fixed(car.speedKmh?.toString() ?: "--", "888", numeric(48, FontWeight.SemiBold))
                 Spacer(Modifier.width(6.dp))
                 Text("km/h", style = numeric(16, FontWeight.Medium), color = Cockpit.TextDim, modifier = Modifier.padding(top = 14.dp))
             }
@@ -330,7 +357,7 @@ internal fun MiniCockpitBar(
 }
 
 /** Lo que se enseña bajo la barra: lo que oye mientras escucha y la respuesta unos segundos. */
-private fun bubbleText(s: AssistantState, now: Long): String? = when (s.phase) {
+private fun bubbleText(s: AssistantState, now: Long): String? = if (s.thinking && s.phase != AssistantPhase.ANSWERING && s.phase != AssistantPhase.LISTENING) "Pensando…" else when (s.phase) {
     AssistantPhase.LISTENING -> s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else "Te escucho…"
     AssistantPhase.ANSWERING -> s.reply
     else -> s.reply?.takeIf { s.speaking || now - s.replyAt < REPLY_MS || now < s.replyUntil }
@@ -386,11 +413,20 @@ private fun RpmBar(rpm: Int?) {
     }
 }
 
+/** [value] alineado a la derecha en el hueco que ocupa [widest] (o el suyo, si es más largo). */
+@Composable
+private fun Fixed(value: String, widest: String, style: androidx.compose.ui.text.TextStyle) {
+    Box(contentAlignment = Alignment.CenterEnd) {
+        Text(widest, Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { }, style = style, maxLines = 1, softWrap = false)
+        Text(value, style = style, color = Cockpit.Text, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 private fun Stat(value: String, unit: String, caption: String) {
     Column {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = numeric(26, FontWeight.SemiBold), color = Cockpit.Text)
+            Fixed(value, "888", numeric(26, FontWeight.SemiBold))
             Spacer(Modifier.width(4.dp))
             Text(unit, style = numeric(14, FontWeight.Medium), color = Cockpit.TextDim)
         }

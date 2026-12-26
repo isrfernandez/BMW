@@ -63,7 +63,7 @@ internal fun AssistantSettings() {
             )
         }
         var over by remember { mutableStateOf(settings.assistantVoiceOver) }
-        ToggleRow("Callarse si le hablas encima (experimental)", "Desactivado, se corta con «Hola Athoox», «para» o «cancela», tocando la tarjeta o con el botón de voz del volante. Activado, también al oír tu voz por encima de la suya, pero con los altavoces del coche puede cortarse sola.", over, enabled = on) {
+        ToggleRow("Escucharte si le hablas encima (experimental)", "Siempre se corta con «Hola Athoox», «para», «cancela», «espera», «vale, vale» o «déjalo», tocando la tarjeta o con el botón de voz del volante. Activado, si oye algo encima baja la voz un momento: si entiende palabras tuyas se calla y te escucha; si era su eco o la radio, sigue. Con la voz TARS o la de la nube.", over, enabled = on) {
             over = it; settings.assistantVoiceOver = it; VoiceAssistant.restartListening(ctx)
         }
         var follow by remember { mutableStateOf(settings.assistantFollowUp) }
