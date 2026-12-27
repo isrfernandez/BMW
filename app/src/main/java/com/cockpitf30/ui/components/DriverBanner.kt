@@ -26,7 +26,7 @@ import com.cockpitf30.system.Profiles
 import com.cockpitf30.ui.theme.Cockpit
 import kotlinx.coroutines.delay
 
-/** Al arrancar: quién conduce y cómo lo ha sabido, y un botón por cada otro conductor (un toque y listo). */
+/** Al arrancar: quién conduce, y un botón por cada otro conductor (un toque y listo). */
 @Composable
 fun DriverBanner(modifier: Modifier = Modifier) {
     val g by DriverId.greeting.collectAsStateWithLifecycle()
@@ -40,7 +40,7 @@ fun DriverBanner(modifier: Modifier = Modifier) {
         ) {
             Column {
                 Text("Conduce ${s.name}" + if (s.capi) " · Zeus" else "", style = MaterialTheme.typography.titleMedium, color = Cockpit.Text)
-                Text(when (s.how) { DriverId.How.LAST -> "Última persona al volante"; DriverId.How.SAID -> "Sus ajustes, cargados"; else -> "Reconocido ${s.how.text}" }, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
+                Text(s.how.text, style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
             }
             val others = remember(s) { Profiles.list(ctx).filter { it.id != s.profileId && it.name.isNotBlank() } }
             // Con más de tres no caben: a la lista de Ajustes › Usuarios.

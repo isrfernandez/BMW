@@ -176,6 +176,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("assistant_voice_over", false)
         set(value) = prefs.edit().putBoolean("assistant_voice_over", value).apply()
 
+    /** 1.0.136: callar el pitido que pone el reconocedor de Google al abrirse (ver GoogleBeep). */
+    var hushGoogleBeep: Boolean
+        get() = prefs.getBoolean("hush_google_beep", true)
+        set(value) = prefs.edit().putBoolean("hush_google_beep", value).apply()
+
     /** Las órdenes (lo que va tras «Hola Athos») con el reconocedor de Google, si la radio lo tiene. */
     var commandsWithGoogle: Boolean
         get() = prefs.getBoolean("commands_with_google", true)

@@ -124,14 +124,13 @@ object Profiles {
         val (all, cur) = ensure(p)
         if (id == cur || all.none { it.id == id } || all.first { it.id == id }.capi) return false
         p.edit().remove(KEY_DATA + id).apply()
-        VoicePrint.forget(ctx, id); DriverId.setWifi(ctx, id, null); CarKey.forget(ctx, id)
+        VoicePrint.forget(ctx, id); DriverId.setWifi(ctx, id, null)
         save(p, all.filter { it.id != id }, cur)
         return true
     }
 
     /**
-     * 1.0.130: quita, una sola vez, el perfil «Invitado» de versiones antiguas (el coche no arranca sin
-     * llave, no hay invitados). Si era el que estaba puesto, vuelve antes al de Zeus con sus ajustes.
+     * 1.0.130: quita, una sola vez, el perfil «Invitado» de versiones antiguas (no hay invitados). Si era el que estaba puesto, vuelve antes al de Zeus con sus ajustes.
      */
     fun dropGuest(ctx: Context) {
         val p = prefs(ctx)

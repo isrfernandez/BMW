@@ -117,6 +117,12 @@ data class AssistantState(
     val thinking: Boolean = false,
     /** 1.0.119: dónde empieza la frase que está diciendo, para que el subtítulo la siga y no se corte. */
     val readFrom: Int = 0,
+    /** 1.0.136: dónde acaba lo que suena, desde cuándo y lo que dura: el subtítulo sube a su ritmo. */
+    val readTo: Int = 0,
+    val readAt: Long = 0,
+    val readMs: Long = 0,
+    /** Google aún está abriendo el micrófono: lo que se diga ahora se pierde. */
+    val opening: Boolean = false,
 )
 
 /**
@@ -925,19 +931,6 @@ object VoiceAssistant {
         if (audioJob?.isActive == true && _state.value.phase != AssistantPhase.ANSWERING) startAudio(quiet = true)
     }
 
-    /** Reconocido al arrancar (móvil o voz): pasa a su perfil si hace falta y lo dice. */
-    fun identified(context: Context, p: com.cockpitf30.system.Profile, how: com.cockpitf30.system.DriverId.How) {
-        app = context.applicationContext
-        val cur = com.cockpitf30.system.Profiles.current(app)
-        if (p.id != cur.id && p.name.isNotBlank()) {
-            saveRecent()
-            com.cockpitf30.system.Profiles.switchTo(app, p.name)
-            loadProfileState()
-        }
-        com.cockpitf30.system.DriverId.greeting.value = com.cockpitf30.system.DriverId.Greeting(p.id, p.name, p.capi, how)
-        if (p.id != cur.id) announceIfFree(welcome(p.name, "Te he reconocido ${how.text}."))
-    }
-
     /** Aviso de arranque: «Soy Luis». El perfil de Zeus sigue pidiendo su PIN si lo tiene. */
     fun pickDriver(context: Context, p: com.cockpitf30.system.Profile) {
         if (p.capi && com.cockpitf30.system.Profiles.hasPin(context)) {
@@ -1076,7 +1069,7 @@ object VoiceAssistant {
         listenUntil = 0
         heardBeganAt = 0L
         googleAskedAt = System.currentTimeMillis()
-        _state.update { it.copy(phase = AssistantPhase.LISTENING, heard = null, reply = if (followUp) it.reply else null, engine = "Google", followUp = followUp, paused = false) }
+        _state.update { it.copy(phase = AssistantPhase.LISTENING, heard = null, reply = if (followUp) it.reply else null, engine = "Google", followUp = followUp, paused = false, opening = true) }
         val vosk = audioJob
         audioJob = null
         stopGoogle()
@@ -1151,6 +1144,7 @@ object VoiceAssistant {
         val session = ++googleSession
         var started = false
         var ready = false
+        var cueAfter = 0L
         // 1.0.102: para Diagnóstico, cuánto sonido le llega a Google y si llegó a darnos algo.
         var peakDb = -99f
         var partials = 0
@@ -1213,7 +1207,14 @@ object VoiceAssistant {
             ready = true
             readyAt = System.currentTimeMillis()
             logState("Google listo en ${readyAt - googleAskedAt} ms" + if (attempt > 0) " (intento ${attempt + 1})" else "")
-            if (cueOnReady) { if (followUp) cue() else beep() }
+            // Nuestro aviso, cuando ha pasado el pitido de Google (si hay que callarlo por el multimedia).
+            scope.launch {
+                if (cueAfter > 0) delay(cueAfter)
+                if (!live()) return@launch
+                GoogleBeep.voiceBack(app)
+                if (cueOnReady && !started) { if (followUp) cue() else beep() }
+                _state.update { it.copy(opening = false) }
+            }
             // Si a Google no le llega ni el ruido de fondo, se mira quién tiene el micrófono; si Android lo
             // ha silenciado, reconocedor nuevo en el acto (con su pitido: lo dicho hasta ahora se ha perdido).
             scope.launch {
@@ -1238,7 +1239,7 @@ object VoiceAssistant {
                 if (kotlin.math.abs(l - _state.value.level) >= 0.04f) _state.update { it.copy(level = l) }
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { if (live()) GoogleBeep.closing(app, scope) }
             override fun onError(error: Int) {
                 if (!live()) return
                 val now = System.currentTimeMillis()
@@ -1280,7 +1281,7 @@ object VoiceAssistant {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        GoogleBeep.hush(app)
+        cueAfter = GoogleBeep.hush(app, scope)
         runCatching {
             r.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -1626,7 +1627,6 @@ object VoiceAssistant {
      * Ya no se hace por voz: «soy …» creaba usuarios con cualquier palabra mal entendida.
      */
     private fun switchUser(name: String): String {
-        com.cockpitf30.system.DriverId.answered = true
         saveRecent()
         val r = com.cockpitf30.system.Profiles.switchTo(app, name)
         val now = com.cockpitf30.system.Profiles.current(app)
@@ -2317,7 +2317,8 @@ object VoiceAssistant {
                 else -> {
                     savePassengers(Passengers.set(passengerSession(), c.names, now, keep = c.add))
                     passengerTurn = false
-                    Passengers.hello(fresh, Personality.userName, humor())
+                    // Quien no conoce a Athoox no sabe cuándo puede contestarle.
+                    Passengers.hello(fresh, Personality.userName, humor()) + Passengers.howToTalk(fresh, settings().assistantFollowUp)
                 }
             }
         }
@@ -3568,11 +3569,12 @@ object VoiceAssistant {
         listenUntil = 0
         followUp = false
         if (google != null) { stopGoogle(); backToVosk() }
+        GoogleBeep.voiceBack(app)
         lastSaid = text
         listenAfterReply = listenAfter
         spokenPos = 0
         replyId = REPLY_ID + (++replySeq)
-        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false, readFrom = 0) }
+        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false, readFrom = 0, readTo = 0) }
         SpeechPulse.speaking(true)
         unmuteJob?.cancel()
         stopSpeaking(newSpeech = true)
@@ -3748,8 +3750,12 @@ object VoiceAssistant {
                 if (cloudReply == rid) voiceWatch.goodSpoken()
                 // Mientras suena este trozo, todo él cuenta como «ya dicho» (para no tomar su eco por una orden).
                 spokenPos = speechOffsets.getOrNull(i + 1) ?: (_state.value.reply?.length ?: 0)
-                speechOffsets.getOrNull(i)?.let { off -> if (replyId == rid) _state.update { it.copy(readFrom = off) } }
                 val tr = track
+                if (replyId == rid) {
+                    // Aún suena lo que queda en la pista del trozo anterior: este empieza después.
+                    val queued = runCatching { written - (tr.playbackHeadPosition.toLong() and 0xffffffffL) }.getOrDefault(0L).coerceAtLeast(0L)
+                    readChunk(i, System.currentTimeMillis() + queued * 1000 / rate, pcm.samples.size * 1000L / rate)
+                }
                 val out = gained(pcm.samples)
                 // Lo que va a sonar, antes de escribirlo (write espera a que haya hueco en la pista).
                 echoRef.ref(out, out.size, rate, System.currentTimeMillis())
@@ -3988,7 +3994,16 @@ object VoiceAssistant {
     /** El subtítulo pasa a la frase [offset] (solo si es de la respuesta en curso). */
     private fun showFrom(utteranceId: String?, offset: Int) {
         if (utteranceId?.startsWith(replyId + "#") != true) return
-        _state.update { if (it.readFrom == offset) it else it.copy(readFrom = offset) }
+        readChunk(speechOffsets.indexOf(offset), System.currentTimeMillis(), 0)
+    }
+
+    /** Empieza a sonar el trozo [i]; [ms] = 0 si no se sabe cuánto dura (se calcula por letras). */
+    private fun readChunk(i: Int, at: Long, ms: Long) {
+        val from = speechOffsets.getOrNull(i) ?: return
+        _state.update {
+            val to = speechOffsets.getOrNull(i + 1) ?: it.reply.orEmpty().length
+            it.copy(readFrom = from, readTo = to, readAt = at, readMs = if (ms > 0) ms else (to - from) * 6_500L / settings().assistantSpeechRate.coerceAtLeast(50))
+        }
     }
 
     private fun remainingText(reply: String, pos: Int): String? {

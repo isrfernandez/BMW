@@ -141,24 +141,6 @@ fun DiagnosticsScreen() {
                 }
             }
             item {
-                DiagCard("Botón Sport / Comfort / Eco Pro") {
-                    Info("Para saber si el coche le cuenta a la radio el modo de conducción. Con el motor en marcha y parado: pulsa aquí el modo " +
-                        "que vas a poner, luego el botón del coche, y deja 5 segundos antes del siguiente. Al acabar, guarda el informe.", Cockpit.TextDim)
-                    ChipRow(listOf("Voy a pulsar Sport", "Voy a pulsar Comfort", "Voy a pulsar Eco Pro"), -1) {
-                        val what = "voy a pulsar " + listOf("SPORT", "COMFORT", "ECO PRO")[it]
-                        com.cockpitf30.vehicle.source.CanBoxData.mark(what)
-                        com.cockpitf30.vehicle.source.RadioCarData.note("──── $what")
-                    }
-                    now.let {
-                        val can = com.cockpitf30.vehicle.source.CanBoxData.changes().take(8)
-                        Info("Caja del coche (lo más nuevo arriba):", Cockpit.TextDim)
-                        if (can.isEmpty()) Info("sin cambios todavía", Cockpit.TextDim) else can.forEach { l -> Mono(l) }
-                        Info("Datos de la radio:", Cockpit.TextDim)
-                        radioChanges.take(6).forEach { l -> Mono(l) }
-                    }
-                }
-            }
-            item {
                 DiagCard("Estado") {
                     Info("Versión instalada: ${installedVersion(context)}", Cockpit.BlueLight)
                     Info("Fuente: ${status.sourceName} · ${if (status.connected) "conectada" else "desconectada"}")
@@ -166,16 +148,6 @@ fun DiagnosticsScreen() {
                     ChipRow(listOf("Compartir informe", "Guardar informe en Descargas"), -1) {
                         if (it == 0) shareReport(context, report()) else saveReport(context, report())
                     }
-                }
-            }
-            item {
-                DiagCard("Quién conduce (llave)") {
-                    Info("Tramas de ajustes de este arranque: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()}")
-                    Info("Conductor por la llave: ${com.cockpitf30.system.DriverId.keyMatch ?: "aún sin mirar"}")
-                    Info("Bytes que distinguen las llaves guardadas: ${com.cockpitf30.system.CarKey.distinguishing(context)}")
-                    Info("La caja no da el número de llave. Arranca con cada llave, con su conductor puesto, y mira si cambia algo en las tramas 43 a 47 (la 12 son litros, cinturones y freno de mano: cambia siempre):")
-                    com.cockpitf30.system.DriverId.starts(context).ifEmpty { listOf("Aún ninguna: se guarda 20 s después de arrancar, si llegan tramas de la caja.") }
-                        .forEach { Info(it) }
                 }
             }
             item {
@@ -440,14 +412,11 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     va.lastSpeechEnd?.let { appendLine("Última frase dicha: $it") }
     va.lastCut?.let { appendLine("Último corte: $it") }
     va.lastFailure?.let { appendLine("Último fallo: $it") }
+    appendLine("Pitido de Google: ${com.cockpitf30.assistant.GoogleBeep.report(context)}")
     va.stateLog.value.forEach { appendLine(it) }
     appendLine()
     appendLine("== Fluidez")
     com.cockpitf30.system.FrameStats.summary().forEach { appendLine(it) }
-    appendLine()
-    appendLine("== Llave")
-    appendLine("Tramas: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()} · se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "?"} · distinguen: ${com.cockpitf30.system.CarKey.distinguishing(context)}")
-    com.cockpitf30.system.DriverId.starts(context).forEach { appendLine(it) }
     appendLine()
     appendLine("== Datos del coche (radio)")
     appendLine(vehicleSummary(vehicle))

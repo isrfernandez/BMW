@@ -60,6 +60,7 @@ import com.cockpitf30.assistant.AssistantPhase
 import com.cockpitf30.assistant.Quiz
 import com.cockpitf30.assistant.QuizGame
 import com.cockpitf30.assistant.VoiceAssistant
+import com.cockpitf30.ui.components.micOpening
 import com.cockpitf30.ui.theme.Cockpit
 import com.cockpitf30.vehicle.VehicleRepository
 import kotlin.math.PI
@@ -199,7 +200,7 @@ private fun Status(g: QuizGame) {
     val s by VoiceAssistant.state.collectAsStateWithLifecycle()
     val other = s.phase == AssistantPhase.ANSWERING && s.reply?.contains(g.question) == false
     val (text, color) = when {
-        s.phase == AssistantPhase.LISTENING -> (s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: "Te escucho…") to Cockpit.BlueLight
+        s.phase == AssistantPhase.LISTENING -> (s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: if (s.micOpening) "Un momento…" else "Te escucho…") to Cockpit.BlueLight
         other -> s.reply.orEmpty() to Cockpit.Text
         g.lastText != null -> g.lastText to (if (g.lastOk == true) Good else Bad)
         else -> "Di uno, dos o tres, o la respuesta" to Cockpit.TextDim

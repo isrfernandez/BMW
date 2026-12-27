@@ -87,6 +87,12 @@ internal fun AssistantSettings() {
         ) {
             withGoogle = it == 0; settings.commandsWithGoogle = withGoogle
         }
+        if (withGoogle && hasGoogle) {
+            var hush by remember { mutableStateOf(settings.hushGoogleBeep) }
+            ToggleRow("Callar el pitido de Google", "Al abrir el micrófono, Google pone su propio pitido. Athoox baja el volumen ese instante para que solo se oiga su aviso. Quítalo si notas cortes en la música.", hush, enabled = on) {
+                hush = it; settings.hushGoogleBeep = it
+            }
+        }
         var sens by remember { mutableStateOf(settings.wakeSensitivity) }
         ChoiceRow("Sensibilidad al oír «Hola Athoox»", "Alta lo oye mejor con ruido, pero salta más veces sin querer.", listOf("Baja", "Normal", "Alta"), 2 - sens) {
             sens = 2 - it; settings.wakeSensitivity = sens
@@ -249,7 +255,7 @@ internal fun AssistantSettings() {
             onMinus = { assistant.setHumor(ctx, humor - 5) }, onPlus = { assistant.setHumor(ctx, humor + 5) })
         val levels = listOf(0, 25, 50, 75, 100)
         ChoiceRow("Niveles rápidos", null, levels.map { "$it %" }, levels.indexOf(humor)) { assistant.setHumor(ctx, levels[it]) }
-        // Los conductores (y su llave) están en Ajustes › Usuarios.
+        // Los conductores están en Ajustes › Usuarios.
         var name by remember { mutableStateOf(settings.assistantUserName) }
         ActionRow(
             "Memoria",

@@ -36,12 +36,12 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 - Conexiones: Wi-Fi, Bluetooth de la radio, SIM 4G y GPS.
 
 **Usuarios**
-- Un perfil por cada llave del coche (se reconoce por las tramas CAN). Una llave desconocida abre el diálogo «Llave nueva».
+- Un perfil por conductor. Al arrancar sigue el de la última persona, con un botón para cambiar; también en Ajustes › Usuarios o diciendo «soy Luis». (La caja CAN no distingue las llaves del coche.)
 - El rol de propietario (con PIN) da acceso a Diagnóstico y al modo demo. Cada usuario tiene sus preferencias.
 
 **Ajustes, Diagnóstico y demo**
 - Estilo visual **Athoox** (metal y cristal) o **iDrive Lux**; modos de color Normal / Sport / Night; día y noche automáticos según el sol; brillo, nivel nocturno y contraste de la app; voz; «Aligerar la radio».
-- Diagnóstico: datos del coche y tramas CAN, llave, botón de voz, fluidez (FPS), vídeo, último cierre inesperado, latencias del asistente e informe para compartir.
+- Diagnóstico: datos del coche y tramas CAN, botón de voz, fluidez (FPS), vídeo, último cierre inesperado, latencias del asistente e informe para compartir.
 - Demo: recorrido guiado por Madrid, con grabación de pantalla opcional.
 
 ---
@@ -56,7 +56,7 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 | Coche | BMW F30 diésel, depósito de 57 l, manual de 6 marchas |
 | CAN | Decodificador Raise, leído a través del servicio del fabricante (`android.car.server`) |
 
-**Datos del coche disponibles** (trama → dato): `0x12` contacto, cierre centralizado, freno de mano, litros de combustible, cinturón, gong · `0x16` velocidad y rpm (la app los pide cada 500 ms) · `0x20–0x22` botones del volante · `0x43–0x47` identificación de la llave.
+**Datos del coche disponibles** (trama → dato): `0x12` contacto, cierre centralizado, freno de mano, litros de combustible, cinturón, gong · `0x16` velocidad y rpm (la app los pide cada 500 ms) · `0x20–0x22` botones del volante · `0x43–0x47` ajustes del coche (no cambian con la llave). El modo de conducción (Sport / Comfort / Eco Pro) no llega a la radio.
 
 **No disponibles** con este decodificador: puertas, presión de neumáticos, temperatura de aceite, modo de conducción y consumo instantáneo. El puerto serie necesita root.
 
@@ -127,7 +127,7 @@ nav/              ruta y GPS, radares, avisos, carretera por delante, progreso h
 drive/            análisis de la conducción, sensación de carretera, ritmo, túneles
 radio/            radio por Internet (Media3) y bajada de volumen para la voz
 weather/ fuel/    tiempo (Open-Meteo) y gasolineras (precios del Ministerio)
-system/           ajustes, perfiles y llaves, conectividad, panel, aligerar la radio, registro de fallos
+system/           ajustes, perfiles, conectividad, panel, aligerar la radio, registro de fallos
 overlay/          mini cockpit flotante
 input/            ruleta iDrive y teclas aprendibles
 ui/               MainActivity, tema, pantallas y componentes Compose (cuadro, barra lateral…)

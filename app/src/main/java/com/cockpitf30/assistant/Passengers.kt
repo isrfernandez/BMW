@@ -80,6 +80,14 @@ object Passengers {
         else -> fill(pick(HELLO + HELLO_DRIVER + LinesPlus.PASSENGER_HELLO, random), names.first(), driver)
     }
 
+    /** 1.0.136: a quien sube por primera vez se le dice cuándo le toca hablar; si no, contesta antes de tiempo. */
+    fun howToTalk(names: List<String>, followUp: Boolean): String = when {
+        followUp && names.size > 1 -> " Un truco para hablar conmigo: cuando suene el aviso, os toca."
+        followUp -> " Un truco para hablar conmigo: cuando suene el aviso, te toca."
+        names.size > 1 -> " Para hablar conmigo, decid: hola Athoox, y esperad al aviso."
+        else -> " Para hablar conmigo, di: hola Athoox, y espera al aviso."
+    }
+
     private val BYE = listOf(
         "Hasta la próxima, {p}. Ha sido un placer.",
         "Adiós, {p}. No te olvides nada en el coche.",

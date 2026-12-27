@@ -67,7 +67,6 @@ internal fun UserSettings() {
             }
         }
     }
-    if (current.name.isNotBlank()) KeyOf(ctx, current)
     var pinFor by remember { mutableStateOf<com.cockpitf30.system.Profile?>(null) }
     pinFor?.let { target ->
         PinDialog("PIN de Zeus para usar su perfil", listOf("PIN"), onDismiss = { pinFor = null }) { v ->
@@ -113,34 +112,6 @@ internal fun UserSettings() {
                 Labels("Para borrar este perfil, cambia antes a otro conductor.", null, false, Modifier.fillMaxWidth())
             }
         }
-    }
-}
-
-/** Prueba de si la caja distingue las llaves: solo entonces se reconoce al conductor por ella. */
-@Composable
-private fun KeyOf(ctx: android.content.Context, me: com.cockpitf30.system.Profile) {
-    var has by remember(me.id) { mutableStateOf(com.cockpitf30.system.CarKey.has(ctx, me.id)) }
-    var note by remember { mutableStateOf<String?>(null) }
-    SettingGroup("Prueba de llaves, ${com.cockpitf30.system.Profiles.callName(me)}") {
-        ActionRow(
-            "Llave del coche",
-            note ?: if (has) "Guardada. Falta saber si la caja del coche distingue tus dos llaves: guarda también la otra, arrancando con ella y con su conductor puesto."
-            else "La caja del coche no da el número de llave. Guarda aquí las dos (cada una arrancando con ella y con su conductor puesto) y Athoox te dirá si puede distinguirlas.",
-            if (has) "Volver a guardar" else "Guardar",
-        ) {
-            if (com.cockpitf30.system.CarKey.associate(ctx, me.id)) {
-                has = true
-                val twin = com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)
-                note = if (twin != null) "La caja del coche da lo mismo con esta llave que con la de ${twin.name}: no las distingue. Al arrancar, cambia de conductor con el botón de arriba."
-                else if (com.cockpitf30.system.Profiles.list(ctx).count { com.cockpitf30.system.CarKey.has(ctx, it.id) } < 2) "Guardada la llave de este arranque. Ahora falta la otra para compararlas."
-                else "Guardada, y es distinta de la otra: al arrancar, Athoox probará a reconocerte por ella."
-            }
-            else note = "Aún no llegan los datos de la caja del coche. Espera unos segundos con el contacto puesto y vuelve a pulsar."
-        }
-        if (has) com.cockpitf30.system.CarKey.indistinguishableFrom(ctx, me.id)?.let { twin ->
-            Labels("Tu llave da lo mismo que la de ${twin.name}: la caja no distingue las dos.", null, false, Modifier.fillMaxWidth())
-        }
-        if (has) ActionRow("Quitar la llave", null, "Quitar") { com.cockpitf30.system.CarKey.forget(ctx, me.id); has = false; note = null }
     }
 }
 
