@@ -46,6 +46,8 @@ object Quiz {
     val game = MutableStateFlow<QuizGame?>(null)
     /** La pantalla del juego está delante (entonces la burbuja del asistente sobra). */
     val onScreen = MutableStateFlow(false)
+    /** Despedida al no querer otra partida. */
+    val BYE = listOf("Vale, lo dejamos aquí. Buena partida.", "Entendido. Guardo las preguntas para otro rato.", "Hecho. La revancha queda pendiente.")
     private val ITEMS: List<QuizItem> by lazy { QuizBank.ITEMS + QuizBankMore.ITEMS }
     val size get() = ITEMS.size
     /** Hay una pregunta en el aire. */

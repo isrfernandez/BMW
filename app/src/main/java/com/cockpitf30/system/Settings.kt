@@ -176,10 +176,17 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("assistant_voice_over", false)
         set(value) = prefs.edit().putBoolean("assistant_voice_over", value).apply()
 
-    /** 1.0.136: callar el pitido que pone el reconocedor de Google al abrirse (ver GoogleBeep). */
-    var hushGoogleBeep: Boolean
-        get() = prefs.getBoolean("hush_google_beep", true)
-        set(value) = prefs.edit().putBoolean("hush_google_beep", value).apply()
+    /** 1.0.137: lo que Athoox ha aprendido de este conductor y sus órdenes propias (ver DriverMemory). */
+    var assistantMemory: String?
+        get() = prefs.getString("assistant_memory", null)
+        set(value) = prefs.edit().putString("assistant_memory", value).apply()
+    var assistantShortcuts: String?
+        get() = prefs.getString("assistant_shortcuts", null)
+        set(value) = prefs.edit().putString("assistant_shortcuts", value).apply()
+    /** Aprender también de lo que se dice charlando, no solo de «recuerda que…». */
+    var assistantLearn: Boolean
+        get() = prefs.getBoolean("assistant_learn", true)
+        set(value) = prefs.edit().putBoolean("assistant_learn", value).apply()
 
     /** Las órdenes (lo que va tras «Hola Athos») con el reconocedor de Google, si la radio lo tiene. */
     var commandsWithGoogle: Boolean

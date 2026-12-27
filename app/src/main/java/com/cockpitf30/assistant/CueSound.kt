@@ -10,8 +10,8 @@ import com.cockpitf30.R
  * suave, en la conversación seguida. Sustituyen a los pitidos del sistema (150 ms el primero): lo que avisa va en los primeros
  * 30 ms y el micrófono ya está abierto, así que se puede hablar en el acto. Se generan con tools/avisos.
  *
- * Van precargados en memoria (SoundPool) y al volumen de la voz de Athoox (multimedia): el de notificaciones se
- * baja mientras se escucha, para callar el pitido de Google ([GoogleBeep]).
+ * Solo cuando escucha Vosk (1.0.137): el reconocedor de Google pone su propio pitido, que no se puede quitar, y se
+ * queda ese solo. Van precargados en memoria (SoundPool) y al volumen de la voz de Athoox (multimedia).
  */
 internal object CueSound {
     private var pool: SoundPool? = null
@@ -35,6 +35,22 @@ internal object CueSound {
     @Synchronized fun play(context: Context, soft: Boolean) {
         load(context)
         runCatching { pool?.play(if (soft) turn else listen, 1f, 1f, 1, 0, 1f) }
+    }
+
+    /**
+     * La 1.0.135 y la 1.0.136 bajaban volúmenes para callar el pitido de Google y los guardaban en disco. Si la app se
+     * cerró con alguno bajado, se devuelve una vez.
+     */
+    fun restoreOldVolumes(context: Context) {
+        val p = context.getSharedPreferences("google_beep", Context.MODE_PRIVATE)
+        if (p.all.isEmpty()) return
+        val am = context.getSystemService(android.media.AudioManager::class.java)
+        for ((key, stream) in listOf("volumen" to android.media.AudioManager.STREAM_NOTIFICATION, "volumen_1" to android.media.AudioManager.STREAM_SYSTEM,
+            "volumen_3" to android.media.AudioManager.STREAM_MUSIC)) {
+            val before = p.getInt(key, -1)
+            if (before > 0) runCatching { if (am.getStreamVolume(stream) <= 1) am.setStreamVolume(stream, before, 0) }
+        }
+        p.edit().clear().apply()
     }
 
     @Synchronized fun release() {

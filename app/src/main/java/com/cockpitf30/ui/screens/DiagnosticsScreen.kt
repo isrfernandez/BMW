@@ -370,7 +370,19 @@ private fun buildReport(
         appendLine(gpsText(r, android.os.SystemClock.elapsedRealtime()).third)
         r.fix?.let { appendLine("proveedor ${if (it.fromGps) "gps" else "red"} · precisión ${it.accuracyM} · velocidad ${it.speedKmh}") }
     }
-    appendLine("reintentos ${com.cockpitf30.nav.RouteTracker.retries.value}")
+    appendLine("reintentos ${com.cockpitf30.nav.RouteTracker.retries.value} · última del GPS: " +
+        com.cockpitf30.nav.RouteTracker.lastGpsMs.let { if (it == 0L) "ninguna desde que arrancó" else "hace ${(android.os.SystemClock.elapsedRealtime() - it) / 1000} s" } +
+        " · GPS de la radio ${if (runCatching { context.getSystemService(android.location.LocationManager::class.java).isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) }.getOrDefault(false)) "encendido" else "apagado"}")
+    appendLine()
+    appendLine("== Avisos en ruta")
+    val st = AppSettings(context)
+    com.cockpitf30.nav.SpeedCameras.state.value.let { c ->
+        appendLine("Radares: ${c.cameras.size} cargados · descargados hace ${if (c.updatedAt == 0L) "?" else ((System.currentTimeMillis() - c.updatedAt) / 3_600_000L).toString() + " h"} · a menos de 3 km: ${c.near.size}" + (c.error?.let { " · último error: $it" } ?: ""))
+    }
+    appendLine("Curvas y pendientes: ${com.cockpitf30.nav.RoadAhead.status()}")
+    appendLine("Desactivados: " + com.cockpitf30.nav.AlertCategory.entries.filter { !st.alertOn(it) }.joinToString { it.label }.ifEmpty { "ninguno" } +
+        " · en silencio: ${if (com.cockpitf30.assistant.Silence.active()) "sí" else "no"} · copiloto: ${if (st.copilotEnabled) "cada ${st.copilotMinutes} min" else "apagado"}")
+    com.cockpitf30.nav.AlertLog.recent().forEach { appendLine(it) }
     appendLine()
     appendLine("== Sensores")
     com.cockpitf30.vehicle.telemetry.Telemetry.sensorList(context).forEach { appendLine(it) }
@@ -412,7 +424,6 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     va.lastSpeechEnd?.let { appendLine("Última frase dicha: $it") }
     va.lastCut?.let { appendLine("Último corte: $it") }
     va.lastFailure?.let { appendLine("Último fallo: $it") }
-    appendLine("Pitido de Google: ${com.cockpitf30.assistant.GoogleBeep.report(context)}")
     va.stateLog.value.forEach { appendLine(it) }
     appendLine()
     appendLine("== Fluidez")

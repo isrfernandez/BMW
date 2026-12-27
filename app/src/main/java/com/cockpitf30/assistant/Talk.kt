@@ -26,6 +26,9 @@ internal object Talk {
             "tambien viene|se baja|se bajan|necesito|tengo que)\\b",
     )
 
+    /** ¿[t] (normalizado) empieza como una orden? */
+    fun isOrder(t: String) = ORDER.containsMatchIn(t)
+
     /**
      * Se ha hecho una pregunta de charla y [t] (normalizado) se ha entendido como [c]: ¿es la respuesta? Antes «no»
      * cerraba la conversación, «mi primer coche fue un Clio» abría el iDrive y «me gustaría ir a Japón» ponía la ruta.

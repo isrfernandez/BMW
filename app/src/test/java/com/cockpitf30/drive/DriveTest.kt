@@ -98,8 +98,11 @@ class DriveTest {
         assertNull(c.tick(7_000, 500, 80f, true))
     }
 
-    @Test fun noGpsEverIsSilent() {
+    /** Al salir de un garaje el GPS tarda: callado al principio; si no llega, se dice una sola vez (1.0.137). */
+    @Test fun noGpsEverIsSaidOnce() {
         val c = CoverageWatch()
-        for (s in 0..100) assertNull(c.tick(s * 1000L, null, 50f, true))
+        for (s in 1..90) assertNull(c.tick(s * 1000L, null, 50f, true))
+        val said = (91..600).mapNotNull { c.tick(it * 1000L, null, 50f, true) }
+        assertEquals(listOf(CoverageEvent.NO_GPS), said)
     }
 }

@@ -10,6 +10,8 @@ sealed interface Pending {
     data object Name : Pending
     /** «¿Cómo se llama?» tu acompañante. */
     data object PassengerName : Pending
+    /** «¿De quién es?» lo que hay que recordar, con acompañantes en el coche. */
+    data class Whose(val text: String) : Pending
     /** Pregunta del juego en el aire, con sus tres opciones. */
     data class Quiz(val options: List<String>) : Pending
     /** Hay varios contactos con ese nombre: la siguiente frase es el nombre completo o «el segundo». */
@@ -21,7 +23,7 @@ sealed interface Pending {
 }
 
 /** Una vuelta de la conversación: lo oído, cómo se entendió y lo respondido. */
-data class Turn(val at: Long, val heard: String?, val command: Command?, val reply: String)
+data class Turn(val at: Long, val heard: String?, val command: Command?, val reply: String, /** Quién lo dijo ([SpeakerTurn.Who.label]). */ val who: String? = null)
 
 /**
  * Memoria de la conversación: las últimas frases, lo último de lo que se habló (para entender
@@ -70,15 +72,15 @@ class Conversation {
             ?.takeIf { now - it.at < CONTEXT_MS }?.command
 
     /** Lo último que se ha hablado (para la charla con Gemini), lo más antiguo primero. */
-    fun recent(now: Long, n: Int = 6): List<ChatBrain.Turn> =
-        turns.filter { now - it.at < HISTORY_MS && it.reply.isNotBlank() }.takeLast(n).map { ChatBrain.Turn(it.heard, it.reply) }
+    fun recent(now: Long, n: Int = 10): List<ChatBrain.Turn> =
+        turns.filter { now - it.at < HISTORY_MS && it.reply.isNotBlank() }.takeLast(n).map { ChatBrain.Turn(it.heard, it.reply, it.who) }
 
     /** ¿Se ha preguntado lo mismo hace poco? (para «te lo acabo de decir»). */
     fun askedRecently(c: Command, now: Long): Boolean =
         turns.any { it.command == c && now - it.at < AGAIN_MS }
 
-    fun record(heard: String?, command: Command?, reply: String, now: Long) {
-        turns.addLast(Turn(now, heard, command, reply))
+    fun record(heard: String?, command: Command?, reply: String, now: Long, who: String? = null) {
+        turns.addLast(Turn(now, heard, command, reply, who))
         while (turns.size > MAX_TURNS) turns.removeFirst()
     }
 
@@ -96,9 +98,11 @@ class Conversation {
         when (p) {
             is Pending.Confirm -> when (parsed) {
                 Command.Yes, Command.GoThere -> return p.yes
-                Command.Cancel, Command.No -> return p.no
-                else -> Unit
+                Command.Cancel, Command.No, Command.Quiet -> return p.no
+                // «No, ya está bien», «otro día»: también es que no quieren otra partida.
+                else -> if (p.yes == Command.QuizStart && !VoiceCommands.isRealQuestion(t) && ENOUGH.containsMatchIn(t)) return p.no
             }
+            is Pending.Whose -> if (parsed == Command.Cancel || parsed == Command.No) return Command.No else return Command.RememberFor(p.text, text)
             Pending.Name -> {
                 if (parsed is Command.SetName) return parsed
                 if (parsed == Command.Cancel || parsed == Command.No) return Command.No
@@ -207,6 +211,7 @@ class Conversation {
     private fun Command.aboutStations() = this is Command.Station || (this is Command.Info && topic == InfoTopic.FUEL_NEAR)
 
     companion object {
+        private val ENOUGH = Regex("^(?:pues |mejor )?(?:no|nada|otro dia|otro rato|luego|mas tarde|despues|ya esta|ya vale|se acabo|hemos terminado|no quiero|no queremos)\\b")
         const val CONTEXT_MS = 2 * 60_000L
         const val AGAIN_MS = 90_000L
         const val HISTORY_MS = 20 * 60_000L

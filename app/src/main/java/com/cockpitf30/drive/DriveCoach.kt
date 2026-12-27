@@ -59,7 +59,9 @@ object DriveCoach {
     private val coverage = CoverageWatch()
     private val rhythmSaid = HashSet<Rhythm>()
     private val ahead = AheadWatch()
-    private var pending: RouteAlert? = null
+    /** Lo que espera hueco: hasta [MAX_WAITING], para que un aviso no se pierda porque ya hubiera otro esperando. */
+    private val waiting = ArrayList<RouteAlert>()
+    private const val MAX_WAITING = 3
     private var tripActive = false
     private var lastGpsAt: Long? = null
     private var lastTick = 0L
@@ -155,7 +157,7 @@ object DriveCoach {
         }
 
         // ── Cobertura ──
-        route.fix?.takeIf { it.fromGps }?.let { lastGpsAt = it.elapsedMs }
+        RouteTracker.lastGpsMs.takeIf { it > 0 }?.let { lastGpsAt = it }
         val gpsAge = lastGpsAt?.let { elapsed - it }
         val netOk = netOk(ctx)
         val estimatedBefore = route.position.takeIf { route.estimated }
@@ -192,6 +194,17 @@ object DriveCoach {
                     subtitle = "Actualizando", speech = DriveLines.dataBack(h),
                 ))
             }
+            CoverageEvent.NO_GPS -> {
+                com.cockpitf30.nav.AlertLog.add("en marcha y sin GPS: no puede haber curvas ni pendientes")
+                if (coverOn || st.alertOn(AlertCategory.SAFETY) || st.alertOn(AlertCategory.RADAR)) queue(RouteAlert(
+                    id = "cover.nogps.$now", category = AlertCategory.ROAD, title = "Sin GPS",
+                    subtitle = "Lo sigo intentando", speech = DriveLines.noGps(),
+                ))
+            }
+            CoverageEvent.GPS_FOUND -> queue(RouteAlert(
+                id = "cover.nogps.back.$now", category = AlertCategory.ROAD, title = "GPS recuperado",
+                subtitle = "Radares, curvas y pendientes", speech = DriveLines.gpsFound(),
+            ))
             null -> if (netOk && coverage.dataPending && !coverage.blind) refresh(ctx, scope)
         }
 
@@ -221,16 +234,19 @@ object DriveCoach {
         )
 
         // Lo que está esperando a que el asistente quede libre (como mucho 30 s).
-        pending?.let { p ->
-            // Lo de la carretera por delante solo vale unos segundos: luego ya no está delante.
-            if (now - p.at > (if (p.id.startsWith("ahead.")) 8_000L else 30_000L)) pending = null
-            else if (now >= RouteAlerts.holdUntil && RouteAlerts.deliverNow(p)) pending = null
+        // Lo de la carretera por delante solo vale unos segundos: luego ya no está delante.
+        waiting.removeAll { p ->
+            (now - p.at > (if (p.id.startsWith("ahead.")) 8_000L else 30_000L)).also { if (it) com.cockpitf30.nav.AlertLog.add("no dicho, sin hueco: ${p.title}") }
         }
+        // Una curva o una pendiente no espera al briefing del arranque (los radares tampoco).
+        waiting.firstOrNull { it.id.startsWith("ahead.") || now >= RouteAlerts.holdUntil }?.let { if (RouteAlerts.deliverNow(it)) waiting.remove(it) }
     }
 
     private fun queue(a: RouteAlert) {
-        // Lo de la cobertura pasa por delante de lo demás.
-        if (pending == null || a.id.startsWith("cover.") || a.id.startsWith("ahead.")) pending = a
+        fun rank(x: RouteAlert) = when { x.id.startsWith("ahead.") -> 0; x.id.startsWith("cover.") -> 1; else -> 2 }
+        waiting += a
+        waiting.sortBy(::rank)
+        while (waiting.size > MAX_WAITING) com.cockpitf30.nav.AlertLog.add("no dicho, demasiados a la vez: ${waiting.removeAt(waiting.lastIndex).title}")
     }
 
     private fun refresh(ctx: Context, scope: CoroutineScope) {

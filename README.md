@@ -24,6 +24,7 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 - Charla local con personalidad propia (frases, chistes, curiosidades): no gasta datos.
 - Solo usa Internet si se le pide («pregúntale a Google/Gemini»): Gemini y SerpApi con las claves del usuario, o Wikipedia sin clave.
 - Voz local del sistema por defecto; opcionalmente Google Cloud TTS con tope mensual.
+- Aprende de cada conductor («recuerda que…», lo que cuentas charlando, «cuando diga X, pon Y») y se puede ver y borrar en Ajustes › Asistente. Lo de los acompañantes va aparte y se olvida al bajarse. Lo aprendido se envía a Gemini con cada charla.
 - «Cállate» lo silencia 30 minutos; los avisos de seguridad siguen sonando.
 
 **Conducción y navegación**

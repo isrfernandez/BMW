@@ -66,6 +66,10 @@ object RouteTracker {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watchdog: Job? = null
     private var lastKnownNanos = 0L
+    /** Última posición del GPS de verdad (reloj de arranque); 0 = ninguna desde que arrancó la app. */
+    @Volatile var lastGpsMs = 0L
+        private set
+    private const val GPS_LOST_MS = 30_000L
 
     /** Veces que se ha vuelto a pedir el GPS porque no llegaban posiciones (para Diagnóstico). */
     val retries = MutableStateFlow(0)
@@ -88,9 +92,16 @@ object RouteTracker {
             var wait = 15_000L
             while (true) {
                 delay(wait)
+                val now = SystemClock.elapsedRealtime()
                 val fix = _state.value.fix
-                val stale = fix == null || SystemClock.elapsedRealtime() - fix.elapsedMs > 30_000
-                if (!stale) { wait = 15_000L; continue }
+                val any = fix != null && now - fix.elapsedMs <= GPS_LOST_MS
+                val gps = lastGpsMs > 0 && now - lastGpsMs <= GPS_LOST_MS
+                if (gps) { wait = 15_000L; continue }
+                // 1.0.137: con posición de la red pero sin GPS también se vuelve a pedir. Antes la de la red valía y
+                // el GPS no se reintentaba nunca: ni radares fiables, ni curvas, ni pendientes en todo el viaje.
+                // Más espaciado, para no cortarle la búsqueda de satélites a un GPS que está arrancando.
+                if (any && wait < 60_000L) { wait = 60_000L; continue }
+                AlertLog.add("GPS: sin señal${if (any) " (solo posición de la red)" else ""}, se vuelve a pedir")
                 // Sin posiciones: lo último que sepa el sistema (si es nuevo) y volver a pedir.
                 WeatherRepository.lastKnownLocation(app)?.takeIf { it.elapsedRealtimeNanos > lastKnownNanos }?.let {
                     lastKnownNanos = it.elapsedRealtimeNanos
@@ -99,8 +110,8 @@ object RouteTracker {
                 register(app)
                 com.cockpitf30.vehicle.telemetry.Telemetry.restartGps(app)
                 retries.update { it + 1 }
-                // Cada vez un poco más espaciado, hasta un intento por minuto.
-                wait = (wait + 15_000L).coerceAtMost(60_000L)
+                // Cada vez un poco más espaciado: hasta un intento por minuto, o cada dos si la red va dando posición.
+                wait = (wait + 15_000L).coerceAtMost(if (any) 120_000L else 60_000L)
             }
         }
     }
@@ -157,6 +168,12 @@ object RouteTracker {
         val s = _state.value
         val now = SystemClock.elapsedRealtime()
         val fromGps = loc.provider == LocationManager.GPS_PROVIDER
+        // La última conocida que guarda Android puede ser del GPS pero de hace horas: no es señal.
+        if (fromGps && now - loc.elapsedRealtimeNanos / 1_000_000L < 10_000L) {
+            if (lastGpsMs == 0L) AlertLog.add("GPS: primera posición")
+            else if (now - lastGpsMs > GPS_LOST_MS) AlertLog.add("GPS: vuelve tras ${(now - lastGpsMs) / 1000} s")
+            lastGpsMs = now
+        }
         val lastGps = s.fix?.takeIf { it.fromGps }
         if (!fromGps && s.live && lastGps != null && now - lastGps.elapsedMs < 10_000) return
         val p = GeoPoint(loc.latitude, loc.longitude)

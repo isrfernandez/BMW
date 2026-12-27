@@ -379,7 +379,8 @@ object VoiceAssistant {
         lastActivityAt = System.currentTimeMillis()
         initTts()
         CueSound.load(app)
-        if (google == null) GoogleBeep.restore(app) // por si la app se cerró a media escucha
+        CueSound.restoreOldVolumes(app)
+        loadMemory(app)
         refresh()
         startCopilot()
         // El reconocedor de Google se prepara ya (conectarse a su servicio tarda): así el pitido tras
@@ -415,7 +416,6 @@ object VoiceAssistant {
         dropRecognizer()
         stopSpeaking()
         CueSound.release()
-        GoogleBeep.restore(app)
         _state.update { it.copy(phase = AssistantPhase.PAUSED, level = 0f) }
     }
 
@@ -917,6 +917,8 @@ object VoiceAssistant {
 
     /** Lo que se guarda en memoria se vuelve a leer del perfil que acaba de entrar. */
     private fun loadProfileState() {
+        loadMemory(app)
+        speaker.clear()
         Personality.userName = com.cockpitf30.system.Profiles.callName(com.cockpitf30.system.Profiles.current(app))
         _humor.value = settings().assistantHumor
         Personality.recent.load(settings().assistantRecentLines)
@@ -1144,7 +1146,6 @@ object VoiceAssistant {
         val session = ++googleSession
         var started = false
         var ready = false
-        var cueAfter = 0L
         // 1.0.102: para Diagnóstico, cuánto sonido le llega a Google y si llegó a darnos algo.
         var peakDb = -99f
         var partials = 0
@@ -1207,14 +1208,8 @@ object VoiceAssistant {
             ready = true
             readyAt = System.currentTimeMillis()
             logState("Google listo en ${readyAt - googleAskedAt} ms" + if (attempt > 0) " (intento ${attempt + 1})" else "")
-            // Nuestro aviso, cuando ha pasado el pitido de Google (si hay que callarlo por el multimedia).
-            scope.launch {
-                if (cueAfter > 0) delay(cueAfter)
-                if (!live()) return@launch
-                GoogleBeep.voiceBack(app)
-                if (cueOnReady && !started) { if (followUp) cue() else beep() }
-                _state.update { it.copy(opening = false) }
-            }
+            // Google pone su pitido al abrir: el nuestro encima sobraba (1.0.137).
+            _state.update { it.copy(opening = false) }
             // Si a Google no le llega ni el ruido de fondo, se mira quién tiene el micrófono; si Android lo
             // ha silenciado, reconocedor nuevo en el acto (con su pitido: lo dicho hasta ahora se ha perdido).
             scope.launch {
@@ -1239,7 +1234,7 @@ object VoiceAssistant {
                 if (kotlin.math.abs(l - _state.value.level) >= 0.04f) _state.update { it.copy(level = l) }
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { if (live()) GoogleBeep.closing(app, scope) }
+            override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 if (!live()) return
                 val now = System.currentTimeMillis()
@@ -1281,7 +1276,6 @@ object VoiceAssistant {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        cueAfter = GoogleBeep.hush(app, scope)
         runCatching {
             r.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -1330,7 +1324,6 @@ object VoiceAssistant {
         google?.let { runCatching { it.cancel() } }
         google = null
         googleSession++
-        if (::app.isInitialized) GoogleBeep.release(app, scope)
     }
 
     /** Desconecta el reconocedor de Google (la app sale de pantalla o falla): se creará otro. */
@@ -1365,7 +1358,29 @@ object VoiceAssistant {
         // Solo es «la respuesta a su pregunta» si de verdad preguntó; si no, es seguir la charla.
         val question = if (conversation.pending == Pending.Reply) conversation.lastReply?.takeIf { Talk.asks(it) } else null
         repeatAsked = false
-        val command = webRoute(conversation.resolve(text, now), text, inFollowUp)
+        // Quién habla: una conversación nueva empieza sin saberlo (con acompañantes); «soy Paco» lo dice.
+        if (!inFollowUp) speaker.clear()
+        val intro = if (conversation.pending is Pending.Quiz || conversation.pending == Pending.Name || conversation.pending == Pending.PassengerName || conversation.pending is Pending.Whose) null
+            else SpeakerTurn.introduced(text, Personality.userName, passengers())
+        if (intro != null) {
+            speaker.set(intro.first, now)
+            logState("habla ${if (intro.first.driver) "el conductor" else "un acompañante"}")
+            if (intro.second.isNotBlank()) { execute(intro.second, inFollowUp = true, listen = listen); return }
+            val hi = "Dime, ${if (intro.first.driver) Personality.userName else intro.first.name}."
+            thinkingId++
+            _state.update { it.copy(heard = text, followUp = false, paused = false, thinking = false) }
+            conversation.ask(Pending.Reply, now)
+            conversation.record(text, null, hi, now, intro.first.label)
+            say(hi, listenAfter = if (listen) maxOf(followMs(), ASKED_MS) else 0L)
+            return
+        }
+        speaker.touch(now)
+        val order = DriverMemory.expand(text, shortcuts.value)
+        if (order != text) logState("orden propia: «${text.take(30)}» → «${order.take(30)}»")
+        val command = webRoute(conversation.resolve(order, now), order, inFollowUp).let {
+            // «No» con el resultado del juego en pantalla, aunque haya pasado un rato desde la pregunta.
+            if ((it == Command.Cancel || it == Command.No) && Quiz.game.value?.over == true && Quiz.onScreen.value) Command.QuizBye else it
+        }
         Log.i(TAG, "«$text» -> $command")
         logState("«${text.take(40)}» → ${command.toString().substringBefore('(')}")
         val words = VoiceCommands.normalize(text).split(' ').count { it.isNotBlank() }
@@ -1431,10 +1446,10 @@ object VoiceAssistant {
         if (repeatable && conversation.askedRecently(command, now) && kotlin.random.Random.nextDouble() < Personality.jokeChance(humor())) {
             reply = Personality.line("again") + " " + reply
         }
-        conversation.record(text, command, reply, now)
+        conversation.record(text, command, reply, now, speaker.current(passengers(now), now).label)
         saveRecent()
         val ends = command == Command.Cancel || command == Command.Thanks || command == Command.No || command == Command.Quiet || command is Command.Shutdown ||
-            command == Command.TourInfo || command == Command.AboutThat || command == Command.Intro ||
+            command == Command.QuizBye || command == Command.TourInfo || command == Command.AboutThat || command == Command.Intro ||
             command is Command.Navigate || command is Command.Call || command == Command.Maps || command == Command.CloseMaps || command == Command.Music ||
             command is Command.AskGoogle || (command is Command.Station && command.action == StationAction.GO) ||
             command is Command.RadioPlay || command == Command.RadioStop || command is Command.RadioNext || command is Command.RadioVolume
@@ -1479,8 +1494,10 @@ object VoiceAssistant {
         val said = Talk.join(before?.first, text)
         if (before != null) logState("charla: junto «${before.first.take(25)}» + «${text.take(25)}»")
         chatInFlight = said to now
+        val who = speaker.current(passengers(now), now)
         val prompt = ChatBrain.prompt(said, conversation.recent(now), humor(), Personality.userName, passengers = passengers(),
-            answering = question ?: chatQuestion.takeIf { before != null }, trip = tripContext(copilotSnapshot(now)))
+            answering = question ?: chatQuestion.takeIf { before != null }, trip = tripContext(copilotSnapshot(now)),
+            speaker = who.label, memory = memory.value.map { it.text }, guests = guestNotes.filterKeys { g -> passengers().any { it == g } }, learn = st.assistantLearn)
         if (before == null) chatQuestion = question
         // Lo que añadas mientras piensa es parte de la charla (un «bueno, sí» no es un «sí» a nada).
         if (conversation.pending == null) conversation.ask(Pending.Reply, now)
@@ -1503,7 +1520,10 @@ object VoiceAssistant {
                     }
                 }
                 val raw = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel, CHAT_WAIT_MS) }.getOrNull() }
-                    ?.let(ChatBrain::splitImage)
+                    ?.let(ChatBrain::splitLearned)?.let { (t, learned) ->
+                        if (st.assistantLearn && seq == hushSeq && mine == thinkingId) learned.forEach { (from, note) -> learnFromChat(who, from, note) }
+                        ChatBrain.splitImage(t)
+                    }
                 val answer = raw?.first?.let(ChatBrain::tidy)?.takeIf { it.isNotBlank() }
                 // La foto de lo que se habla, mientras contesta (como la ventanita de Turismo).
                 raw?.second?.takeIf { answer != null }?.let { showTopic(it, seq, mine) }
@@ -1522,7 +1542,7 @@ object VoiceAssistant {
                 if (answer == null && (question != null || command is Command.Unknown || command == Command.Chat("chat.answer"))) { sayNoAnswer(said, command); return@launch }
                 val at = System.currentTimeMillis()
                 val reply = answer ?: perform(command, at)
-                conversation.record(said, command, reply, at)
+                conversation.record(said, command, reply, at, who.label)
                 saveRecent()
                 // 1.0.120: la charla queda abierta aunque no repregunte: lo que digas después («ya ves», «qué va»,
                 // «sí, hombre») sigue la conversación en vez de tirarse como ruido por corto.
@@ -1538,6 +1558,41 @@ object VoiceAssistant {
             }
         }
         return true
+    }
+
+    // ---------------------------------------------------------------- lo aprendido y quién habla (ver [DriverMemory])
+
+    private val speaker = SpeakerTurn()
+    private val _memory = MutableStateFlow<List<DriverMemory.Note>>(emptyList())
+    internal val memory: StateFlow<List<DriverMemory.Note>> = _memory
+    private val _shortcuts = MutableStateFlow<List<DriverMemory.Shortcut>>(emptyList())
+    internal val shortcuts: StateFlow<List<DriverMemory.Shortcut>> = _shortcuts
+    /** Lo que cuentan los acompañantes: solo para este viaje, sin guardar y sin mezclar con el conductor. */
+    private val guestNotes = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    fun loadMemory(context: Context) {
+        val s = AppSettings(context)
+        _memory.value = DriverMemory.load(s.assistantMemory)
+        _shortcuts.value = DriverMemory.loadShortcuts(s.assistantShortcuts)
+    }
+
+    private fun setMemory(l: List<DriverMemory.Note>) { _memory.value = l; settings().assistantMemory = DriverMemory.save(l) }
+    private fun setShortcuts(l: List<DriverMemory.Shortcut>) { _shortcuts.value = l; settings().assistantShortcuts = DriverMemory.saveShortcuts(l) }
+    internal fun forgetNote(context: Context, n: DriverMemory.Note) { app = context.applicationContext; setMemory(_memory.value - n) }
+    internal fun forgetShortcut(context: Context, s: DriverMemory.Shortcut) { app = context.applicationContext; setShortcuts(_shortcuts.value - s) }
+
+    private fun noteFor(who: SpeakerTurn.Who, text: String, now: Long) {
+        val name = who.name
+        if (who.driver) setMemory(DriverMemory.add(_memory.value, text, now))
+        else if (name != null) guestNotes[name] = (guestNotes[name].orEmpty() + DriverMemory.tidy(text)).distinct().takeLast(10)
+    }
+
+    /** Gemini propone recordar [note], dicho por [from]. Si no está claro que sea el conductor, a él no se le apunta. */
+    private fun learnFromChat(who: SpeakerTurn.Who, from: String, note: String) {
+        val owner = if (who.driver || who.name != null) who
+            else SpeakerTurn.named(from, null, passengers())?.takeIf { !it.driver } ?: run { logState("no lo apunto: no sé quién lo ha dicho"); return }
+        noteFor(owner, note, System.currentTimeMillis())
+        logState("aprendido de ${if (owner.driver) "la charla" else "un acompañante (solo este viaje)"}")
     }
 
     private var thinkingId = 0
@@ -1854,9 +1909,12 @@ object VoiceAssistant {
                 }
                 return@launch
             }
-            if (!urgent && (!resumed || _state.value.phase == AssistantPhase.LISTENING)) {
-                logState("aviso descartado (${if (!resumed) "app fuera de pantalla" else "escuchando"}): «${text.take(30)}»")
-                return@launch
+            // Lo importante (viento, descanso) se dice también con la app detrás. 1.0.137: si justo se está escuchando,
+            // espera a que acabe en vez de perderse.
+            if (!urgent && !important && !resumed) { logState("aviso descartado (app fuera de pantalla): «${text.take(30)}»"); return@launch }
+            if (!urgent) {
+                var w = 0L
+                while (w < ANNOUNCE_WAIT_MS && _state.value.phase == AssistantPhase.LISTENING) { delay(300); w += 300 }
             }
             if (_state.value.phase == AssistantPhase.ANSWERING) {
                 if (urgent) {
@@ -1885,7 +1943,7 @@ object VoiceAssistant {
                 // la explicación de un sitio turístico: ahora espera a que termine.
                 var waited = 0L
                 while (waited < ANNOUNCE_WAIT_MS && _state.value.phase == AssistantPhase.ANSWERING) { delay(300); waited += 300 }
-                if (!resumed || _state.value.phase != AssistantPhase.WAITING && _state.value.phase != AssistantPhase.NO_MODEL) {
+                if (!resumed && !important || _state.value.phase != AssistantPhase.WAITING && _state.value.phase != AssistantPhase.NO_MODEL) {
                     logState("aviso descartado (ocupado): «${text.take(30)}»")
                     return@launch
                 }
@@ -2157,6 +2215,22 @@ object VoiceAssistant {
         }
     }
 
+    /**
+     * Un aviso en ruta (lo conecta CockpitApp). Van dirigidos al conductor, al estilo TARS: «Capi, curva cerrada a la
+     * derecha…»; turismo y dónde comer son sugerencias largas y van sin nombre. Los peligros no esperan, como un radar:
+     * cortan la charla y luego la retoman. Viento y descanso se dicen aunque Athoox esté en silencio.
+     */
+    internal fun deliverAlert(a: com.cockpitf30.nav.RouteAlert): Boolean {
+        val cat = a.category
+        val casual = cat == com.cockpitf30.nav.AlertCategory.TOURISM || cat == com.cockpitf30.nav.AlertCategory.FOOD
+        val speech = if (casual) a.speech else Personality.addressed(a.speech)
+        if (cat == com.cockpitf30.nav.AlertCategory.SAFETY) { announce(speech, urgent = true); return true }
+        val important = cat == com.cockpitf30.nav.AlertCategory.RADAR || cat == com.cockpitf30.nav.AlertCategory.WIND || cat == com.cockpitf30.nav.AlertCategory.REST || a.id.startsWith("cover.nogps")
+        // Con la app fuera de pantalla lo demás no se dice: que espere, por si vuelve.
+        if (!important && !resumed) return false
+        return announceIfFree(speech, important)
+    }
+
     fun announceIfFree(text: String, important: Boolean = false): Boolean {
         // En silencio, lo que no es importante se da por dicho (el aviso se ve igual en pantalla).
         if (!important && Silence.active()) return true
@@ -2357,6 +2431,34 @@ object VoiceAssistant {
         Command.QuizRepeat, Command.QuizResume -> Quiz.game.value?.takeIf { !it.over }?.let { g -> g.copy(paused = false).let { if (g.paused) open(Screen.QUIZ); quizOn(it, now); Quiz.ask(it) } } ?: QUIZ_NONE
         Command.QuizScore -> Quiz.game.value?.let { g -> if (g.over) Quiz.score(g) else { quizOn(g.copy(paused = false), now); Quiz.score(g) + " Seguimos. " + Quiz.ask(g) } } ?: QUIZ_NONE
         Command.QuizPause -> Quiz.game.value?.takeIf { !it.over }?.let { Quiz.game.value = it.copy(paused = true); "Juego en pausa. Di: seguimos jugando, cuando queráis." } ?: QUIZ_NONE
+        Command.QuizBye -> { Quiz.game.value = null; conversation.ask(null, now); if (Quiz.onScreen.value) open(Screen.HOME); Quiz.BYE.random() }
+        is Command.Remember -> speaker.current(passengers(now), now).let { who ->
+            if (!who.driver && who.name == null) {
+                conversation.ask(Pending.Whose(c.text), now)
+                "¿De quién lo apunto: de ${(listOf(Personality.userName?.takeIf { it.isNotBlank() } ?: "quien conduce") + passengers()).let { it.dropLast(1).joinToString(", ") + " o de " + it.last() }}?"
+            } else { noteFor(who, c.text, now); remembered(who) }
+        }
+        is Command.RememberFor -> SpeakerTurn.named(c.who, Personality.userName, passengers()).let { who ->
+            if (who == null) "No me ha quedado claro de quién es, así que no lo apunto. Dime: soy, y tu nombre, y me lo repites."
+            else { speaker.set(who, now); noteFor(who, c.text, now); remembered(who) }
+        }
+        is Command.ForgetNote -> when {
+            c.about == null && !c.confirmed && _memory.value.isNotEmpty() -> { conversation.ask(Pending.Confirm(Command.ForgetNote(null, confirmed = true)), now); "¿Seguro que olvido todo lo que me has contado?" }
+            c.about == null -> { setMemory(emptyList()); "Hecho. Empezamos de cero." }
+            else -> DriverMemory.matching(_memory.value, c.about).let { l ->
+                if (l.isEmpty()) "No tenía apuntado nada de eso." else { setMemory(_memory.value - l.toSet()); "Olvidado: ${DriverMemory.spoken(l)}." }
+            }
+        }
+        Command.WhatYouKnow -> speaker.current(passengers(now), now).let { who ->
+            val guest = who.name?.let { guestNotes[it] }.orEmpty()
+            when {
+                who.name != null -> if (guest.isEmpty()) "De ti, ${who.name}, aún nada. Cuéntame algo." else "En este viaje me has contado: ${guest.takeLast(5).joinToString("; ")}. Al bajarte lo olvido."
+                !who.driver -> "Eso depende de quién pregunte. Dime: soy, y tu nombre."
+                _memory.value.isEmpty() -> "Todavía poco. Dime: recuerda que, y lo que quieras, o cuéntamelo charlando."
+                else -> "En tus palabras: ${DriverMemory.spoken(_memory.value)}." + if (_memory.value.size > 5) " Y ${_memory.value.size - 5} cosas más, en Ajustes, Asistente." else ""
+            }
+        }
+        is Command.Teach -> { setShortcuts(_shortcuts.value.filterNot { it.phrase == c.shortcut.phrase } + c.shortcut); "Aprendido. Cuando digas ${c.shortcut.phrase}, haré esto: ${c.shortcut.order}." }
         Command.QuizStop -> Quiz.game.value?.let { g -> Quiz.game.value = null; if (Quiz.onScreen.value) open(Screen.HOME); "Dejamos el juego. " + if (g.scores.sum() > 0) Quiz.score(g) else "Otro día más." } ?: QUIZ_NONE
         Command.Resume -> if (pausedText == null && Quiz.game.value?.paused == true) perform(Command.QuizResume, now) else {
             val rest = pausedText?.takeIf { now - pausedAt < 10 * 60_000L }
@@ -2724,8 +2826,14 @@ object VoiceAssistant {
     // ---------------------------------------------------------------- juego de preguntas (ver [Quiz])
 
     private const val QUIZ_LISTEN_MS = 10_000L
+    private const val QUIZ_RESULT_MS = 60_000L
     private const val QUIZ_NONE = "Ahora no estamos jugando. Di: vamos a jugar, y empezamos."
+    private fun remembered(who: SpeakerTurn.Who) =
+        if (who.driver) listOf("Apuntado.", "Lo recordaré.", "Anotado, no se me olvida.").random() else "Apuntado, ${who.name}. Lo recuerdo durante este viaje."
+
     private var quizHush = 0
+    /** Cuándo acabó la partida que está en pantalla. */
+    private var quizOverAt = 0L
     private var quizMisses = 0
     private var quizIdle = 0
 
@@ -2733,9 +2841,10 @@ object VoiceAssistant {
     private fun quizOn(g: QuizGame, now: Long) {
         if (Quiz.game.value?.asked != g.asked) quizMisses = 0
         Quiz.game.value = g
+        if (g.over) quizOverAt = now
         quizHush = hushSeq; quizIdle = 0
         com.cockpitf30.nav.RouteAlerts.leisureHoldUntil = now + 60_000L
-        conversation.ask(if (g.over) Pending.Confirm(Command.QuizStart) else Pending.Quiz(g.options), now)
+        conversation.ask(if (g.over) Pending.Confirm(Command.QuizStart, no = Command.QuizBye) else Pending.Quiz(g.options), now)
     }
 
     private fun quizSay(text: String) {
@@ -2749,6 +2858,11 @@ object VoiceAssistant {
     /** Cada 2 s: si nadie contesta (o un aviso ha cortado la pregunta), la repite una vez; luego, pausa. */
     private fun quizTick() {
         val g = Quiz.game.value ?: return
+        // Nadie ha contestado a «¿otra partida?»: tras un rato con el resultado, al Inicio sin decir nada.
+        if (g.over && !demoHold && Quiz.onScreen.value && (_state.value.phase == AssistantPhase.WAITING || _state.value.phase == AssistantPhase.NO_MODEL) &&
+            System.currentTimeMillis() - maxOf(quizOverAt, lastSpeechEndAt) > QUIZ_RESULT_MS) {
+            Quiz.game.value = null; conversation.ask(null, System.currentTimeMillis()); open(Screen.HOME); return
+        }
         // En la demo lleva la partida el guion.
         if (!Quiz.playing || demoHold) return
         val now = System.currentTimeMillis()
@@ -2808,7 +2922,7 @@ object VoiceAssistant {
     private var session: Passengers.Session? = null
 
     private fun passengerSession(): Passengers.Session = session ?: Passengers.load(settings().passengers).also { session = it }
-    private fun savePassengers(s: Passengers.Session) { session = s; settings().passengers = s.save() }
+    private fun savePassengers(s: Passengers.Session) { guestNotes.keys.retainAll(s.names.toSet()); session = s; settings().passengers = s.save() }
 
     /** Los que van en el coche ahora (vacío si el viaje en que se dijeron ya terminó). */
     private fun passengers(now: Long = System.currentTimeMillis()): List<String> {
@@ -2863,6 +2977,7 @@ object VoiceAssistant {
         Personality.userName = null
         Personality.recent.clear()
         conversation.forget()
+        setMemory(emptyList()); setShortcuts(emptyList()); guestNotes.clear()
         settings().assistantUserName = null
         settings().assistantRecentLines = null
     }
@@ -2914,6 +3029,8 @@ object VoiceAssistant {
         if (theirs) {
             val l = Passengers.line(who[passengerNext++ % who.size], snap, humor(), passengerKind)
             passengerTurn = false; passengerKind = l.kind; lastCopilotAt = now
+            // Lo que conteste es suyo, no del conductor.
+            speaker.set(SpeakerTurn.Who(who[(passengerNext - 1) % who.size], false), now)
             val asks = Talk.asks(l.text) || l.yes != null || l.riddle != null
             val name = l.text.substringBefore(',')
             if (l.kind == "talk" && freshLine(name, snap) { t -> copilotSay(t ?: l.text, Pending.Reply.takeIf { Talk.asks(t ?: l.text) }) }) return
@@ -2924,6 +3041,7 @@ object VoiceAssistant {
         val line = Copilot.next(snap, copilotMemory, knowsName = !Personality.userName.isNullOrBlank()) ?: return
         lastCopilotAt = now
         passengerTurn = true
+        speaker.set(SpeakerTurn.DRIVER, now)
         if (line.id.startsWith("idle.") && line.yes == null && freshLine(null, snap) { t -> copilotSay(t ?: line.text, Pending.Reply.takeIf { Talk.asks(t ?: line.text) }) }) return
         val question = line.yes != null || Talk.asks(line.text)
         // Descanso y madrugada: a veces con la Primera Ley (no permitir, por inacción, que te pase nada).
@@ -2957,7 +3075,7 @@ object VoiceAssistant {
         val key = st.assistantAnswerKey ?: st.assistantCloudKey ?: return false
         if (kotlin.random.Random.nextDouble() >= FRESH_SHARE || !online()) return false
         val context = "son las ${s.hour} horas" + tripContext(s).let { if (it.isEmpty()) "" else ", $it" }
-        val prompt = ChatBrain.copilotPrompt(who, Personality.userName, humor(), context, conversation.recent(s.now, 8).map { it.reply }, Talk.TOPICS.random())
+        val prompt = ChatBrain.copilotPrompt(who, Personality.userName, humor(), context, conversation.recent(s.now, 8).map { it.reply }, Talk.TOPICS.random(), _memory.value.takeLast(12).map { it.text })
         val seq = hushSeq
         scope.launch {
             val text = withContext(Dispatchers.IO) { runCatching { WebAnswer.chat(prompt, key, st.assistantAnswerModel) }.getOrNull() }
@@ -2969,7 +3087,7 @@ object VoiceAssistant {
         }
         return true
     }
-    private const val FRESH_SHARE = 0.5
+    private const val FRESH_SHARE = 0.7
 
     /** Lo del viaje que se le cuenta a Gemini para charlar: tiempo, rato de viaje y ritmo (nunca dónde estás ni a dónde vas). */
     private fun tripContext(s: CopilotSnapshot): String = listOfNotNull(
@@ -3569,7 +3687,6 @@ object VoiceAssistant {
         listenUntil = 0
         followUp = false
         if (google != null) { stopGoogle(); backToVosk() }
-        GoogleBeep.voiceBack(app)
         lastSaid = text
         listenAfterReply = listenAfter
         spokenPos = 0

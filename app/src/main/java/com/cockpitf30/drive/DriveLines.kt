@@ -159,6 +159,10 @@ object DriveLines {
         return spice(plain, humor, random, "Ya estamos otra vez conectados al mundo.", "Internet ha vuelto. Lo echaba de menos.")
     }
 
+    /** En marcha y sin GPS desde que arrancó. Sin bromas: faltan avisos de seguridad. */
+    fun noGps() = "Voy sin GPS. Hasta que enganche, los radares te los aviso a ojo, y no puedo avisarte de curvas ni de pendientes."
+    fun gpsFound() = "Ya tengo GPS. Vuelvo a vigilar radares, curvas y pendientes."
+
     /** La broma va según el humor ([Personality.jokeChance]); si no, la frase sola. */
     private fun spice(plain: String, humor: Int, random: Random, vararg quips: String): String {
         if (random.nextDouble() >= Personality.jokeChance(humor)) return plain

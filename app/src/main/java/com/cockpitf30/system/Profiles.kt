@@ -49,6 +49,7 @@ object Profiles {
     private val PERSONAL = setOf(
         KEY_NAME, "parking_email", "assistant_humor", "assistant_voice_name", "assistant_robot_voice", "assistant_voice_style",
         "assistant_tts", "assistant_volume", "assistant_follow_up", "assistant_follow_seconds", "assistant_recent_lines",
+        "assistant_memory", "assistant_shortcuts", "assistant_learn",
         "commands_with_google", "wake_sensitivity", "copilot_enabled", "copilot_minutes", "briefing",
         "route_alerts", "radar_voice", "radio_favorites", "radio_volume", "radio_last_station",
         "radio_auto_play", "card_order", "sidebar_order", "home_map", "drive_mode", "day_theme", "text_size", "ui_style", "video_scene", "home_layout",
