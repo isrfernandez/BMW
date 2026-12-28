@@ -221,7 +221,7 @@ object DriveCoach {
                     )
                     is AheadEvent.Grade -> RouteAlert(
                         id = "ahead.grade.$now", category = AlertCategory.SAFETY,
-                        title = DriveLines.gradeTitle(e.g), subtitle = "En ${e.inM} m · unos ${e.g.lengthM.roundToInt()} m",
+                        title = DriveLines.gradeTitle(e.g), subtitle = (if (e.inM <= 0) "Ya mismo" else "En ${e.inM} m") + " · unos ${e.g.lengthM.roundToInt()} m",
                         speech = DriveLines.grade(e.g, e.inM, h),
                     )
                 })

@@ -6,11 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -126,11 +122,12 @@ fun VoiceWave(theme: CardTheme, s: AssistantState, modifier: Modifier = Modifier
         },
         tween(120), label = "amp",
     )
-    val t by rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(if (s.active) 1400 else 3200, easing = LinearEasing)), label = "t",
-    )
-    // Capa propia: la onda se repinta en cada fotograma sin arrastrar a la pantalla que tiene debajo.
+    // Con el micro sin usar, la onda es casi una raya: quieta, para que el Inicio en reposo no obligue a redibujar nada.
+    val clock = rememberTick30(listening)
+    val lap = if (s.active) 1_400L else 3_200L
+    // Capa propia: la onda se repinta sin arrastrar a la pantalla que tiene debajo.
     Canvas(modifier.graphicsLayer()) {
+        val t = (clock.longValue % lap) * (2 * PI).toFloat() / lap
         val colors = listOf(theme.to, theme.from, Color.White)
         for (k in 0 until 3) {
             val path = Path()

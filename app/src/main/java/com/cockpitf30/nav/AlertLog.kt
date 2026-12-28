@@ -15,6 +15,7 @@ object AlertLog {
     private var prefs: SharedPreferences? = null
     private val format = DateTimeFormatter.ofPattern("dd/MM HH:mm:ss")
     private var last = ""
+    private var times = 1
 
     @Synchronized fun load(c: Context) {
         if (prefs != null) return
@@ -25,12 +26,17 @@ object AlertLog {
         trim()
     }
 
-    /** Apunta [what]; lo mismo dos veces seguidas se apunta una. Sin coordenadas: el informe se comparte. */
+    /** Apunta [what]; lo mismo varias veces seguidas va en una línea, con cuántas y hasta cuándo. Sin coordenadas: el informe se comparte. */
     @Synchronized fun add(what: String) {
-        if (what == last) return
-        last = what
-        lines.addLast("${LocalDateTime.now().format(format)} · ${what.replace('\n', ' ')}")
-        trim()
+        val now = LocalDateTime.now().format(format)
+        if (what == last && lines.isNotEmpty()) {
+            times++
+            lines.addLast(lines.removeLast().substringBefore(" (×") + " (×$times, la última ${now.substringAfter(' ')})")
+        } else {
+            last = what; times = 1
+            lines.addLast("$now · ${what.replace('\n', ' ')}")
+            trim()
+        }
         prefs?.edit()?.putString("lineas", lines.joinToString("\n"))?.apply()
     }
 

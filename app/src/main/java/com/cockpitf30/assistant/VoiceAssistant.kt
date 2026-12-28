@@ -37,6 +37,7 @@ import com.cockpitf30.ui.screens.openMaps
 import com.cockpitf30.ui.screens.openMusic
 import com.cockpitf30.ui.screens.place
 import com.cockpitf30.vehicle.VehicleRepository
+import com.cockpitf30.vehicle.telemetry.Telemetry
 import com.cockpitf30.vehicle.trip.TripComputer
 import com.cockpitf30.weather.WeatherRepository
 import com.cockpitf30.weather.Wind
@@ -2778,6 +2779,12 @@ object VoiceAssistant {
             }
             InfoTopic.TIME -> LocalTime.now().let { joke("Son las ${it.hour}:${"%02d".format(it.minute)}", "time") }
             InfoTopic.SPEED -> car.speedKmh?.let { joke("Vas a $it kilómetros por hora", "speed") } ?: "No me llega la velocidad"
+            InfoTopic.ALTITUDE -> {
+                val trips = TripComputer.state.value
+                val trip = trips.current ?: trips.last
+                val good = Telemetry.goodAltitude()
+                AltitudeTalk.line(good ?: Telemetry.state.value.altitudeM, good != null || isDemo(), trip?.altMaxM, trip?.altMaxAt, trip?.altMinM, trips.current != null)
+            }
             InfoTopic.GUIDANCE -> com.cockpitf30.nav.MapsGuidanceState.current.value?.let { com.cockpitf30.nav.MapsGuidanceState.spoken(it) }
                 ?: com.cockpitf30.nav.DestinationProgress.spoken()
                 ?: if (!com.cockpitf30.nav.MapsGuidanceState.hasAccess(app)) "Para leer las indicaciones de Maps dame acceso a las notificaciones en Ajustes, Junto a Google Maps"
@@ -3093,6 +3100,8 @@ object VoiceAssistant {
     private fun tripContext(s: CopilotSnapshot): String = listOfNotNull(
         s.weatherText?.let { "tiempo: ${it.lowercase()}" }, s.movingMs?.takeIf { it > 10 * 60_000L }?.let { "llevan ${Copilot.duration(it)} de viaje" },
         s.rhythm?.let { "ritmo de ${it.name.lowercase()}" },
+        // En decenas de metros: basta para charlar de un puerto y no señala ningún sitio.
+        s.altM?.let { "altitud de unos ${it / 10 * 10} metros" }, s.altMaxM?.let { "cota más alta del viaje ${it / 10 * 10} metros" },
     ).joinToString(", ")
 
     private fun copilotSnapshot(now: Long): CopilotSnapshot {
@@ -3136,6 +3145,7 @@ object VoiceAssistant {
             camerasNear = com.cockpitf30.nav.SpeedCameras.state.value.near.size,
             sightsNear = if (settings().alertOn(com.cockpitf30.nav.AlertCategory.TOURISM)) com.cockpitf30.nav.RoutePois.state.value.near
                 .filter { it.poi.category == com.cockpitf30.nav.AlertCategory.TOURISM && it.poi.kind != "place" }.mapNotNull { it.poi.name }.take(2) else emptyList(),
+            altM = Telemetry.goodAltitude()?.toInt(), altMaxM = trip?.altMaxM?.toInt(),
         )
     }
 

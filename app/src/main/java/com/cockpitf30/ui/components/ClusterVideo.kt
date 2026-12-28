@@ -55,7 +55,7 @@ import kotlin.math.sin
  * las lecturas que se pintan encima. Solo corre mientras se ve y con la app delante.
  */
 @Composable
-internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> Float) {
+internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, voice: AthosVoice, page: () -> Float) {
     val splashDone by Startup.splashDone.collectAsState()
     val replaying by Startup.replaying.collectAsState()
     val visible by remember { derivedStateOf { page() < 0f } }
@@ -77,8 +77,7 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     LaunchedEffect(firstFrame.value, replaying) { if (firstFrame.value && !replaying) Startup.clusterVideo.value = true }
     // Brillo del centro y rayos de energía al hablar (1.0.35): nivel de la voz ya suavizado y el
     // reloj de fotogramas. Solo se leen al dibujar, así que no recomponen nada.
-    val glow = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val glowClock = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val glow = voice.level
     // Modo día: el vídeo (cristal de luz sobre negro) se pinta en negativo con el tono girado 180°
     // (lo de los modos oscuros de las webs): el negro pasa a ser el fondo claro de la pantalla y el
     // cristal se ve como un dibujo azul oscuro, con su mismo matiz.
@@ -106,63 +105,60 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
     // 1920×480 a 30, que es lo que la radio mueve con holgura. Si aun así pierde fotogramas, se pasa solo al de
     // reserva, que es también el de la tablet: 1280×320 a 30 (igual de ligero).
     val bad60 = AthooxVideoMode.bad60.value ?: remember { com.cockpitf30.system.AppSettings(ctx).video60Bad }.also { AthooxVideoMode.bad60.value = it }
-    val fast = surface && !bad60
+    // El «Avanzado» no lo necesita: un solo vídeo a 30 (1.0.138), porque se mueve despacio y va a tamaño real.
+    val fast = surface && !bad60 && !advanced
     LaunchedEffect(visible, resumed, lightVideo, surface) {
         val tv = texture[0]
         val base: android.graphics.Paint? = null
         tv?.isOpaque = true
-        if (!visible || !resumed || (!surface && tv == null)) { tv?.setLayerPaint(base); glow.floatValue = 0f; return@LaunchedEffect }
+        if (!visible || !resumed || (!surface && tv == null)) { tv?.setLayerPaint(base); voice.quiet(); return@LaunchedEffect }
         tv?.setLayerPaint(base)
         val paint = android.graphics.Paint()
         val cm = android.graphics.ColorMatrix()
-        var shown = 0f
-        var peak = 0.25f
-        try {
-            while (true) {
-                val speaking = com.cockpitf30.assistant.VoiceAssistant.state.value.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
-                // Callado y ya apagado: se mira 5 veces por segundo, sin pedir fotogramas.
-                if (!speaking && shown < 0.02f) { glow.floatValue = 0f; delay(200); continue }
-                glowClock.longValue = androidx.compose.runtime.withFrameMillis { it }
-                val raw = if (speaking) com.cockpitf30.assistant.SpeechPulse.level(System.currentTimeMillis()) else 0f
-                // Ganancia automática: cada voz suena distinta de fuerte (la de la nube, la TARS…);
-                // se compara con el pico reciente para que el destello se vea con cualquiera.
-                peak = maxOf(raw, peak * 0.995f, 0.25f)
-                val lvl = (raw / peak).coerceIn(0f, 1f)
-                // Sube rápido con cada sílaba y cae algo más despacio, como un destello.
-                val next = if (lvl > shown) shown + (lvl - shown) * 0.22f else shown + (lvl - shown) * 0.07f
-                glow.floatValue = if (next < 0.02f) 0f else next
-                if (kotlin.math.abs(next - shown) < 0.01f && !(next < 0.02f && shown >= 0.02f)) continue
-                shown = next
-                // Vídeo ligero: no hay capa a la que aplicar filtro; el destello son solo los rayos.
-                if (surface || tv == null) continue
-                if (shown < 0.02f) { tv.setLayerPaint(base); continue }
-                if (lightVideo) {
-                    // De día el destello es más contraste alrededor del fondo (el dibujo se oscurece con la voz).
-                    val k = 1f + 0.6f * shown
-                    val b = floatArrayOf(videoBg.red * 255f, videoBg.green * 255f, videoBg.blue * 255f)
-                    cm.set(floatArrayOf(
-                        k, 0f, 0f, 0f, b[0] * (1 - k),
-                        0f, k, 0f, 0f, b[1] * (1 - k),
-                        0f, 0f, k, 0f, b[2] * (1 - k),
-                        0f, 0f, 0f, 1f, 0f,
-                    ))
-                    paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
-                    tv.setLayerPaint(paint)
-                    continue
-                }
-                // 1.0.33: más visible que en 0.9.119-1.0.32 (el usuario ya casi no lo notaba), sin
-                // llegar a lo de 0.9.117-0.9.118, que vio demasiado intenso.
-                val k = 1f + 0.55f * shown
+        var painted = 0f
+        fun step(ms: Long, speaking: Boolean) {
+            voice.step(ms, if (speaking) com.cockpitf30.assistant.SpeechPulse.level(System.currentTimeMillis()) else 0f)
+            // Vídeo ligero: no hay capa a la que aplicar filtro; el destello son solo los rayos.
+            if (surface || tv == null) return
+            val shown = glow.floatValue
+            if (kotlin.math.abs(shown - painted) < 0.01f && shown > 0f) return
+            painted = shown
+            if (shown == 0f) { tv.setLayerPaint(base); return }
+            if (lightVideo) {
+                // De día el destello es más contraste alrededor del fondo (el dibujo se oscurece con la voz).
+                val k = 1f + 0.6f * shown
+                val b = floatArrayOf(videoBg.red * 255f, videoBg.green * 255f, videoBg.blue * 255f)
                 cm.set(floatArrayOf(
-                    k, 0f, 0f, 0f, 8f * shown,
-                    0f, k, 0f, 0f, 22f * shown,
-                    0f, 0f, k * 1.08f, 0f, 44f * shown,
+                    k, 0f, 0f, 0f, b[0] * (1 - k),
+                    0f, k, 0f, 0f, b[1] * (1 - k),
+                    0f, 0f, k, 0f, b[2] * (1 - k),
                     0f, 0f, 0f, 1f, 0f,
                 ))
                 paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
                 tv.setLayerPaint(paint)
+                return
             }
-        } finally { tv?.setLayerPaint(base); glow.floatValue = 0f }
+            // 1.0.33: más visible que en 0.9.119-1.0.32 (el usuario ya casi no lo notaba), sin
+            // llegar a lo de 0.9.117-0.9.118, que vio demasiado intenso.
+            val k = 1f + 0.55f * shown
+            cm.set(floatArrayOf(
+                k, 0f, 0f, 0f, 8f * shown,
+                0f, k, 0f, 0f, 22f * shown,
+                0f, 0f, k * 1.08f, 0f, 44f * shown,
+                0f, 0f, 0f, 1f, 0f,
+            ))
+            paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
+            tv.setLayerPaint(paint)
+        }
+        try {
+            while (true) {
+                val speaking = com.cockpitf30.assistant.VoiceAssistant.state.value.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
+                // Callado y ya apagado: se mira 5 veces por segundo, sin pedir fotogramas.
+                if (!speaking && !voice.lit) { voice.quiet(); delay(200); continue }
+                // 30 veces por segundo y a la vez que lo demás que se mueve ([Tick30]); hasta la 1.0.137, a 60.
+                Tick30.next { ms -> step(ms, speaking) }
+            }
+        } finally { tv?.setLayerPaint(base); voice.quiet() }
     }
     // Vídeo ligero (1.0.67): el SurfaceView no se puede deslizar ni fundir, así que aparece al pararse
     // la página. Para que no salga de golpe, se tapa con el color de fondo (casi negro de noche) y la
@@ -206,18 +202,19 @@ internal fun AthosVideo(g: Geometry, width: Dp, geoCache: GeoCache, page: () -> 
                 .background(ownBg),
         ) {
             androidx.compose.runtime.key(surface, lightVideo, lux, advanced, fast) { LoopVideo(
-                if (fast) when { lux -> R.raw.athoox_core60_lux; advanced -> R.raw.athoox_core60_adv; light -> R.raw.athoox_core60_day; else -> R.raw.athoox_core60_night }
-                else when { lux -> R.raw.athoox_core_lux; advanced -> R.raw.athoox_core_adv; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
+                if (fast) when { lux -> R.raw.athoox_core60_lux; light -> R.raw.athoox_core60_day; else -> R.raw.athoox_core60_night }
+                else when { lux -> R.raw.athoox_core_lux; advanced -> R.raw.athoox_core_adv; light -> R.raw.athoox_core_day; else -> R.raw.athoox_core_night }, aspect = if (advanced) ADV_ASPECT else CORE_ASPECT, playing = visible && splashDone && !replaying && resumed,
                 modifier = Modifier.fillMaxSize(), focus = when { lux -> LUX_CORE_FOCUS; advanced -> ADV_CORE_FOCUS; else -> CORE_FOCUS },
                 anchor = androidx.compose.ui.geometry.Offset(0.5f, RING_Y),
                 onView = { texture[0] = it; it.isOpaque = true },
                 surface = surface,
+                fitHeight = if (advanced) ADV_FIT else 0f, nativeHeight = if (advanced) ADV_HEIGHT else 0,
                 onFirstFrame = { firstFrame.value = true },
             ) }
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 val a = glow.floatValue
                 if (a < 0.02f) return@Canvas
-                drawEnergy(Offset(size.width * 0.5f, size.height * RING_Y), size.height * 0.45f, a, glowClock.longValue, light)
+                drawEnergy(Offset(size.width * 0.5f, size.height * RING_Y), size.height * 0.45f, a, voice.ms.longValue, light)
             }
         }
     }
@@ -260,9 +257,16 @@ private val VIDEO_LUX_BG = Color(0xFF0A111A)
 private val LUX_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.514f)
 /**
  * athoox_core_adv.mp4 (1.0.133, Athoox «Avanzado»): el emblema 3D de la intro en reposo, con el ADN
- * ondulando y el núcleo respirando; bucle exacto de 10 s sobre negro, con el núcleo en el centro
- * del anillo. Se genera con tools/intro (make.py --loop y loop.sh). El foco es el centro del núcleo.
+ * ondulando y el núcleo respirando; bucle exacto de 10 s sobre negro. Se genera con tools/intro (make.py --loop y
+ * loop.sh). El foco es el centro del núcleo.
+ *
+ * 1.0.138: antes era una franja 4:1 de 240 o 320 líneas estirada a las 424 del panel, y se veía difusa. El emblema solo
+ * ocupa el centro, así que ahora el vídeo es solo eso (960×432, con 4 líneas de más arriba y abajo) y en la radio va a un
+ * píxel por píxel; lo de los lados es el mismo negro. A 30 por segundo, menos trabajo para el decodificador que antes.
  */
+private const val ADV_HEIGHT = 432
+private const val ADV_ASPECT = 960f / ADV_HEIGHT
+private const val ADV_FIT = ADV_HEIGHT / 424f
 private val VIDEO_ADV_BG = Color(0xFF000000)
 private val ADV_CORE_FOCUS = androidx.compose.ui.geometry.Offset(0.5f, 0.52f)
 

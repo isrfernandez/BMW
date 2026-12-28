@@ -362,15 +362,10 @@ class AppSettings(context: Context) {
         get() = prefs.getFloat(KEY_TANK, 57f)
         set(value) = prefs.edit().putFloat(KEY_TANK, value).apply()
 
-    /** Pedir a la caja CAN la velocidad y las rpm cada 100 ms (la app de la radio lo hace cada 500 ms). */
+    /** Pedir a la caja CAN la velocidad y las rpm (ver RadioCarSource.ASK_MS; la app de la radio lo hace cada 500 ms). */
     var canAskSpeed: Boolean
         get() = prefs.getBoolean(KEY_CAN_ASK_SPEED, true)
         set(value) = prefs.edit().putBoolean(KEY_CAN_ASK_SPEED, value).apply()
-
-    /** Cada cuánto se piden velocidad y rpm a la caja CAN, en ms (1.0.122: se puede probar más rápido). */
-    var canQueryMs: Int
-        get() = prefs.getInt("can_query_ms", 100)
-        set(value) = prefs.edit().putInt("can_query_ms", value).apply()
 
     /** Sonido deportivo por los altavoces: índice de EngineSound.Style (0 apagado). */
     var engineSound: Int

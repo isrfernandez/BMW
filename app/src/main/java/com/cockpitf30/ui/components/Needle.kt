@@ -69,6 +69,8 @@ internal class NeedleMotion(start: Float) {
     }
 }
 
+private const val SHOWS = 0.001f
+
 /** La aguja que sigue a [value]. Solo pide fotogramas mientras se mueve. */
 @Composable
 internal fun rememberNeedle(value: Float): State<Float> {
@@ -90,7 +92,8 @@ internal fun rememberNeedle(value: Float): State<Float> {
                 val now = System.nanoTime() / 1e9
                 motion.step(now, (now - before).toFloat())
                 before = now
-                out.floatValue = motion.pos
+                // Menos de medio píxel de barra no se ve: ni un repintado por eso (las rpm de crucero tiemblan sin parar).
+                if (abs(motion.pos - out.floatValue) >= SHOWS || motion.settled(now)) out.floatValue = motion.pos
             } while (!motion.settled(now))
         }
     }

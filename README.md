@@ -28,8 +28,8 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 - «Cállate» lo silencia 30 minutos; los avisos de seguridad siguen sonando.
 
 **Conducción y navegación**
-- Datos de viaje, resumen al aparcar (con QR para compartir la ubicación), rendimiento (fuerzas G, potencia estimada), ritmo y lectura de la carretera (pendiente, viento).
-- Radares y avisos de ruta, curvas y pendientes por delante (OpenStreetMap), km que quedan según Maps, tráfico de la DGT, modo túnel con posición estimada, llegada a casa.
+- Datos de viaje (también la cota más alta y más baja: «¿cuál ha sido la cota más alta del viaje?»), resumen al aparcar (con QR para compartir la ubicación), rendimiento (fuerzas G, potencia estimada), ritmo y lectura de la carretera (pendiente, viento).
+- Radares y avisos de ruta, curvas y pendientes por delante (OpenStreetMap, con altitudes de Open-Meteo y OpenTopoData de reserva), km que quedan según Maps, tráfico de la DGT, modo túnel con posición estimada, llegada a casa.
 
 **Más pantallas**
 - Tiempo (actual, por horas, por tramos, viento náutico, tiempo en destino) · Gasolineras con precios oficiales · Turismo cercano · Radio por Internet (baja el volumen cuando habla Maps o el asistente) · Teléfono · Apps en grupos reordenables.
@@ -42,7 +42,7 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 
 **Ajustes, Diagnóstico y demo**
 - Estilo visual **Athoox** (metal y cristal) o **iDrive Lux**; modos de color Normal / Sport / Night; día y noche automáticos según el sol; brillo, nivel nocturno y contraste de la app; voz; «Aligerar la radio».
-- Diagnóstico: datos del coche y tramas CAN, botón de voz, fluidez (FPS), vídeo, último cierre inesperado, latencias del asistente e informe para compartir.
+- Diagnóstico: datos del coche y tramas CAN, botón de voz, fluidez por pantalla con su causa (qué va lento y por qué, procesador e hilos), vídeo, último cierre inesperado, latencias del asistente e informe para compartir.
 - Demo: recorrido guiado por Madrid, con grabación de pantalla opcional.
 
 ---
@@ -57,7 +57,7 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 | Coche | BMW F30 diésel, depósito de 57 l, manual de 6 marchas |
 | CAN | Decodificador Raise, leído a través del servicio del fabricante (`android.car.server`) |
 
-**Datos del coche disponibles** (trama → dato): `0x12` contacto, cierre centralizado, freno de mano, litros de combustible, cinturón, gong · `0x16` velocidad y rpm (la app los pide cada 500 ms) · `0x20–0x22` botones del volante · `0x43–0x47` ajustes del coche (no cambian con la llave). El modo de conducción (Sport / Comfort / Eco Pro) no llega a la radio.
+**Datos del coche disponibles** (trama → dato): `0x12` contacto, cierre centralizado, freno de mano, litros de combustible, cinturón, gong · `0x16` velocidad y rpm (la app los pide cada 150 ms; la caja contesta cada unos 137) · `0x20–0x22` botones del volante · `0x43–0x47` ajustes del coche (no cambian con la llave). El modo de conducción (Sport / Comfort / Eco Pro) no llega a la radio.
 
 **No disponibles** con este decodificador: puertas, presión de neumáticos, temperatura de aceite, modo de conducción y consumo instantáneo. El puerto serie necesita root.
 
@@ -135,7 +135,7 @@ ui/               MainActivity, tema, pantallas y componentes Compose (cuadro, b
 ```
 
 - **Datos**: SharedPreferences `cockpit` (JSON) y ficheros internos (radares, puntos de interés, gasolineras, modelo de voz).
-- **Red**: `HttpURLConnection` + `org.json`. APIs gratuitas (Open-Meteo, OSM/Overpass, OSRM, Wikipedia, DGT, Ministerio, Esri) más las claves opcionales del usuario.
+- **Red**: `HttpURLConnection` + `org.json`. APIs gratuitas (Open-Meteo, OpenTopoData, OSM/Overpass, OSRM, Wikipedia, DGT, Ministerio, Esri) más las claves opcionales del usuario.
 - **Claves de API**: se guardan en Ajustes, en el dispositivo. Nunca en el repositorio.
 - **`tools/cuadro/`**: scripts de Python que generan las imágenes del marco del cuadro y sus medidas (`FrameImageData.kt`).
 

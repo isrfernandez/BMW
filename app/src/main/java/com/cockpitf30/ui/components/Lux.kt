@@ -350,16 +350,17 @@ fun DrawScope.drawLuxCrystal(center: Offset, radius: Float, angle: Float, glow: 
 @Composable
 fun LuxCrystal(modifier: Modifier = Modifier, spin: Boolean = true, glow: Float = 1f) {
     val angle = remember { mutableFloatStateOf(0.6f) }
-    // 25 fps con delay (no se despierta en cada vsync) y solo con la app delante.
+    // Con el reloj común (30 por segundo) y solo con la app delante.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
     val resumed = life.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     if (spin && resumed) LaunchedEffect(Unit) {
         val t0 = android.os.SystemClock.uptimeMillis() - ((angle.floatValue - 0.6f) / (2f * Math.PI.toFloat()) * 16_000f).toLong()
         while (true) {
-            kotlinx.coroutines.delay(40)
-            val t = android.os.SystemClock.uptimeMillis() - t0
-            angle.floatValue = 0.6f + (t % 16_000L) / 16_000f * (2f * Math.PI.toFloat())
+            Tick30.next {
+                val t = android.os.SystemClock.uptimeMillis() - t0
+                angle.floatValue = 0.6f + (t % 16_000L) / 16_000f * (2f * Math.PI.toFloat())
+            }
         }
     }
     Canvas(modifier.graphicsLayer()) {
@@ -672,8 +673,7 @@ fun LuxAthooxLogo(modifier: Modifier = Modifier, animate: Boolean = true) {
     if (animate && resumed) LaunchedEffect(Unit) {
         val t0 = android.os.SystemClock.uptimeMillis() - (clock.floatValue * 1000f).toLong()
         while (true) {
-            kotlinx.coroutines.delay(40)
-            clock.floatValue = ((android.os.SystemClock.uptimeMillis() - t0) % 600_000L) / 1000f
+            Tick30.next { clock.floatValue = ((android.os.SystemClock.uptimeMillis() - t0) % 600_000L) / 1000f }
         }
     }
     val light = Cockpit.Light

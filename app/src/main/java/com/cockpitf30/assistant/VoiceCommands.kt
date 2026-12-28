@@ -4,7 +4,7 @@ import com.cockpitf30.ui.screens.Screen
 import java.text.Normalizer
 
 /** Datos que el asistente sabe contar en voz alta. */
-enum class InfoTopic { RANGE, FUEL_NEAR, TYRES, WEATHER, TIME, DOORS, TRIP, SPEED, GUIDANCE, WIND }
+enum class InfoTopic { RANGE, FUEL_NEAR, TYRES, WEATHER, TIME, DOORS, TRIP, SPEED, GUIDANCE, WIND, ALTITUDE }
 
 /** Lo que el usuario ha pedido, ya interpretado. */
 enum class ParkingSend { SHARE, EMAIL }
@@ -600,6 +600,9 @@ object VoiceCommands {
             if (what.startsWith("gasolinera") || what == "donde repostar") return Command.Info(InfoTopic.FUEL_NEAR)
             if (what.length >= 4 && what !in setOf("algo", "eso", "esto")) return Command.Navigate(what)
         }
+
+        // «¿Cuál ha sido la cota más alta del trayecto?», «¿a qué altitud estamos?» (no «la altitud del Everest»).
+        if (AltitudeTalk.asked(t)) return Command.Info(InfoTopic.ALTITUDE)
 
         // Indicaciones de Google Maps: siguiente giro y llegada.
         if (has("siguiente giro", "proximo giro", "siguiente indicacion", "proxima indicacion", "siguiente maniobra", "por donde tengo que", "por donde sigo",

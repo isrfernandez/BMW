@@ -119,14 +119,6 @@ internal fun DrivingSettings(onOpen: (Screen) -> Unit) {
             if (style == 0) { style = 1; settings.engineSound = 1 }
             es.test()
         }
-        var query by remember { mutableStateOf(settings.canQueryMs) }
-        val queries = listOf(100, 70, 50, 30)
-        // Se refresca al volver a la pantalla: basta para ver si la caja aguanta.
-        val measured = if (es.gapAvgMs > 0) "Llegan cada ${es.gapAvgMs} ms de media (la más lenta, ${es.gapMaxMs} ms)." else "Aún no han llegado rpm de la caja CAN."
-        ChoiceRow("Leer revoluciones cada", "Más rápido, mejor sincronía (y aguja más fluida) si la caja aguanta. $measured",
-            queries.map { "$it ms" }, queries.indexOf(query).coerceAtLeast(0)) {
-            query = queries[it]; settings.canQueryMs = query
-        }
     }
     SettingGroup("Cuadro") {
         var shift by remember { mutableStateOf(settings.shiftIndicator) }

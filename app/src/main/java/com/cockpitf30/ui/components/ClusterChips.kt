@@ -258,33 +258,56 @@ internal fun CarInfoChips(avgConsumption: Float?, fuelLevel: Float?, modifier: M
 }
 
 /**
- * Fichas de la vista Athoox (antes eran etiquetas unidas al anillo con una línea, de otro estilo):
- * GPS y altitud a la izquierda, fuerza G y CAN a la derecha, justo encima de consumo/depósito y
- * viaje/tiempo, para no tapar el vídeo. Se refrescan dos veces por segundo y solo mientras se ven.
+ * Fichas de la vista Athoox, de una línea y arriba del todo (1.0.138): altitud y GPS a la izquierda, rumbo y fuerza G a la
+ * derecha, donde antes iban los rótulos de estado. Con un radar delante, su aviso ocupa el sitio de las de la derecha.
+ * Se refrescan dos veces por segundo y solo mientras se ven.
  */
 @Composable
-internal fun AthosChips(visible: () -> Boolean, modifier: Modifier, inset: Dp, canRate: () -> Float, bottom: Dp = 22.dp) {
+internal fun AthosChips(visible: () -> Boolean, modifier: Modifier, inset: Dp, top: Dp) {
     val shown by remember { derivedStateOf(visible) }
     if (!shown) return
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(500); tick++ } }
-    // Leer tick aquí hace que las fichas se recompongan con cada refresco y vuelvan a leer los datos.
+    // Leer tick aquí hace que se vuelvan a leer los datos con cada refresco; solo se rehace la ficha que cambia.
     if (tick < 0) return
     val route = RouteTracker.state.value
     val tel = com.cockpitf30.vehicle.telemetry.Telemetry.state.value
-    val g = kotlin.math.sqrt(tel.longG * tel.longG + tel.latG * tel.latG)
-    // Alto de una ficha (rótulo + cifra) más el hueco entre filas.
-    val above = bottom + 72.dp + 12.dp
+    val ahead = com.cockpitf30.nav.SpeedCameras.state.value.ahead
+    val here = route.position != null
     Box(modifier) {
-        Row(Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = above), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val acc = route.fix?.accuracyM?.roundToInt()
-            InfoChip("GPS", if (route.position != null && acc != null) "±$acc" else "--", if (route.position != null) "m" else "sin señal")
-            InfoChip("ALTITUD", tel.altitudeM?.roundToInt()?.toString() ?: "--", "m", accentColor = DriveModes.darkPalette.copper)
+        Row(Modifier.align(Alignment.TopStart).padding(start = inset, top = top), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SlimChip("ALTITUD", tel.altitudeM?.roundToInt()?.toString() ?: "--", "m", copper = true)
+            SlimChip("GPS", route.fix?.accuracyM?.roundToInt()?.takeIf { here }?.let { "±$it" } ?: "--", if (here) "m" else "sin señal")
         }
-        Row(Modifier.align(Alignment.BottomEnd).padding(end = inset, bottom = above), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InfoChip("FUERZA G", String.format(java.util.Locale.US, "%.2f", g).replace('.', ','), "g")
-            InfoChip("CAN", canRate().roundToInt().toString(), "tramas/s", accentColor = DriveModes.darkPalette.copper)
+        Row(Modifier.align(Alignment.TopEnd).padding(end = inset, top = top), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (ahead != null) SlimChip("RADAR", radarDistance(ahead.meters), ahead.camera.maxspeed?.let { "límite $it" } ?: "delante", width = 312.dp, alert = true)
+            else {
+                SlimChip("RUMBO", if (here) compass(route.bearing) else "--", if (here) "${(route.bearing.roundToInt() % 360 + 360) % 360}°" else "", width = 138.dp)
+                SlimChip("FUERZA", String.format(java.util.Locale.US, "%.2f", kotlin.math.hypot(tel.longG, tel.latG)).replace('.', ','), "g", width = 162.dp, copper = true)
+            }
         }
+    }
+}
+
+/** Punto cardinal de un rumbo en grados. */
+internal fun compass(b: Float) = listOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")[(((b % 360) + 360) % 360 / 45f).roundToInt() % 8]
+
+/** Ficha de una línea: rótulo, cifra y unidad. */
+@Composable
+private fun SlimChip(caption: String, value: String, unit: String, width: Dp = 150.dp, copper: Boolean = false, alert: Boolean = false) {
+    val accent = if (alert) RadarAlert else if (copper) DriveModes.darkPalette.copper else Cockpit.OnDarkAccent
+    Row(
+        Modifier.width(width).height(36.dp)
+            .background(if (alert) RadarAlert.copy(alpha = 0.22f) else Color(0xFF050B14).copy(alpha = 0.58f), ChipShape)
+            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.05f), accent.copy(alpha = if (alert) 0.9f else 0.4f))), ChipShape)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            FitText(caption, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, letterSpacing = 0.6.sp), color = Color.White.copy(alpha = if (alert) 0.95f else 0.6f), minSp = 9.sp)
+        }
+        Text(value, style = numeric(21, FontWeight.SemiBold), color = Cockpit.OnDark, maxLines = 1)
+        if (unit.isNotEmpty()) Text(" $unit", style = numeric(14, FontWeight.Medium), color = Cockpit.OnDarkDim, maxLines = 1)
     }
 }
 

@@ -11,6 +11,8 @@ Criterio de Israel: **premium es insinuar, no mostrar**. Negros profundos, azul 
 
 ## El emblema en bucle del cuadro
 
-`make.py <ffmpeg> bucle.mkv --loop` saca el mismo emblema en reposo: 10 s a 60 fps, con el ADN ondulando y el núcleo respirando. Todas las velocidades son vueltas enteras cada 10 s, así que empalma sin fundido. `loop.sh <ffmpeg> bucle.mkv <carpeta>` codifica los dos vídeos de la app: `athoox_core_adv.mp4` y `athoox_core60_adv.mp4`.
+`make.py <ffmpeg> bucle.mkv --loop` saca el mismo emblema en reposo: 10 s a 30 fps, con el ADN ondulando y el núcleo respirando. Todas las velocidades son vueltas enteras cada 10 s, así que empalma sin fundido. `loop.sh <ffmpeg> bucle.mkv <carpeta>` lo codifica: `athoox_core_adv.mp4`.
+
+Mide 960×432 porque es lo que ocupa el emblema en el panel de la radio (424 líneas, más 4 de margen arriba y abajo): se ve a un píxel por píxel, sin estirar. Los lados del panel son el mismo negro y los pone la app. Si cambia el tamaño, hay que cambiar también `ADV_HEIGHT` y `ADV_FIT` en `ClusterVideo.kt`.
 
 Necesita numpy, scipy, pillow y moderngl. Los tiempos del guion (`HIT`, `END`, `BEATS`) están repetidos en `make.py` y `sound.py`: si cambian en uno, hay que cambiarlos en el otro.

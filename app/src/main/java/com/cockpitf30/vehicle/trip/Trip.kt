@@ -36,6 +36,10 @@ data class Trip(
     val startLon: Double? = null,
     val endLat: Double? = null,
     val endLon: Double? = null,
+    /** Altitud más alta (y cuándo) y más baja del viaje, en metros; solo con el GPS fino y corregido. */
+    val altMaxM: Float? = null,
+    val altMaxAt: Long? = null,
+    val altMinM: Float? = null,
 ) {
     val endMillis: Long get() = if (finished) lastMoveMillis else lastMillis
     val durationMillis: Long get() = (endMillis - startMillis).coerceAtLeast(0)
@@ -92,6 +96,7 @@ data class Trip(
         put("bucketMs", bucketMs)
         startLat?.let { put("sla", it) }; startLon?.let { put("slo", it) }
         endLat?.let { put("ela", it) }; endLon?.let { put("elo", it) }
+        altMaxM?.let { put("altMax", it.toDouble()) }; altMaxAt?.let { put("altMaxAt", it) }; altMinM?.let { put("altMin", it.toDouble()) }
     }.toString()
 
     companion object {
@@ -118,6 +123,9 @@ data class Trip(
                     startLon = if (o.has("slo")) o.getDouble("slo") else null,
                     endLat = if (o.has("ela")) o.getDouble("ela") else null,
                     endLon = if (o.has("elo")) o.getDouble("elo") else null,
+                    altMaxM = if (o.has("altMax")) o.getDouble("altMax").toFloat() else null,
+                    altMaxAt = if (o.has("altMaxAt")) o.getLong("altMaxAt") else null,
+                    altMinM = if (o.has("altMin")) o.getDouble("altMin").toFloat() else null,
                 )
             }.getOrNull()
         }
@@ -132,6 +140,8 @@ data class TripInput(
     val gpsMeters: Double = 0.0,
     val fuelLevel: Float? = null,
     val carConsumption: Float? = null,
+    /** Metros sobre el nivel del mar, si se saben bien. */
+    val altitudeM: Float? = null,
 )
 
 /** Cálculo puro del viaje, sin Android, para poder probarlo. */
@@ -183,6 +193,10 @@ object TripMath {
             bucketSum = trip.bucketSum + shownSpeed * dt,
             bucketMs = trip.bucketMs + dt,
         )
+        input.altitudeM?.let { a ->
+            if (t.altMaxM.let { it == null || a > it }) t = t.copy(altMaxM = a, altMaxAt = input.now)
+            if (t.altMinM.let { it == null || a < it }) t = t.copy(altMinM = a)
+        }
         // Cierra los tramos completos de la gráfica.
         while (t.bucketMs >= t.sampleMs) {
             val avg = (t.bucketSum / t.bucketMs).roundToInt()

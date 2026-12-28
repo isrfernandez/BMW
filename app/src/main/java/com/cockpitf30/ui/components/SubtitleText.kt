@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -66,15 +65,17 @@ fun SubtitleText(s: AssistantState, modifier: Modifier = Modifier, style: TextSt
             if (l == null || !more) return@LaunchedEffect
             var last = 0L
             while (true) {
-                val t = withFrameNanos { it }
-                val pos = spokenChar(state, System.currentTimeMillis()).coerceIn(0f, text.length.toFloat())
-                val line = l.getLineForOffset(pos.toInt())
-                val a = l.getLineStart(line)
-                val frac = ((pos - a) / (l.getLineEnd(line) - a).coerceAtLeast(1)).coerceIn(0f, 1f)
-                val target = subtitleScroll(line + frac - 0.5f, l.lineCount) * (l.size.height.toFloat() / l.lineCount)
-                val dt = if (last == 0L) 0f else ((t - last) / 1e9f).coerceAtMost(0.1f)
-                last = t
-                y += (target - y) * (1f - exp(-dt / SMOOTH_S))
+                var target = 0f
+                Tick30.next { t ->
+                    val pos = spokenChar(state, System.currentTimeMillis()).coerceIn(0f, text.length.toFloat())
+                    val line = l.getLineForOffset(pos.toInt())
+                    val a = l.getLineStart(line)
+                    val frac = ((pos - a) / (l.getLineEnd(line) - a).coerceAtLeast(1)).coerceIn(0f, 1f)
+                    target = subtitleScroll(line + frac - 0.5f, l.lineCount) * (l.size.height.toFloat() / l.lineCount)
+                    val dt = if (last == 0L) 0f else ((t - last) / 1e3f).coerceAtMost(0.1f)
+                    last = t
+                    y += (target - y) * (1f - exp(-dt / SMOOTH_S))
+                }
                 // Ha callado y ya está en su sitio: ni un fotograma de más.
                 if (!state.speaking && abs(target - y) < 0.5f) break
             }

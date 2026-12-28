@@ -53,8 +53,8 @@ private fun OrbitLogo(res: Int, first: Color, second: Color, tiltDeg: Float, mod
     if (animate && resumed) LaunchedEffect(Unit) {
         val t0 = android.os.SystemClock.uptimeMillis() - (clock.floatValue * 1000f).toLong()
         while (true) {
-            kotlinx.coroutines.delay(40)
-            clock.floatValue = ((android.os.SystemClock.uptimeMillis() - t0) % 600_000L) / 1000f
+            // Con el reloj común: a su aire (cada 40 ms) caía entre los fotogramas de los demás y obligaba a dibujar los dos.
+            Tick30.next { clock.floatValue = ((android.os.SystemClock.uptimeMillis() - t0) % 600_000L) / 1000f }
         }
     }
     val light = Cockpit.Light

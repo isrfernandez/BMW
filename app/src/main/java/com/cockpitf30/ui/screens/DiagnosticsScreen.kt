@@ -427,14 +427,14 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     va.stateLog.value.forEach { appendLine(it) }
     appendLine()
     appendLine("== Fluidez")
-    com.cockpitf30.system.FrameStats.summary().forEach { appendLine(it) }
+    com.cockpitf30.system.FrameStats.summary(full = true).forEach { appendLine(it) }
     appendLine()
     appendLine("== Datos del coche (radio)")
     appendLine(vehicleSummary(vehicle))
     appendLine()
     appendLine("== Caja CAN (tramas callback.pt.canbus_cmd)")
     appendLine(canBoxSummary(values))
-    appendLine("rpm cada ${com.cockpitf30.drive.EngineSound.gapAvgMs} ms de media, la más lenta ${com.cockpitf30.drive.EngineSound.gapMaxMs} ms (pedidas cada ${AppSettings(context).canQueryMs} ms) · sonido: ${com.cockpitf30.drive.EngineSound.status}")
+    appendLine("rpm cada ${com.cockpitf30.drive.EngineSound.gapAvgMs} ms de media, la más lenta ${com.cockpitf30.drive.EngineSound.gapMaxMs} ms (pedidas cada ${com.cockpitf30.vehicle.source.RadioCarSource.ASK_MS} ms) · sonido: ${com.cockpitf30.drive.EngineSound.status}")
     com.cockpitf30.vehicle.source.CanBoxData.summary().forEach(::appendLine)
     appendLine("-- cambios de contenido (la más nueva arriba)")
     com.cockpitf30.vehicle.source.CanBoxData.changes().forEach(::appendLine)

@@ -260,8 +260,15 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
         ClusterIntro.done = true
         page.animateTo(p.toFloat(), tween(600, easing = FastOutSlowInEasing))
     }
-    val athosFeed = rememberAthosFeed { page.value < 0f }
-    val athosText = remember { AthosText() }
+    val athosVoice = remember { AthosVoice() }
+    // Para el informe de fluidez: qué página del cuadro se ve.
+    LaunchedEffect(Unit) {
+        try {
+            androidx.compose.runtime.snapshotFlow { page.value }.collect { p ->
+                com.cockpitf30.system.FrameStats.page = if (p < -0.5f) "Athoox" else if (p > 0.5f) "mapa" else "coche"
+            }
+        } finally { com.cockpitf30.system.FrameStats.page = null }
+    }
     var focused by remember { mutableStateOf(false) }
 
     val route by RouteTracker.state.collectAsStateWithLifecycle()
@@ -351,15 +358,16 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             drawPanel(geo, scene, rangeKm, serviceMark, measurer, overlay, pg, map, mapText, focused)
         }
         // 1a) Vídeo del cristal de Athos, recortado al panel y deslizándose con la página.
-        AthosVideo(g, maxWidth, geoCache) { page.value }
+        AthosVideo(g, maxWidth, geoCache, athosVoice) { page.value }
         // Fichas de abajo: con la imagen fija, dentro de la pantalla interior y sin tocar su borde.
         val chipBottom = imagePanel(g, maxWidth)?.let { (_, t, _, h) -> g.frameBottom - (t + h) + 12.dp } ?: 22.dp
-        // 1b) Vista Athos: solo pinta (y anima) mientras se ve, entrando por la izquierda.
+        // 1b) Vista Athoox: la voz sobre el vídeo; solo pinta mientras se ve, entrando por la izquierda.
+        val veil = DriveModes.videoScene != com.cockpitf30.ui.theme.VideoScene.ADVANCED
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             val pg = page.value
             if (pg >= 0f) return@Canvas
             val geo = geoCache.get(g, this)
-            drawAthosPanel(geo, pg, athosFeed, measurer, athosText, focused)
+            drawAthosPanel(geo, pg, athosVoice, veil, focused)
         }
         // 2) Marco (imagen fija, barras vacías en grafito).
         Canvas(Modifier.fillMaxSize().graphicsLayer()) {
@@ -433,14 +441,13 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             inset = g.contentInset + 34.dp,
             bottom = chipBottom,
         )
-        // Vista Athoox: GPS, altitud, fuerza G y CAN en fichas como las de abajo, encima de ellas.
+        // Vista Athoox: altitud, GPS, rumbo y fuerza G en fichas de una línea, arriba, para no tapar a Athoox.
         AthosChips(
             { page.value < -0.4f },
             Modifier.fillMaxWidth().height(g.frameBottom)
                 .graphicsLayer { alpha = (-page.value * 1.6f - 0.6f).coerceIn(0f, 1f) },
             inset = g.contentInset + 34.dp,
-            canRate = { athosFeed.canRate },
-            bottom = chipBottom,
+            top = (imagePanel(g, maxWidth)?.get(1) ?: g.frameTop) + 14.dp,
         )
         StatusLine(
             state, status,

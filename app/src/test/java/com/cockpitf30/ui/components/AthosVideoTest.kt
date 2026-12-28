@@ -78,6 +78,24 @@ class AthosVideoTest {
         assertEquals(0, loc[1])
     }
 
+    /** 1.0.138: el del «Avanzado» va a su tamaño (sin estirar), centrado y con el corazón en su sitio. */
+    @Test fun advancedClipIsShownPixelForPixel() {
+        var root: View? = null
+        rule.setContent {
+            root = LocalView.current
+            Box(Modifier.size(1452.dp, 426.dp)) {
+                LoopVideo(R.raw.athoox_core_adv, 960f / 432f, playing = false, Modifier.fillMaxSize(), focus = Offset(0.5f, 0.52f), anchor = Offset(0.5f, RING_Y), fitHeight = 432f / 424f, nativeHeight = 432)
+            }
+        }
+        rule.waitForIdle()
+        val tv = textureViews(root!!.rootView).single()
+        assertEquals(960, tv.width)
+        assertEquals(432, tv.height)
+        val loc = IntArray(2).also { tv.getLocationInWindow(it) }
+        assertEquals(246, loc[0])
+        assertEquals(-3, loc[1])
+    }
+
     @Test fun clusterAndSplashCompose() {
         rule.setContent {
             CockpitTheme {

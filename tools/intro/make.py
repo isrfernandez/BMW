@@ -1,7 +1,7 @@
 """Intro «Avanzado» de Athoox: el emblema modelado en 3D y descubierto por la luz. 1920x720, 30 fps, 12,6 s.
 
 Uso: python make.py <ffmpeg> <salida.mp4> [--still t1,t2,... hoja.png]
-     python make.py <ffmpeg> <salida.mkv> --loop   el emblema en bucle del cuadro (10 s, 60 fps, 1280x320 sin pérdidas)
+     python make.py <ffmpeg> <salida.mkv> --loop   el emblema en bucle del cuadro (10 s, 30 fps, 960x432 sin pérdidas)
 Necesita numpy, pillow y moderngl.
 """
 import subprocess, sys, os
@@ -210,10 +210,10 @@ if "--still" in sys.argv:
     if len(ts) > 2: ims = [x.resize((960, 360), Image.LANCZOS) for x in ims]
     c = 1 if len(ts) <= 2 else 2; w, h = ims[0].size; sh = Image.new("RGB", (w * c, h * ((len(ims) + c - 1) // c)))
     [sh.paste(x, (w * (j % c), h * (j // c))) for j, x in enumerate(ims)]; sh.save(sys.argv[i + 2]); sys.exit()
-if LOOP:   # La franja del cuadro (4:1), con el núcleo en el centro del anillo (RING_Y) y los bordes fundidos a negro.
-    x = np.clip(np.minimum(np.arange(W), W - 1 - np.arange(W)) / 420, 0, 1); y = np.clip((561 - np.arange(562)) / 70, 0, 1); mask = ((x * x * (3 - 2 * x))[None] * (y * y * (3 - 2 * y))[:, None])[..., None].astype("f4")
-    enc = subprocess.Popen([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x562", "-r", "60", "-i", "-", "-vf", "pad=2264:566:172:4:black,scale=1280:320:flags=area", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0", OUT], stdin=subprocess.PIPE)
-    for i in range(int(T * 60)): enc.stdin.write((frame(i / 60)[:562] * mask + .5).astype(np.uint8).tobytes())
+if LOOP:   # Solo el centro del cuadro, a un píxel por píxel en la radio (960 de ancho por 424 de alto, más 4 de margen arriba y abajo): núcleo en el centro del anillo (RING_Y) y bordes a negro.
+    x = np.clip((593 - np.abs(np.arange(W) - 960.)) / 250, 0, 1); y = np.clip((547 - np.arange(H)) / 56, 0, 1); mask = ((x * x * (3 - 2 * x))[None] * (y * y * (3 - 2 * y))[:, None])[..., None].astype("f4")
+    enc = subprocess.Popen([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "30", "-i", "-", "-vf", "scale=1554:582:flags=lanczos,crop=960:432:297:11", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0", OUT], stdin=subprocess.PIPE)
+    for i in range(int(T * 30)): enc.stdin.write((frame(i / 30) * mask + .5).astype(np.uint8).tobytes())
     enc.stdin.close(); enc.wait(); sys.exit()
 enc = subprocess.Popen([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-pix_fmt", "yuv444p", OUT], stdin=subprocess.PIPE)
 for i in range(int(round(DUR * FPS))): enc.stdin.write(frame(i / FPS).tobytes())

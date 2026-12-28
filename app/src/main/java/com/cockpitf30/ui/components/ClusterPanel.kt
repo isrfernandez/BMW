@@ -30,13 +30,11 @@ import kotlin.math.sin
 // Contenido del panel central: vista Athoox, puntos de página, coche en 3/4 y sus marcadores.
 
 /** Vista Athos dentro del panel: entra por la izquierda (página −1). */
-internal fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, feed: AthosFeed, tm: TextMeasurer, st: AthosText, focused: Boolean) {
+internal fun DrawScope.drawAthosPanel(g: GeoPx, page: Float, voice: AthosVoice, veil: Boolean, focused: Boolean) {
     val (panel, bounds, pw) = panelShape(g)
     clipPath(panel) {
         translate(left = (-1f - page) * pw) {
-            // Lo que entra la esquina de arriba (recortada en diagonal) respecto al borde del panel.
-            val edgeInset = (g.fm.at(FrameImageData.panelLeft, bounds.top + g.dp(2f)) ?: bounds.left) - bounds.left
-            clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, feed, tm, st, edgeInset) }
+            clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawAthos(bounds, voice, veil) }
         }
     }
     val edge = if (focused) Cyan.copy(alpha = 0.9f) else Color.Transparent

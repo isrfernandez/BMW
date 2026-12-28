@@ -260,6 +260,7 @@ class Conversation {
                 InfoTopic.DOORS -> "las puertas"
                 InfoTopic.TRIP -> "el viaje"
                 InfoTopic.SPEED -> "la velocidad"
+                InfoTopic.ALTITUDE -> "la altitud"
                 InfoTopic.GUIDANCE -> "las indicaciones del navegador"
             }
             is Command.Station -> "las gasolineras cercanas"

@@ -265,6 +265,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    androidx.compose.runtime.SideEffect { com.cockpitf30.system.FrameStats.screen = screen.label }
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 

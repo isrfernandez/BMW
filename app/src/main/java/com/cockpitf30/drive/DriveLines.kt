@@ -84,8 +84,9 @@ object DriveLines {
     fun grade(g: com.cockpitf30.nav.GradeAhead, inM: Int, humor: Int, random: Random = Random.Default): String {
         val p = abs(g.pct).roundToInt()
         val len = ((g.lengthM / 100f).roundToInt() * 100).coerceAtLeast(300)
-        val plain = if (g.pct < 0) "Bajada pronunciada del $p por ciento en $inM metros, durante unos $len metros. Usa el freno motor."
-        else "Subida fuerte del $p por ciento en $inM metros, durante unos $len metros. Quizá toque reducir una marcha."
+        val at = if (inM <= 0) "ya mismo" else "en $inM metros"
+        val plain = if (g.pct < 0) "Bajada pronunciada del $p por ciento $at, durante unos $len metros. Usa el freno motor."
+        else "Subida fuerte del $p por ciento $at, durante unos $len metros. Quizá toque reducir una marcha."
         return spice(plain, humor / 3, random, "La gravedad avisa.", "Nada que el diésel no pueda con su par.")
     }
 
