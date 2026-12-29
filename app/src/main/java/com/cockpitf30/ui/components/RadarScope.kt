@@ -1,12 +1,6 @@
 package com.cockpitf30.ui.components
 
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -43,13 +37,14 @@ val RadarAlert = Color(0xFFFF3B30)
  */
 @Composable
 fun RadarScope(state: CameraState, modifier: Modifier = Modifier, rangeM: Float = 2000f, rings: List<Float> = listOf(500f, 1000f, 2000f), labels: Boolean = true) {
-    val t = rememberInfiniteTransition(label = "radar")
-    val sweep by t.animateFloat(0f, 360f, infiniteRepeatable(tween(3000, easing = LinearEasing)), label = "sweep")
-    val blink by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "blink")
+    val clock = rememberTick30()
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val label = numeric(12, FontWeight.Medium)
-    // Capa propia: el barrido se repinta en cada fotograma sin arrastrar al resto de la pantalla.
+    // Capa propia: el barrido se repinta sin arrastrar al resto de la pantalla.
     Canvas(modifier.graphicsLayer()) {
+        val t = clock.longValue
+        val sweep = (t % 3_000L) * 360f / 3_000f
+        val blink = 0.3f + 0.7f * (kotlin.math.abs(t % 840L - 420L) / 420f)
         val c = center
         val r = size.minDimension / 2 - 2.dp.toPx()
         val accent = Cockpit.BlueLight

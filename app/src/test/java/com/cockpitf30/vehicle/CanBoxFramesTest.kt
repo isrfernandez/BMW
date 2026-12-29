@@ -24,13 +24,13 @@ class CanBoxFramesTest {
 
     @Test fun elDedoEnLaPantallaNoLlenaElRegistro() {
         val data = com.cockpitf30.vehicle.source.CanBoxData
-        data.mark("voy a pulsar SPORT")
+        data.feed(CanBoxFrames.make(0x46, hex("01 63 01")))
         data.feed(CanBoxFrames.make(0x46, hex("01 64 01")))
         // Del informe del 23/12: cientos de 0x50 con la posición del dedo.
         for (y in 0..500) data.feed(CanBoxFrames.make(0x50, hex("01 00 FF 84 03") + byteArrayOf((y and 0xFF).toByte(), (y shr 8).toByte())))
         val log = data.changes()
         assertTrue(log.none { "  50 " in it })
-        assertTrue(log[0].endsWith("46 01 64 01") && "SPORT" in log[1])
+        assertTrue(log[0].endsWith("46 01 64 01") && log[1].endsWith("46 01 63 01"))
     }
 
     @Test fun badChecksumIsRejected() {

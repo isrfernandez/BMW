@@ -658,7 +658,11 @@ internal fun launch(context: Context, intent: Intent) {
     }
 }
 
-enum class Screen { HOME, CARDS, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM, CONNECTIONS, QUIZ }
+enum class Screen(/** Para el informe de fluidez. */ val label: String) {
+    HOME("Inicio"), CARDS("Tarjetas"), VEHICLE("Vehículo"), TRIP("Viaje"), APPS("Apps"), DIAGNOSTICS("Diagnóstico"), SETTINGS("Ajustes"),
+    WEATHER("Tiempo"), PHONE("Teléfono"), FUEL("Gasolineras"), PERFORMANCE("Rendimiento"), ROUTE("Ruta"), MAINTENANCE("Mantenimiento"),
+    RADIO("Radio"), TOURISM("Turismo"), CONNECTIONS("Conexiones"), QUIZ("Juego"),
+}
 
 /** Aviso en la tarjeta del juego cuando hay una partida a medias. */
 @Composable

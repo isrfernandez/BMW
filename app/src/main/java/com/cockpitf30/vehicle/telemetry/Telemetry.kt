@@ -23,11 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.max
@@ -111,8 +106,13 @@ object Telemetry {
     private var lastBearing: Float? = null
     private var lastBearingAt = 0L
 
-    // Corrección de la altitud: cota del terreno menos lo que da el GPS (o el barómetro).
+    // Corrección de la altitud: cota del terreno menos lo que da el GPS (o el barómetro). Se guarda: en una misma zona
+    // apenas cambia, y así la altitud es buena desde el primer momento, también sin cobertura.
     @Volatile private var demOffset: Float? = null
+    private var demJob: Job? = null
+    private var demRetryAt = 0L
+    /** La corrección con la que está hecho el perfil. */
+    private var usedOffset = 0f
     private var baroOffset: Float? = null
     private var lastDemAt = 0L
 
@@ -136,6 +136,7 @@ object Telemetry {
         val ctx = context.applicationContext
         appContext = ctx
         gravity = loadGravity(ctx)
+        ctx.getSharedPreferences("cockpit", Context.MODE_PRIVATE).let { p -> if (p.contains("alt_offset")) demOffset = p.getFloat("alt_offset", 0f) }
         DragTimes.load(ctx)
         val sm = ctx.getSystemService(SensorManager::class.java)
         sensors = sm
@@ -147,7 +148,7 @@ object Telemetry {
         job = scope.launch {
             while (isActive) {
                 tick()
-                maybeFetchElevation()
+                maybeFetchElevation(scope)
                 delay(TICK_MS)
             }
         }
@@ -306,6 +307,14 @@ object Telemetry {
         var ascent = s.ascentM
         var descent = s.descentM
         var slopePct = s.slopePct
+        val shift = (demOffset ?: 0f) - usedOffset
+        if (shift != 0f && baroAlt == null) {
+            // Cambia la corrección, no el terreno: se mueve todo el perfil a la vez. Antes ese salto parecía una cuesta.
+            usedOffset += shift
+            altSmooth = altSmooth?.plus(shift)
+            climbRef = climbRef?.plus(shift)
+            profile = profile.map { it.copy(altM = it.altM + shift) }
+        }
         if (alt != null) {
             altSmooth = altSmooth?.let { it + (alt - it) * (if (baroAlt != null) 0.3f else 0.08f) } ?: alt
             val sm = altSmooth!!
@@ -361,29 +370,33 @@ object Telemetry {
         return b + (baroOffset ?: 0f)
     }
 
-    /** Cada 2 minutos, la cota del terreno donde estamos (Open-Meteo) para corregir el GPS. */
-    private suspend fun maybeFetchElevation() {
+    /**
+     * Cada 2 minutos, la cota del terreno donde estamos para corregir el GPS; si falla, otra vez a los 20 s. Va aparte del
+     * reloj de la telemetría: antes lo esperaba y, con mala cobertura, las G y la potencia se paraban hasta 16 s.
+     */
+    private fun maybeFetchElevation(scope: CoroutineScope) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastDemAt < 120_000) return
+        if (demJob?.isActive == true || now < demRetryAt || lastDemAt > 0 && now - lastDemAt < 120_000) return
         val fix = lastFix ?: return
         val gps = gpsAlt ?: return
-        lastDemAt = now
-        val dem = withContext(Dispatchers.IO) { runCatching { fetchElevation(fix.latitude, fix.longitude) }.getOrNull() } ?: return
-        val off = dem - gps
-        // Con el coche en marcha el GPS baila: media suave salvo la primera vez.
-        demOffset = demOffset?.let { it + (off - it) * 0.3f } ?: off
+        demRetryAt = now + 20_000
+        demJob = scope.launch(Dispatchers.IO) {
+            val dem = runCatching { com.cockpitf30.nav.Elevations.of(listOf(com.cockpitf30.nav.GeoPoint(fix.latitude, fix.longitude))).first() }.getOrNull() ?: return@launch
+            lastDemAt = SystemClock.elapsedRealtime()
+            val off = dem - gps
+            // Con el coche en marcha el GPS baila: media suave salvo la primera vez.
+            val next = demOffset?.let { it + (off - it) * 0.3f } ?: off
+            demOffset = next
+            appContext?.getSharedPreferences("cockpit", Context.MODE_PRIVATE)?.edit()?.putFloat("alt_offset", next)?.apply()
+        }
     }
 
-    private fun fetchElevation(lat: Double, lon: Double): Float? {
-        val url = URL("https://api.open-meteo.com/v1/elevation?latitude=%.5f&longitude=%.5f".format(Locale.US, lat, lon))
-        val c = url.openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 8000
-        return try {
-            if (c.responseCode != 200) null
-            else JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("elevation")?.optDouble(0)?.toFloat()?.takeIf { !it.isNaN() }
-        } finally {
-            c.disconnect()
-        }
+    /** La altitud de ahora si es de fiar para apuntarla en el viaje: corregida con el terreno y con el GPS fino y reciente. */
+    fun goodAltitude(): Float? {
+        val fix = lastFix ?: return null
+        if (demOffset == null || !fix.hasAccuracy() || fix.accuracy > 20f) return null
+        if (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos > 5_000_000_000L) return null
+        return _state.value.altitudeM
     }
 
     private fun lerp(a: V3, b: V3, k: Float) = V3(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k)

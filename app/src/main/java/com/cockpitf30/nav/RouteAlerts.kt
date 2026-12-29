@@ -115,6 +115,9 @@ object RouteAlerts {
      */
     @Volatile var demoScripted = false
 
+    /** Lo que espera un aviso a que haya hueco en la conversación. */
+    internal fun pendingMs(c: AlertCategory) = if (c == AlertCategory.WIND || c == AlertCategory.REST || c == AlertCategory.FUEL) 90_000L else 30_000L
+
     fun hide() { _current.value = null }
     fun show(a: RouteAlert) { _current.value = a }
     fun visible(a: RouteAlert?, now: Long) = a != null && now - a.at < VISIBLE_MS
@@ -141,8 +144,14 @@ object RouteAlerts {
                 ?.let { v -> prefetch = scope.launch(Dispatchers.IO) { Wiki.load(v.poi) } }
         }
 
+        // Un peligro no espera detrás de un aviso de turismo que no encuentra hueco.
+        if (AlertCategory.SAFETY in on) choose(near, setOf(AlertCategory.SAFETY), null, now, false, memory)?.let { v ->
+            val a = build(v, null, null)
+            if (send(a, now)) { memory.mark(a, now); return }
+        }
+
         pending?.let { p ->
-            if (now - p.at > 30_000) pending = null
+            if (now - p.at > pendingMs(p.category)) { AlertLog.add("no dicho, sin hueco: ${p.title}"); pending = null }
             else if (!leisureHeld(p.category, now)) { if (send(p, now)) pending = null; return }
         }
 
@@ -211,8 +220,10 @@ object RouteAlerts {
     fun deliverNow(a: RouteAlert): Boolean = if (demoScripted) true else send(a, System.currentTimeMillis())
 
     private fun send(a: RouteAlert, now: Long): Boolean {
-        val d = deliver ?: return true
+        // Sin quien lo diga aún (arrancando) espera su turno; antes se daba por dicho y se perdía.
+        val d = deliver ?: return false
         if (!d(a)) return false
+        AlertLog.add("dicho: ${a.title}")
         val shown = a.copy(at = now)
         _current.value = shown
         if (a.category == AlertCategory.TOURISM) lastTourism = shown

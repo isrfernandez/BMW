@@ -7,7 +7,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
@@ -46,9 +45,8 @@ private fun rememberSceneTime(): State<Float> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val offset = (time.floatValue * 1e9).toLong()
-            val start = withFrameNanos { it } - offset
-            while (true) withFrameNanos { time.floatValue = (it - start) / 1e9f }
+            val start = Tick30.next() - (time.floatValue * 1000f).toLong()
+            while (true) Tick30.next { time.floatValue = (it - start) / 1000f }
         }
     }
     return time

@@ -84,8 +84,9 @@ object DriveLines {
     fun grade(g: com.cockpitf30.nav.GradeAhead, inM: Int, humor: Int, random: Random = Random.Default): String {
         val p = abs(g.pct).roundToInt()
         val len = ((g.lengthM / 100f).roundToInt() * 100).coerceAtLeast(300)
-        val plain = if (g.pct < 0) "Bajada pronunciada del $p por ciento en $inM metros, durante unos $len metros. Usa el freno motor."
-        else "Subida fuerte del $p por ciento en $inM metros, durante unos $len metros. Quizá toque reducir una marcha."
+        val at = if (inM <= 0) "ya mismo" else "en $inM metros"
+        val plain = if (g.pct < 0) "Bajada pronunciada del $p por ciento $at, durante unos $len metros. Usa el freno motor."
+        else "Subida fuerte del $p por ciento $at, durante unos $len metros. Quizá toque reducir una marcha."
         return spice(plain, humor / 3, random, "La gravedad avisa.", "Nada que el diésel no pueda con su par.")
     }
 
@@ -158,6 +159,10 @@ object DriveLines {
         val plain = "Vuelve la cobertura. Actualizo el tiempo y los avisos."
         return spice(plain, humor, random, "Ya estamos otra vez conectados al mundo.", "Internet ha vuelto. Lo echaba de menos.")
     }
+
+    /** En marcha y sin GPS desde que arrancó. Sin bromas: faltan avisos de seguridad. */
+    fun noGps() = "Voy sin GPS. Hasta que enganche, los radares te los aviso a ojo, y no puedo avisarte de curvas ni de pendientes."
+    fun gpsFound() = "Ya tengo GPS. Vuelvo a vigilar radares, curvas y pendientes."
 
     /** La broma va según el humor ([Personality.jokeChance]); si no, la frase sola. */
     private fun spice(plain: String, humor: Int, random: Random, vararg quips: String): String {

@@ -4,7 +4,7 @@ import com.cockpitf30.ui.screens.Screen
 import java.text.Normalizer
 
 /** Datos que el asistente sabe contar en voz alta. */
-enum class InfoTopic { RANGE, FUEL_NEAR, TYRES, WEATHER, TIME, DOORS, TRIP, SPEED, GUIDANCE, WIND }
+enum class InfoTopic { RANGE, FUEL_NEAR, TYRES, WEATHER, TIME, DOORS, TRIP, SPEED, GUIDANCE, WIND, ALTITUDE }
 
 /** Lo que el usuario ha pedido, ya interpretado. */
 enum class ParkingSend { SHARE, EMAIL }
@@ -79,6 +79,18 @@ sealed interface Command {
     data object QuizPause : Command
     data object QuizResume : Command
     data object QuizStop : Command
+    /** «No» a «¿otra partida?»: se cierra el juego y se vuelve al Inicio. */
+    data object QuizBye : Command
+    /** «Recuerda que me gusta el flamenco». */
+    data class Remember(val text: String) : Command
+    /** De quién era lo que había que recordar («de Paco»). */
+    data class RememberFor(val text: String, val who: String) : Command
+    /** «Olvida lo del flamenco»; null = todo lo aprendido. */
+    data class ForgetNote(val about: String?, val confirmed: Boolean = false) : Command
+    /** «¿Qué sabes de mí?» */
+    data object WhatYouKnow : Command
+    /** «Cuando diga modo viaje, pon la radio». */
+    data class Teach(val shortcut: DriverMemory.Shortcut) : Command
     /** «¿Quién viene conmigo?». */
     data object AskPassengers : Command
     /** «Esta es mi casa»: guardar la posición actual como casa. */
@@ -435,6 +447,7 @@ object VoiceCommands {
         if (t in setOf("continua", "sigue", "sigue hablando", "continua hablando", "sigue por favor", "continua por favor", "por donde ibas", "donde te habias quedado")) return Command.Resume
         if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa", "vale vale", "dejalo", "dejalo ya", "ya esta bien")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
+        learn(t, text)?.let { return it }
         silence(t, ::has)?.let { return it }
         passenger(t, text)?.let { return it }
         quiz(t)?.let { return it }
@@ -588,6 +601,9 @@ object VoiceCommands {
             if (what.length >= 4 && what !in setOf("algo", "eso", "esto")) return Command.Navigate(what)
         }
 
+        // «¿Cuál ha sido la cota más alta del trayecto?», «¿a qué altitud estamos?» (no «la altitud del Everest»).
+        if (AltitudeTalk.asked(t)) return Command.Info(InfoTopic.ALTITUDE)
+
         // Indicaciones de Google Maps: siguiente giro y llegada.
         if (has("siguiente giro", "proximo giro", "siguiente indicacion", "proxima indicacion", "siguiente maniobra", "por donde tengo que", "por donde sigo",
                 "donde giro", "cuanto falta", "a que hora llego", "hora de llegada", "cuando llego", "cuando llegamos", "a que hora llegamos")) return Command.Info(InfoTopic.GUIDANCE)
@@ -656,6 +672,25 @@ object VoiceCommands {
             words.size >= 3 && (words.contains("eres") || words.contains("estas")) && !isRealQuestion(t) -> Command.Chat("aboutme")
             else -> Command.Unknown(t)
         }
+    }
+
+    private val REMEMBER = Regex("(?i)^(?:oye,? |athoox,? |por favor,? )*(?:recuerda|acu[eé]rdate(?: de)?|apunta|ap[uú]ntate|ten en cuenta|que sepas|quiero que (?:sepas|recuerdes)|no olvides|no te olvides de|aprende) que (.+)$")
+    private val FROM_NOW = Regex("(?i)^(?:a partir de ahora|de ahora en adelante|la pr[oó]xima vez|siempre que|cada vez que),? (.+)$")
+    private val FORGET = Regex("^(?:olvida|olvidate de|borra) (?:que|lo de que|lo de|lo del) (.+)$")
+
+    /** Lo que se le enseña ([DriverMemory]). [raw]: la frase tal cual, para guardarla con tildes y mayúsculas. */
+    private fun learn(t: String, raw: String): Command? {
+        if (Regex("^(?:que|dime que|cuentame que|dime lo que|cuentame lo que) (?:sabes|has aprendido|recuerdas)(?: tu)? (?:de|sobre|acerca de) mi$|^que has aprendido$").matches(t)) return Command.WhatYouKnow
+        if (Regex("^(?:olvida|borra) (?:todo )?lo que (?:sabes|has aprendido|recuerdas)(?: (?:de|sobre) mi)?$").matches(t)) return Command.ForgetNote(null)
+        FORGET.find(t)?.let { return Command.ForgetNote(it.groupValues[1]) }
+        DriverMemory.teach(raw)?.let { return Command.Teach(it) }
+        REMEMBER.find(raw.trim())?.let { return Command.Remember(DriverMemory.tidy(it.groupValues[1])) }
+        // «A partir de ahora, brillo al 50» es una orden; «a partir de ahora háblame de usted», algo que recordar.
+        FROM_NOW.find(raw.trim())?.let { m ->
+            val c = parse(m.groupValues[1])
+            if (c is Command.Unknown || c is Command.Chat) return Command.Remember(DriverMemory.tidy(raw))
+        }
+        return null
     }
 
     /** Órdenes de la radio; solo si se nombra la radio, una emisora o se pide «sintoniza». */

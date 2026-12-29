@@ -176,6 +176,18 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("assistant_voice_over", false)
         set(value) = prefs.edit().putBoolean("assistant_voice_over", value).apply()
 
+    /** 1.0.137: lo que Athoox ha aprendido de este conductor y sus órdenes propias (ver DriverMemory). */
+    var assistantMemory: String?
+        get() = prefs.getString("assistant_memory", null)
+        set(value) = prefs.edit().putString("assistant_memory", value).apply()
+    var assistantShortcuts: String?
+        get() = prefs.getString("assistant_shortcuts", null)
+        set(value) = prefs.edit().putString("assistant_shortcuts", value).apply()
+    /** Aprender también de lo que se dice charlando, no solo de «recuerda que…». */
+    var assistantLearn: Boolean
+        get() = prefs.getBoolean("assistant_learn", true)
+        set(value) = prefs.edit().putBoolean("assistant_learn", value).apply()
+
     /** Las órdenes (lo que va tras «Hola Athos») con el reconocedor de Google, si la radio lo tiene. */
     var commandsWithGoogle: Boolean
         get() = prefs.getBoolean("commands_with_google", true)
@@ -350,15 +362,10 @@ class AppSettings(context: Context) {
         get() = prefs.getFloat(KEY_TANK, 57f)
         set(value) = prefs.edit().putFloat(KEY_TANK, value).apply()
 
-    /** Pedir a la caja CAN la velocidad y las rpm cada 100 ms (la app de la radio lo hace cada 500 ms). */
+    /** Pedir a la caja CAN la velocidad y las rpm (ver RadioCarSource.ASK_MS; la app de la radio lo hace cada 500 ms). */
     var canAskSpeed: Boolean
         get() = prefs.getBoolean(KEY_CAN_ASK_SPEED, true)
         set(value) = prefs.edit().putBoolean(KEY_CAN_ASK_SPEED, value).apply()
-
-    /** Cada cuánto se piden velocidad y rpm a la caja CAN, en ms (1.0.122: se puede probar más rápido). */
-    var canQueryMs: Int
-        get() = prefs.getInt("can_query_ms", 100)
-        set(value) = prefs.edit().putInt("can_query_ms", value).apply()
 
     /** Sonido deportivo por los altavoces: índice de EngineSound.Style (0 apagado). */
     var engineSound: Int

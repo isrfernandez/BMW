@@ -68,9 +68,19 @@ object RoadAhead {
     private const val GRADE_WIN_M = 300f
     private const val MATCH_M = 30.0
     private const val MATCH_DEG = 40f
-    private val ENDPOINTS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+    private val ENDPOINTS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
 
     @Volatile private var ways: List<RoadWay> = emptyList()
+    /** Qué vías pasan por cada nodo. Se hace una vez por descarga: rehacerlo cada segundo, con más de mil vías, era trabajo de más. */
+    private var indexed: List<RoadWay>? = null
+    private var index: Map<Long, List<Pair<RoadWay, Int>>> = emptyMap()
+    @Synchronized private fun nodes(w: List<RoadWay>): Map<Long, List<Pair<RoadWay, Int>>> {
+        if (indexed === w) return index
+        val m = HashMap<Long, MutableList<Pair<RoadWay, Int>>>()
+        for (way in w) way.nodes.forEachIndexed { i, n -> m.getOrPut(n) { ArrayList(1) } += way to i }
+        indexed = w; index = m
+        return m
+    }
     @Volatile private var center: GeoPoint? = null
     private var fetchJob: Job? = null
     private var lastFail = 0L
@@ -84,6 +94,9 @@ object RoadAhead {
 
     fun reset() { ways = emptyList(); center = null; grades = emptyList(); gradesFrom = null; lastPath = emptyList() }
 
+    /** Para el informe de Diagnóstico. */
+    fun status(): String = "${ways.size} tramos cargados · camino por delante ${lastPath.size * STEP_M.toInt()} m · ${grades.size} pendientes fuertes a la vista · ${Elevations.status()}"
+
     /** Para las pruebas. */
     internal fun setWays(w: List<RoadWay>) { ways = w }
 
@@ -96,20 +109,24 @@ object RoadAhead {
         val c = center
         if (netOk && fetchJob?.isActive != true && now - lastFail > 120_000 && (c == null || RouteTracker.distance(c, pos) > REFETCH_M)) {
             fetchJob = scope.launch(Dispatchers.IO) {
-                runCatching { fetch(pos) }.onSuccess { ways = it; center = pos }.onFailure { lastFail = System.currentTimeMillis() }
+                runCatching { fetch(pos) }.onSuccess { ways = it; center = pos }.onFailure {
+                    lastFail = System.currentTimeMillis()
+                    AlertLog.add("curvas y pendientes: no se ha podido descargar la carretera (${it.message ?: it.javaClass.simpleName})")
+                }
             }
         }
-        val path = path(ways, pos, heading, AHEAD_M) ?: return emptyList<GeoPoint>() to emptyList()
+        val path = path(ways, pos, heading, AHEAD_M) ?: run { lastPath = emptyList(); return emptyList<GeoPoint>() to emptyList() }
         lastPath = path
         // Altitud a lo largo del camino cada 20 s (una sola petición con todos los puntos).
         if (netOk && gradeJob?.isActive != true && now - lastGradeAt > 20_000 && path.size > 30) {
             lastGradeAt = now
             val samples = path.filterIndexed { i, _ -> i % 10 == 0 } // cada 100 m
             gradeJob = scope.launch(Dispatchers.IO) {
-                runCatching { elevations(samples) }.onSuccess { alt ->
+                runCatching { Elevations.of(samples) }.onSuccess { alt ->
                     grades = steepGrades(alt, 100f)
                     gradesFrom = pos
-                }
+                    grades.firstOrNull()?.let { AlertLog.add("pendiente vista: ${it.pct.roundToInt()} % a ${(it.startM / 100).roundToInt() * 100} m") }
+                }.onFailure { AlertLog.add("pendientes: sin altitudes (${it.message ?: it.javaClass.simpleName})") }
             }
         }
         return path to curves(path)
@@ -152,8 +169,7 @@ object RoadAhead {
         val raw = ArrayList<GeoPoint>()
         raw += bestPoint!!
         // 2) Hacia delante, por la continuación más recta en cada cruce.
-        val byNode = HashMap<Long, MutableList<Pair<RoadWay, Int>>>()
-        for (w in ways) w.nodes.forEachIndexed { i, n -> byNode.getOrPut(n) { ArrayList() } += w to i }
+        val byNode = nodes(ways)
         var dir = dir0
         var idx = if (dir0.forward) seg + 1 else seg - 1 // siguiente nodo
         var total = 0.0
@@ -292,7 +308,9 @@ object RoadAhead {
     }
 
     internal fun parse(json: String): List<RoadWay> {
-        val arr = JSONObject(json).optJSONArray("elements") ?: return emptyList()
+        val root = JSONObject(json)
+        root.optString("remark").takeIf { it.contains("error", ignoreCase = true) }?.let { error("Overpass: " + it.take(80)) }
+        val arr = root.optJSONArray("elements") ?: return emptyList()
         val out = ArrayList<RoadWay>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -329,20 +347,6 @@ object RoadAhead {
             c.outputStream.use { it.write(body.toByteArray()) }
             if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
             c.inputStream.bufferedReader().use { it.readText() }
-        } finally { c.disconnect() }
-    }
-
-    /** Altitud del terreno en cada punto (Open-Meteo, hasta 100 por petición). */
-    private fun elevations(pts: List<GeoPoint>): List<Float> {
-        val list = pts.take(100)
-        val lat = list.joinToString(",") { "%.5f".format(Locale.US, it.lat) }
-        val lon = list.joinToString(",") { "%.5f".format(Locale.US, it.lon) }
-        val c = URL("https://api.open-meteo.com/v1/elevation?latitude=$lat&longitude=$lon").openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 8000
-        return try {
-            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
-            val a = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("elevation")
-            List(a.length()) { a.getDouble(it).toFloat() }
         } finally { c.disconnect() }
     }
 }

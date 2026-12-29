@@ -224,6 +224,10 @@ fun LoopVideo(
     volume: Float = 0f,
     /** Con [surface]: por encima de otro vídeo que también vaya directo a la pantalla (la intro sobre el del cuadro). */
     onTop: Boolean = false,
+    /** > 0: no cubre el hueco; mide esta parte de su alto y se queda centrado, con los lados al aire. */
+    fitHeight: Float = 0f,
+    /** Con [fitHeight]: líneas del vídeo. Si sale casi a ese tamaño, se deja justo en él: un píxel por píxel, sin reescalar. */
+    nativeHeight: Int = 0,
 ) {
     val ctx = LocalContext.current
     val owner = remember { Any() }
@@ -246,12 +250,15 @@ fun LoopVideo(
         val cw = constraints.maxWidth.toFloat()
         val ch = constraints.maxHeight.toFloat()
         val ra = aspect * region.width / region.height
-        val vw = if (cw / ch > ra) cw / region.width else ch / region.height * aspect
+        val fit = (ch * fitHeight).let { if (nativeHeight > 0 && kotlin.math.abs(it / nativeHeight - 1f) < 0.02f) nativeHeight.toFloat() else it }
+        val vw = if (fit > 0f) fit * aspect else if (cw / ch > ra) cw / region.width else ch / region.height * aspect
         val vh = vw / aspect
         // Sin salirse de la franja (el rango puede quedar vacío por redondeo: entonces, su borde).
         fun clamp(v: Float, lo: Float, hi: Float) = if (lo <= hi) v.coerceIn(lo, hi) else hi
-        val x = clamp(anchor.x * cw - focus.x * vw, cw - region.right * vw, -region.left * vw)
-        val y = clamp(anchor.y * ch - focus.y * vh, ch - region.bottom * vh, -region.top * vh)
+        val px = anchor.x * cw - focus.x * vw
+        val py = anchor.y * ch - focus.y * vh
+        val x = if (fit > 0f) px else clamp(px, cw - region.right * vw, -region.left * vw)
+        val y = if (fit > 0f) py else clamp(py, ch - region.bottom * vh, -region.top * vh)
         // Más grande que el hueco: se coloca desde la esquina (unbounded) y el sobrante se recorta.
         AndroidView(
             factory = { c ->

@@ -265,6 +265,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    androidx.compose.runtime.SideEffect { com.cockpitf30.system.FrameStats.screen = screen.label }
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
@@ -391,24 +392,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
         }
     }
     // Radares: el aviso hablado lo pone CockpitApp (sigue aunque la pantalla de la app no esté).
-    // Avisos en ruta (peligros, descanso, turismo, combustible): los dice el asistente.
-    DisposableEffect(Unit) {
-        // Los avisos van dirigidos al conductor, al estilo TARS: «Capi, curva cerrada a la derecha…».
-        // Turismo y dónde comer son sugerencias largas: esos, sin nombre delante.
-        val deliver: (com.cockpitf30.nav.RouteAlert) -> Boolean = { a ->
-            val casual = a.category == com.cockpitf30.nav.AlertCategory.TOURISM || a.category == com.cockpitf30.nav.AlertCategory.FOOD
-            // Radares, peligros, viento y descanso se dicen aunque Athoox esté en silencio.
-            val important = a.category == com.cockpitf30.nav.AlertCategory.RADAR || a.category == com.cockpitf30.nav.AlertCategory.SAFETY ||
-                a.category == com.cockpitf30.nav.AlertCategory.WIND || a.category == com.cockpitf30.nav.AlertCategory.REST
-            // 1.0.117: un peligro en ruta no espera, como un radar: corta el turismo o la charla y luego los retoma.
-            if (a.category == com.cockpitf30.nav.AlertCategory.SAFETY) {
-                VoiceAssistant.announce(com.cockpitf30.assistant.Personality.addressed(a.speech), urgent = true)
-                true
-            } else VoiceAssistant.announceIfFree(if (casual) a.speech else com.cockpitf30.assistant.Personality.addressed(a.speech), important)
-        }
-        com.cockpitf30.nav.RouteAlerts.deliver = deliver
-        onDispose { if (com.cockpitf30.nav.RouteAlerts.deliver === deliver) com.cockpitf30.nav.RouteAlerts.deliver = null }
-    }
+    // Los avisos en ruta también se dicen desde CockpitApp.
     LaunchedEffect(Unit) {
         com.cockpitf30.weather.RouteWeather.load(ctx)
         while (true) {

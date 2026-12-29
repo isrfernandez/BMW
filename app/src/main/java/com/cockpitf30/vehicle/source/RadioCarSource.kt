@@ -112,16 +112,15 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
     }
 
     /**
-     * Pide a la caja la trama 0x16 (velocidad y rpm) cada [AppSettings.canQueryMs] (100 ms por defecto). La app de la radio lo hace
-     * cada 500 ms y se nota el retraso; a 100 ms la aguja va al ritmo del motor. Es una trama de
-     * solo 6 bytes.
+     * Pide a la caja la trama 0x16 (velocidad y rpm) cada [ASK_MS]. La app de la radio lo hace cada 500 ms y se nota el
+     * retraso. Es una trama de solo 6 bytes.
      */
     private suspend fun askSpeed(car: VendorCar) {
         val settings = AppSettings(context)
         val frame = CanBoxFrames.query(CanBoxFrames.TYPE_DYNAMIC)
         var reported = false
         while (true) {
-            delay(settings.canQueryMs.coerceIn(20, 500).toLong())
+            delay(ASK_MS)
             if (!settings.canAskSpeed || !CanBoxData.baseSeen) continue
             val result = runCatching { car.sendCanbus(frame) }
             if (!reported) {
@@ -152,6 +151,11 @@ class RadioCarSource(private val context: Context) : VehicleDataSource {
     }
 
     companion object {
+        /**
+         * Cada cuánto se piden velocidad y rpm. La caja contesta cada unos 137 ms: a 150 responde siempre y no se la machaca (hasta
+         * la 1.0.137 se elegía en Ajustes, 100 de fábrica). La aguja ya cubre el hueco entre dos datos.
+         */
+        const val ASK_MS = 150L
         private const val POLL_MS = 300L
         private const val IDLE_PUBLISH_MS = 2000L
         private val BROADCASTS = listOf(

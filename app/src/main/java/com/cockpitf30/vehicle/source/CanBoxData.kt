@@ -28,9 +28,6 @@ object CanBoxData {
      */
     fun changes(): List<String> = changeLog.toList()
 
-    /** Deja una marca en el registro («voy a pulsar SPORT») para saber después qué cambió con cada pulsación. */
-    fun mark(what: String) = log("──── $what")
-
     private fun log(line: String) {
         changeLog.addFirst("${java.time.LocalTime.now().format(time)}  $line")
         while (changeLog.size > 300) changeLog.pollLast()

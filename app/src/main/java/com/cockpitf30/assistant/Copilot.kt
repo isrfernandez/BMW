@@ -34,6 +34,9 @@ data class CopilotSnapshot(
     val camerasNear: Int = 0,
     /** Sitios turísticos a menos de 5 km (nombres). */
     val sightsNear: List<String> = emptyList(),
+    /** Altitud de ahora y la más alta del viaje, en metros. */
+    val altM: Int? = null,
+    val altMaxM: Int? = null,
 )
 
 /** Una frase del copiloto; con [yes], es una pregunta y un «sí» hace esa orden. */

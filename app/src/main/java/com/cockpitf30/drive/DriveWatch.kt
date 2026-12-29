@@ -48,7 +48,7 @@ class RoadWatch(
 }
 
 /** Qué pasa con la cobertura ahora. */
-enum class CoverageEvent { BLIND_IN, BLIND_OUT, NO_DATA, DATA_BACK }
+enum class CoverageEvent { BLIND_IN, BLIND_OUT, NO_DATA, DATA_BACK, NO_GPS, GPS_FOUND }
 
 /**
  * Túnel o zona sin cobertura: el GPS deja de mandar posiciones con el coche en marcha (a ciegas) o
@@ -72,21 +72,32 @@ class CoverageWatch(
     var blindSince = 0L
         private set
     private var netLostSince = 0L
+    private var noGpsSince = 0L
+    private var noGpsSaid = false
     private var noDataAnnounced = false
     private var lastNoDataAt = 0L
     /** Hubo que esperar por la red (para refrescar lo pendiente al volver). */
     var dataPending = false
         private set
 
-    fun reset() { blind = false; blindAnnounced = false; blindSince = 0L; netLostSince = 0L; noDataAnnounced = false; dataPending = false }
+    fun reset() { blind = false; blindAnnounced = false; blindSince = 0L; netLostSince = 0L; noDataAnnounced = false; dataPending = false; noGpsSince = 0L; noGpsSaid = false }
 
     /**
      * Cada segundo. [gpsAgeMs]: desde la última posición real del GPS (null si nunca ha llegado una,
-     * p. ej. en un garaje al arrancar: así no se anuncia nada). [netOk]: internet funciona.
+     * p. ej. en un garaje al arrancar: solo se avisa si se lleva un rato en marcha). [netOk]: internet funciona.
      */
     fun tick(now: Long, gpsAgeMs: Long?, speedKmh: Float?, netOk: Boolean): CoverageEvent? {
         val moving = (speedKmh ?: 0f) >= 15f
         if (!netOk) { if (netLostSince == 0L) netLostSince = now; dataPending = true } else netLostSince = 0L
+
+        // 1.0.137: en marcha y el GPS no ha dado ni una posición: se dice una vez (sin él no hay curvas ni pendientes).
+        if (gpsAgeMs != null) {
+            noGpsSince = 0L
+            if (noGpsSaid) { noGpsSaid = false; return CoverageEvent.GPS_FOUND }
+        } else if (moving && !noGpsSaid) {
+            if (noGpsSince == 0L) noGpsSince = now
+            else if (now - noGpsSince >= NO_GPS_MS) { noGpsSaid = true; return CoverageEvent.NO_GPS }
+        }
 
         if (!blind) {
             if (gpsAgeMs != null && gpsAgeMs >= lostMs && moving) { blind = true; blindSince = now - gpsAgeMs }
@@ -114,6 +125,8 @@ class CoverageWatch(
         }
         return null
     }
+
+    private companion object { const val NO_GPS_MS = 90_000L }
 
     /** Lo pendiente ya se actualizó (red de vuelta sin haberlo anunciado). */
     fun refreshed() { dataPending = false }

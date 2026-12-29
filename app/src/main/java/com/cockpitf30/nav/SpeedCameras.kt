@@ -67,13 +67,15 @@ object SpeedCameras {
     private const val NEAR_M = 3000.0
     private const val AHEAD_M = 1200.0
     private const val AHEAD_DEG = 35f
-    private val ENDPOINTS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+    private const val ROUGH_M = 500.0
+    private const val ROUGH_MIN_KMH = 25
+    private val ENDPOINTS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
 
     private val _state = MutableStateFlow(CameraState())
     val state: StateFlow<CameraState> = _state.asStateFlow()
 
-    /** Se llama con el radar que acaba de entrar en zona de aviso (para decirlo en voz alta). */
-    @Volatile var onAlert: ((CameraView) -> Unit)? = null
+    /** Se llama con el radar que acaba de entrar en zona de aviso (para decirlo en voz alta); true = sin GPS, distancia a ojo. */
+    @Volatile var onAlert: ((CameraView, Boolean) -> Unit)? = null
 
     private var job: Job? = null
     private var fetchJob: Job? = null
@@ -114,7 +116,8 @@ object SpeedCameras {
                 if (pos != null) {
                     // Aparte: la descarga puede tardar y no debe parar los avisos.
                     if (real == null && fetchJob?.isActive != true) fetchJob = scope.launch { runCatching { maybeFetch(ctx, pos) } }
-                    update(pos, route.bearing)
+                    val rough = route.live && !route.estimated && route.fix?.fromGps == false
+                    update(pos, route.bearing, rough, com.cockpitf30.vehicle.VehicleRepository.state.value.speedKmh ?: 0)
                 }
                 delay(1000)
             }
@@ -138,16 +141,21 @@ object SpeedCameras {
         val result = withContext(Dispatchers.IO) { runCatching { fetch(pos) } }
         result.onSuccess { cams ->
             center = pos
+            AlertLog.add("radares descargados: ${cams.size}")
             edit { it.copy(cameras = cams, loading = false, error = null, updatedAt = System.currentTimeMillis()) }
             saveCache(ctx, pos, cams)
         }.onFailure {
             lastFail = System.currentTimeMillis()
+            AlertLog.add("radares: no se han podido descargar (${it.message ?: it.javaClass.simpleName}); sigo con ${s.cameras.size} guardados")
             edit { s -> s.copy(loading = false, error = it.message ?: it.javaClass.simpleName) }
         }
     }
 
-    /** Distancias y aviso con la posición y el rumbo actuales. */
-    fun update(pos: GeoPoint, bearing: Float) {
+    /**
+     * Distancias y aviso con la posición y el rumbo actuales. [rough]: solo hay posición de la red (decenas de metros
+     * de error y sin rumbo): se avisa de los radares cercanos estén donde estén, si el coche se mueve ([speedKmh]).
+     */
+    fun update(pos: GeoPoint, bearing: Float, rough: Boolean = false, speedKmh: Int = 0) {
         val s = _state.value
         val near = s.cameras.asSequence()
             .map { CameraView(it, RouteTracker.distance(pos, it.point), relative(RouteTracker.bearingBetween(pos, it.point), bearing)) }
@@ -159,7 +167,8 @@ object SpeedCameras {
                 // Si el mapa dice hacia dónde mira, solo cuenta si vamos en ese sentido.
                 (v.camera.direction?.let { abs(relative(it, bearing)) < 60f } ?: true)
         }
-        if (real == null && ahead != null && ahead.meters < 600 && alerted.add(ahead.camera.id)) onAlert?.invoke(ahead)
+        val due = if (rough) near.firstOrNull()?.takeIf { speedKmh >= ROUGH_MIN_KMH && it.meters < ROUGH_M } else ahead?.takeIf { it.meters < 600 }
+        if (real == null && due != null && alerted.add(due.camera.id)) onAlert?.invoke(due, rough)
         // Olvida los avisos de los radares que ya quedan lejos, para volver a avisar otro día.
         if (alerted.size > 0) alerted.retainAll(near.filter { it.meters < 1500 }.map { it.camera.id }.toSet())
         // Si entretanto ha cambiado la lista (descarga o demo), en un segundo se vuelve a medir.
@@ -211,7 +220,11 @@ object SpeedCameras {
 
     /** Respuesta de Overpass: nodos radar y relaciones «enforcement» que los nombran como device. */
     fun parse(json: String): List<SpeedCamera> {
-        val elements = JSONObject(json).optJSONArray("elements") ?: return emptyList()
+        val root = JSONObject(json)
+        // Si la consulta se pasa de tiempo, Overpass contesta 200 con un «remark» y sin elementos: antes se guardaba
+        // como «aquí no hay radares» y valía una semana.
+        root.optString("remark").takeIf { it.contains("error", ignoreCase = true) }?.let { error("Overpass: " + it.take(80)) }
+        val elements = root.optJSONArray("elements") ?: return emptyList()
         val nodes = LinkedHashMap<Long, JSONObject>()
         val relInfo = HashMap<Long, JSONObject>()
         for (i in 0 until elements.length()) {
@@ -272,6 +285,8 @@ object SpeedCameras {
                 if (c.has("dir")) c.getDouble("dir").toFloat() else null,
             )
         }
+        // Una lista vacía guardada puede ser de una descarga fallida (hasta la 1.0.136): se vuelve a pedir.
+        if (cams.isEmpty()) return@runCatching
         center = GeoPoint(o.getDouble("lat"), o.getDouble("lon"))
         edit { it.copy(cameras = cams, updatedAt = o.getLong("time")) }
     }

@@ -148,7 +148,7 @@ object DemoTour {
             delay(400)
             VoiceAssistant.demoAsk(ASK_CHAT)
         },
-        Step(Screen.HOME, "Copiloto · charla con foto", "El copiloto saca conversación: «¿Cuál fue tu primer coche?». Contestas tras el pitido y te sigue el hilo.", 20, clusterPage = -1) {
+        Step(Screen.HOME, "Copiloto · charla con foto", "El copiloto saca conversación: «¿Cuál fue tu primer coche?». Contestas tras el aviso y te sigue el hilo.", 20, clusterPage = -1) {
             delay(400)
             VoiceAssistant.demoChatQuestion(CHAT_QUESTION)
             speaks(); quiet()

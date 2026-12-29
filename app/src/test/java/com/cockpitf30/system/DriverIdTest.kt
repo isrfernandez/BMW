@@ -49,6 +49,12 @@ class DriverIdTest {
         assertTrue(VoicePrint.score(ctx, isra.id, VoicePrint.Heard(v(0f, 0f, 1f), 100, 0L))!! < VoicePrint.MISMATCH)
     }
 
+    @Test fun olvidaLoDeLasLlaves() {
+        prefs.edit().clear().putString("carkey_x", "[]").putString("start_frames", "[]").putString("otra", "1").commit()
+        DriverId.forgetKeys(ctx)
+        assertEquals(setOf("otra"), prefs.all.keys)
+    }
+
     @Test fun wifiAndNames() {
         prefs.edit().clear().commit()
         assertEquals("iPhone de Isra", DriverId.clean("\"iPhone de Isra\""))

@@ -6,11 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +57,9 @@ private val AssistantState.active get() = phase == AssistantPhase.LISTENING || p
 /** Pensando la respuesta, sin estar hablando ni escuchando. */
 val AssistantState.pondering get() = thinking && (phase == AssistantPhase.WAITING || phase == AssistantPhase.NO_MODEL)
 
+/** El micrófono aún se está abriendo: todavía no se puede hablar. */
+val AssistantState.micOpening get() = opening && phase == AssistantPhase.LISTENING && engine == "Google" && heard.isNullOrBlank()
+
 /** La respuesta recién dicha, mientras aún toca dejarla a la vista para leerla (o null). */
 fun AssistantState.lingeringReply(now: Long): String? =
     reply?.takeIf { it.isNotBlank() && phase != AssistantPhase.ANSWERING && now < replyUntil }
@@ -92,7 +91,7 @@ fun assistantStatus(s: AssistantState, now: Long): String = if (s.pondering) "Pe
     AssistantPhase.DOWNLOADING -> "Descargando la voz (${VoiceModel.SIZE_MB} MB)… ${((s.progress ?: 0f) * 100).toInt()} %"
     AssistantPhase.NO_MODEL -> "Sin voz sin conexión" + (s.error?.let { " ($it)" } ?: "") + " · toca para hablar"
     AssistantPhase.LOADING -> "Preparando el reconocimiento…"
-    AssistantPhase.LISTENING -> s.heard?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else if (s.followUp) "Sigo escuchando…" else "Te escucho…"
+    AssistantPhase.LISTENING -> s.heard?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else if (s.micOpening) "Un momento…" else if (s.followUp) "Sigo escuchando…" else "Te escucho…"
     AssistantPhase.ANSWERING -> s.reply ?: ""
     AssistantPhase.WAITING, AssistantPhase.PAUSED ->
         s.reply?.takeIf { now - s.replyAt < REPLY_VISIBLE_MS || now < s.replyUntil } ?: "Di «Hola Athoox» o toca aquí"
@@ -123,11 +122,12 @@ fun VoiceWave(theme: CardTheme, s: AssistantState, modifier: Modifier = Modifier
         },
         tween(120), label = "amp",
     )
-    val t by rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(if (s.active) 1400 else 3200, easing = LinearEasing)), label = "t",
-    )
-    // Capa propia: la onda se repinta en cada fotograma sin arrastrar a la pantalla que tiene debajo.
+    // Con el micro sin usar, la onda es casi una raya: quieta, para que el Inicio en reposo no obligue a redibujar nada.
+    val clock = rememberTick30(listening)
+    val lap = if (s.active) 1_400L else 3_200L
+    // Capa propia: la onda se repinta sin arrastrar a la pantalla que tiene debajo.
     Canvas(modifier.graphicsLayer()) {
+        val t = (clock.longValue % lap) * (2 * PI).toFloat() / lap
         val colors = listOf(theme.to, theme.from, Color.White)
         for (k in 0 until 3) {
             val path = Path()
@@ -181,20 +181,6 @@ fun AssistantCardBody() {
 }
 
 /**
- * 1.0.119: lo que cabe en la burbuja (tres líneas). Una respuesta corta, entera; una larga (turismo, la charla,
- * una pregunta con sus opciones) sigue a la voz desde la frase que está diciendo, con «…» delante, en vez de
- * cortarse al final y no verse nunca la pregunta.
- */
-internal fun subtitle(reply: String, from: Int): String {
-    if (reply.length <= SUBTITLE_FITS || from <= 0 || from >= reply.length) return reply
-    val rest = reply.substring(from).trim()
-    return if (rest.isEmpty()) reply else "… $rest"
-}
-
-/** Lo que cabe en tres líneas de la burbuja, más o menos. */
-internal const val SUBTITLE_FITS = 150
-
-/**
  * Burbuja que aparece abajo, en cualquier pantalla, mientras el asistente escucha o responde:
  * así se ve qué ha entendido aunque no se esté en el Inicio.
  */
@@ -219,16 +205,16 @@ fun BoxScope.AssistantOverlay() {
                 val heard = s.heard
                 val showReply = (lingering || s.speaking) && heard.isNullOrBlank()
                 if (s.phase == AssistantPhase.LISTENING && showReply) {
-                    Text(subtitle(s.reply.orEmpty(), s.readFrom), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Text(if (s.paused) "En pausa · di «sigue» para continuar" else "Puedes seguir sin decir «Hola Athoox»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
+                    SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
+                    Text(if (s.paused) "En pausa · di «sigue» para continuar" else if (s.micOpening) "Un momento…" else "Te escucho, habla ahora", style = MaterialTheme.typography.bodyMedium, color = if (s.paused || s.micOpening) Cockpit.TextDim else Cockpit.BlueLight)
                 } else if (s.phase == AssistantPhase.LISTENING) {
                     // 1.0.120: mientras piensa también escucha (por si añades algo): se ve «Pensando…».
                     val pensando = s.thinking && heard.isNullOrBlank()
-                    Text(if (pensando) "Pensando…" else if (heard.isNullOrBlank()) (if (s.paused) "En pausa · di «sigue» para continuar" else if (s.followUp) "Sigo escuchando…" else "Te escucho…") else "«$heard»", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (pensando) "Pensando…" else if (heard.isNullOrBlank()) (if (s.paused) "En pausa · di «sigue» para continuar" else if (s.micOpening) "Un momento…" else if (s.followUp) "Sigo escuchando, habla ahora" else "Te escucho, habla ahora") else "«$heard»", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(if (pensando) "Si quieres añadir algo, sigue hablando" else if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else {
                     if (!heard.isNullOrBlank()) Text("«$heard»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (s.pondering) "Pensando…" else subtitle(s.reply.orEmpty(), if (s.speaking) s.readFrom else 0), Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (s.pondering) Text("Pensando…", style = MaterialTheme.typography.headlineSmall) else SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
                 }
             }
         }

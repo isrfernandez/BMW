@@ -249,16 +249,25 @@ internal fun AssistantSettings() {
             onMinus = { assistant.setHumor(ctx, humor - 5) }, onPlus = { assistant.setHumor(ctx, humor + 5) })
         val levels = listOf(0, 25, 50, 75, 100)
         ChoiceRow("Niveles rápidos", null, levels.map { "$it %" }, levels.indexOf(humor)) { assistant.setHumor(ctx, levels[it]) }
-        // Los conductores (y su llave) están en Ajustes › Usuarios.
+        // Los conductores están en Ajustes › Usuarios.
         var name by remember { mutableStateOf(settings.assistantUserName) }
         ActionRow(
             "Memoria",
-            (name?.let { "Sabe que te llamas $it." } ?: "Aún no sabe tu nombre: ponlo en Usuarios.") + " Olvidar borra también las frases recientes.",
+            (name?.let { "Sabe que te llamas $it." } ?: "Aún no sabe tu nombre: ponlo en Usuarios.") + " Olvidar borra también lo aprendido y las frases recientes.",
             "Olvidar",
         ) {
             assistant.forgetMemory(ctx)
             name = null
         }
+        var learn by remember { mutableStateOf(settings.assistantLearn) }
+        ToggleRow("Aprender de lo que le cuentas", "Al charlar recuerda tus gustos y costumbres, no los de tus acompañantes. Lo aprendido se manda a Gemini con cada charla. También: «recuerda que…» y «¿qué sabes de mí?».", learn) {
+            learn = it; settings.assistantLearn = it
+        }
+        val known by assistant.memory.collectAsStateWithLifecycle()
+        val taught by assistant.shortcuts.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { assistant.loadMemory(ctx) }
+        known.reversed().forEach { n -> ActionRow("«${n.text}»", null, "Olvidar") { assistant.forgetNote(ctx, n) } }
+        taught.forEach { s -> ActionRow("Cuando dices «${s.phrase}»", s.order, "Olvidar") { assistant.forgetShortcut(ctx, s) } }
     }
 }
 

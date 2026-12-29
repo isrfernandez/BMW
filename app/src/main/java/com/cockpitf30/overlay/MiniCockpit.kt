@@ -84,7 +84,9 @@ import com.cockpitf30.nav.SpeedCameras
 import com.cockpitf30.system.AppSettings
 import com.cockpitf30.ui.MainActivity
 import com.cockpitf30.ui.components.glassPanel
+import com.cockpitf30.ui.components.SubtitleText
 import com.cockpitf30.ui.components.lingeringReply
+import com.cockpitf30.ui.components.micOpening
 import com.cockpitf30.ui.components.radarDistance
 import com.cockpitf30.ui.theme.Cockpit
 import com.cockpitf30.ui.theme.CockpitOverlayTheme
@@ -343,10 +345,11 @@ internal fun MiniCockpitBar(
             last[0]?.let { TourismCard(it) { com.cockpitf30.nav.RouteAlerts.hide() } }
         }
         AnimatedVisibility(bubble != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            Text(
-                bubble.orEmpty(),
-                Modifier.padding(top = 8.dp).widthIn(max = 760.dp)
-                    .glassPanel(22.dp, Cockpit.BlueLight, smoke = 0.92f).padding(horizontal = 22.dp, vertical = 12.dp),
+            val panel = Modifier.padding(top = 8.dp).widthIn(max = 760.dp)
+                .glassPanel(22.dp, Cockpit.BlueLight, smoke = 0.92f).padding(horizontal = 22.dp, vertical = 12.dp)
+            if (bubble != null && bubble == voice.reply) SubtitleText(voice, panel, MaterialTheme.typography.titleMedium, Cockpit.Text)
+            else Text(
+                bubble.orEmpty(), panel,
                 style = MaterialTheme.typography.titleMedium,
                 color = Cockpit.Text,
                 maxLines = 3,
@@ -358,7 +361,7 @@ internal fun MiniCockpitBar(
 
 /** Lo que se enseña bajo la barra: lo que oye mientras escucha y la respuesta unos segundos. */
 private fun bubbleText(s: AssistantState, now: Long): String? = if (s.thinking && s.phase != AssistantPhase.ANSWERING && s.phase != AssistantPhase.LISTENING) "Pensando…" else when (s.phase) {
-    AssistantPhase.LISTENING -> s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else "Te escucho…"
+    AssistantPhase.LISTENING -> s.heard?.takeIf { it.isNotBlank() }?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else if (s.micOpening) "Un momento…" else "Te escucho…"
     AssistantPhase.ANSWERING -> s.reply
     else -> s.reply?.takeIf { s.speaking || now - s.replyAt < REPLY_MS || now < s.replyUntil }
 }

@@ -202,7 +202,8 @@ object TripComputer {
         val gps = gpsReading()
         // Sin velocidad del CAN, la del propio GPS; si tampoco la da, la distancia entre posiciones.
         val speed = vs.speedKmh ?: gps.speedKmh
-        val input = TripInput(now, speed, if (speed == null) gps.meters else 0.0, vs.fuelLevel, vs.avgConsumption)
+        val input = TripInput(now, speed, if (speed == null) gps.meters else 0.0, vs.fuelLevel, vs.avgConsumption,
+            if (demo) null else com.cockpitf30.vehicle.telemetry.Telemetry.goodAltitude())
         val s = _state.value
         val cur = s.current
         val here = RouteTracker.state.value.let { r -> r.position?.takeIf { r.live || demo } }
@@ -320,6 +321,7 @@ object TripComputer {
             distanceM = 41_300.0, movingMillis = 41 * 60_000L, maxSpeedKmh = 128,
             fuelStart = 0.66f, fuelNow = 0.62f, carConsumption = 6.8f,
             speedSamples = samples(47 * 4, 0.0), sampleMs = 15_000L,
+            altMaxM = 1042f, altMaxAt = now - 18 * 60_000L, altMinM = 611f,
         )
         val lastStart = now - 26 * 3_600_000L
         val last = Trip(

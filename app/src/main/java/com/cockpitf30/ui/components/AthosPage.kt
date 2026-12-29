@@ -1,160 +1,58 @@
 package com.cockpitf30.ui.components
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import com.cockpitf30.nav.RouteTracker
-import com.cockpitf30.nav.SpeedCameras
-import com.cockpitf30.ui.theme.numeric
-import com.cockpitf30.vehicle.VehicleRepository
-import com.cockpitf30.vehicle.telemetry.Telemetry
-import kotlinx.coroutines.delay
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Vista «Athos» del centro del cuadro: el vídeo del cristal en bucle con las lecturas de la app en marcha
- * (velocidad, rpm, fuerzas G, altitud, GPS, caja CAN, radares) y un anillo que gira alrededor del
- * triángulo, como si el sistema lo estuviera vigilando todo. Todo son datos reales o derivados de
- * ellos (la radio no tiene acelerómetro: las G salen de la velocidad y el rumbo).
- *
- * Se pinta en su propia capa y solo mientras se ve ([AthosFeed.active]): el reloj [AthosFeed.clock]
- * es lo único que la hace repintar (unas 30 veces por segundo).
+ * La voz de Athoox para dibujar: la mide una sola vez el vídeo ([AthosVideo]) y la leen los rayos y el destello. Callado,
+ * todo a cero y sin cambiar: no se repinta nada.
  */
-internal class AthosFeed {
-    /** Reloj de la animación en ms; leerlo al pintar hace que la capa se repinte con él. */
-    val clock = mutableLongStateOf(0L)
-    val speed = Ring(120)
-    val rpm = Ring(120)
-    val g = Ring(120)
-    val alt = Ring(120)
-    val log = ArrayDeque<String>()
-    var canRate = 0f
-    private var lastFrames = -1L
-    private var lastFramesAt = 0L
-    private var logStep = 0
+@Stable
+internal class AthosVoice {
+    /** Nivel suavizado respecto a lo más fuerte de esa voz (0..1). */
+    val level = mutableFloatStateOf(0f)
+    /** El mismo, con su volumen de verdad. */
+    val loud = mutableFloatStateOf(0f)
+    val ms = mutableLongStateOf(0L)
+    private var shown = 0f
+    private var peak = MIN_PEAK
 
-    class Ring(val n: Int) {
-        val v = FloatArray(n)
-        var count = 0
-        fun add(x: Float) { System.arraycopy(v, 1, v, 0, n - 1); v[n - 1] = x; if (count < n) count++ }
-        fun max(): Float = v.maxOrNull()?.takeIf { it > 0f } ?: 1f
-    }
+    /** Aún se ve algo de luz (o de lo que queda al callarse). */
+    val lit: Boolean get() = shown >= DARK
 
     /**
-     * Textos de las lecturas: se formatean una vez por muestra (4 por segundo), no en cada
-     * fotograma (30 por segundo). Formatear cifras y fechas crea basura y, con el tiempo, pausas del
-     * recolector que se notaban como tirones del vídeo.
+     * Un paso (30 por segundo) con el nivel [raw] de la voz. Sube rápido con cada sílaba y cae algo más despacio, como un
+     * destello. Ganancia automática: cada voz suena distinta de fuerte, así que se compara con su pico reciente.
+     *
+     * 1.0.138: el nivel se guarda siempre. Antes, si cambiaba muy poco se dejaba el anterior, y al callarse se quedaba atascado
+     * en un resto de luz: los rayos se seguían dibujando 60 veces por segundo hasta cambiar de página, y la radio iba a tirones.
      */
-    private var seq = 0
-    private val texts = HashMap<String, Pair<Int, String?>>()
-    fun text(key: String, make: () -> String?): String? {
-        texts[key]?.let { (s, v) -> if (s == seq) return v }
-        return make().also { texts[key] = seq to it }
+    fun step(now: Long, raw: Float) {
+        ms.longValue = now
+        peak = maxOf(raw, peak * 0.99f, MIN_PEAK)
+        val to = (raw / peak).coerceIn(0f, 1f)
+        shown += (to - shown) * (if (to > shown) 0.39f else 0.135f)
+        level.floatValue = if (lit) shown else 0f
+        loud.floatValue = level.floatValue * peak
     }
 
-    private var voice = 0f
-    /** Nivel de la voz suavizado (sube algo más rápido de lo que baja). */
-    fun smoothVoice(raw: Float): Float {
-        voice += (raw - voice) * (if (raw > voice) 0.22f else 0.07f)
-        if (voice < 0.005f) voice = 0f
-        return voice
-    }
+    fun quiet() { shown = 0f; level.floatValue = 0f; loud.floatValue = 0f }
 
-    fun sample(now: Long) {
-        seq++
-        val vs = VehicleRepository.state.value
-        val r = RouteTracker.state.value
-        val t = Telemetry.state.value
-        speed.add((vs.speedKmh?.toFloat() ?: r.fix?.speedKmh ?: 0f))
-        rpm.add((vs.rpm ?: 0).toFloat())
-        g.add(sqrt(t.longG * t.longG + t.latG * t.latG))
-        alt.add(t.altitudeM ?: 0f)
-        val frames = VehicleRepository.status.value.framesReceived
-        if (lastFrames >= 0 && now > lastFramesAt) canRate = (frames - lastFrames) * 1000f / (now - lastFramesAt)
-        lastFrames = frames; lastFramesAt = now
-    }
-
-    /** Una línea nueva del registro, rotando entre fuentes, con valores reales. */
-    fun addLog() {
-        val r = RouteTracker.state.value
-        val t = Telemetry.state.value
-        val st = VehicleRepository.status.value
-        val cams = SpeedCameras.state.value
-        val line = when (logStep++ % 6) {
-            0 -> r.position?.let { p -> "GPS   ±${r.fix?.accuracyM?.roundToInt() ?: "?"} m  ${coord(p.lat, "N", "S")}  ${coord(p.lon, "E", "O")}" } ?: "GPS   buscando satélites…"
-            1 -> "IMU   long ${gTxt(t.longG)}  lat ${gTxt(t.latG)}  (${t.gSource.name.lowercase()})"
-            2 -> "CAN   ${st.framesReceived} tramas · ${canRate.roundToInt()}/s · ${st.sourceName}"
-            3 -> cams.ahead?.let { "RADAR delante a ${radarDistance(it.meters)}" } ?: "RADAR ${cams.near.size} en zona · ${cams.cameras.size} cargados"
-            4 -> "ALT   ${t.altitudeM?.roundToInt() ?: "?"} m · pendiente ${t.slopePct?.let { "%+.0f %%".format(Locale.US, it) } ?: "?"} · ${t.altSource}"
-            else -> "RUMBO ${r.bearing.roundToInt()}° ${compass(r.bearing)} · luz ${t.lux?.roundToInt()?.let { "$it lx" } ?: "—"}"
-        }
-        log.addFirst(line)
-        while (log.size > 4) log.removeLast()
-    }
+    private companion object { const val DARK = 0.02f; const val MIN_PEAK = 0.25f }
 }
 
-private fun coord(v: Double, pos: String, neg: String) = "%.5f %s".format(Locale.US, abs(v), if (v >= 0) pos else neg)
-private fun gTxt(v: Float) = "%+.2f g".format(Locale.US, v).replace('.', ',')
-private fun compass(b: Float) = listOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")[(((b % 360) + 360) % 360 / 45f).roundToInt() % 8]
-
-/** Reloj y muestreo de la vista Athos: solo corren mientras [visible] devuelve true. */
-@Composable
-internal fun rememberAthosFeed(visible: () -> Boolean): AthosFeed {
-    val feed = remember { AthosFeed() }
-    LaunchedEffect(feed) {
-        var lastSample = 0L
-        var lastLog = 0L
-        var lastTick = 0L
-        while (true) {
-            if (!visible()) { delay(250); continue }
-            // Al ritmo de la pantalla (no con delay, que cae entre fotogramas y da saltos): se
-            // repinta uno de cada dos fotogramas, unas 30 veces por segundo.
-            androidx.compose.runtime.withFrameMillis { }
-            val now = System.currentTimeMillis()
-            if (now - lastTick < 28) continue
-            lastTick = now
-            if (now - lastSample >= 250) { feed.sample(now); lastSample = now }
-            if (now - lastLog >= 1_700) { feed.addLog(); lastLog = now }
-            feed.clock.longValue = now
-        }
-    }
-    return feed
-}
-
-/** Estilos de la vista (se crean una vez). */
-internal class AthosText(
-    val label: TextStyle = numeric(13, FontWeight.Medium).copy(letterSpacing = 2.5.sp),
-    val value: TextStyle = numeric(30, FontWeight.SemiBold),
-    val unit: TextStyle = numeric(14, FontWeight.Medium),
-    val mono: TextStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-    val hud: TextStyle = numeric(15, FontWeight.SemiBold).copy(letterSpacing = 3.sp),
-)
-
-/** Altura del centro del anillo (y del triángulo) en el panel, como fracción del alto. */
+/** Altura del corazón de Athoox en el panel, como fracción del alto. */
 internal const val RING_Y = 0.52f
 
 /**
@@ -176,139 +74,31 @@ internal val CRYSTAL_REGION = androidx.compose.ui.geometry.Rect(0f, 12f / 720f, 
 internal val CRYSTAL_FOCUS = Offset(0.505f, 0.3633f)
 
 private val AthosBlue = Color(0xFF59B8FF)
-private val AthosCopper = Color(0xFFFFA25C)
-private val AthosOk = Color(0xFF3DDC97)
-private val Dim = Color.White.copy(alpha = 0.55f)
 
 /**
- * Pinta la vista Athos en [b] (ya recortada a la forma del panel) encima del vídeo del cristal
- * ([AthosVideo], otra capa debajo): aquí solo van las lecturas, el anillo y el efecto de la voz.
+ * Pinta la vista Athoox en [b] (ya recortada a la forma del panel) encima de su vídeo ([AthosVideo], otra capa debajo).
+ *
+ * 1.0.138: se deja ver a Athoox. Fuera lo que se le pintaba encima (estados GPS/CAN/IMU/MAPA, registro, anillo con marcas y arcos, la
+ * línea que lo barría y un velo gris): no contaba nada que no estuviera ya en las fichas y obligaba a repintar el panel entero
+ * 30 veces por segundo. Queda la voz: en silencio esta capa no se vuelve a dibujar.
  */
-internal fun DrawScope.drawAthos(b: Rect, feed: AthosFeed, tm: TextMeasurer, st: AthosText, edgeInset: Float = 0f) {
-    val t = feed.clock.longValue
-    val w = b.width; val h = b.height
-
-    // 1) Cuando habla el asistente, el cristal «habla»: brilla, lanza ondas y una línea de onda
-    //    late bajo él, todo al ritmo de la voz (el vídeo sigue su bucle debajo, sin moverse).
-    val speaking = com.cockpitf30.assistant.VoiceAssistant.state.value.phase == com.cockpitf30.assistant.AssistantPhase.ANSWERING
-    val raw = if (speaking) com.cockpitf30.assistant.SpeechPulse.level(t) else 0f
-    // Suavizado: sube y baja sin saltos de una sílaba a otra (el pulso se veía brusco).
-    val lvl = feed.smoothVoice(raw)
-    if (lvl > 0.02f) drawCrystalVoice(Offset(b.center.x, b.top + h * RING_Y), h * 0.80f, lvl, t)
-    // Laterales oscurecidos para leer las cifras; el centro (el triángulo) queda limpio.
-    drawRect(
+internal fun DrawScope.drawAthos(b: Rect, voice: AthosVoice, /** Oscurecer los lados: los vídeos de fondo claro no dejan leer las cifras. */ veil: Boolean) {
+    val lvl = voice.loud.floatValue
+    if (lvl > 0.02f) drawCrystalVoice(Offset(b.center.x, b.top + b.height * RING_Y), b.height * 0.80f, lvl, voice.ms.longValue)
+    if (veil) drawRect(
         Brush.horizontalGradient(
-            0f to Color.Black.copy(alpha = 0.78f), 0.30f to Color.Black.copy(alpha = 0.25f),
-            0.70f to Color.Black.copy(alpha = 0.25f), 1f to Color.Black.copy(alpha = 0.78f),
+            0f to Color.Black.copy(alpha = 0.78f), 0.32f to Color.Transparent, 0.68f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f),
             startX = b.left, endX = b.right,
         ),
         b.topLeft, b.size,
     )
-
-    // 2) Barrido de escaneo que baja por la imagen.
-    val scanY = b.top + (t % 4200) / 4200f * h
-    drawRect(
-        Brush.verticalGradient(listOf(Color.Transparent, AthosBlue.copy(alpha = 0.10f), Color.Transparent), startY = scanY - h * 0.06f, endY = scanY + h * 0.01f),
-        Offset(b.left, scanY - h * 0.06f), Size(w, h * 0.07f), blendMode = BlendMode.Plus,
-    )
-    drawLine(AthosBlue.copy(alpha = 0.35f), Offset(b.left, scanY), Offset(b.right, scanY), 1.2f, blendMode = BlendMode.Plus)
-
-    // 3) Anillo alrededor del cristal (más tenue que con la imagen: el vídeo ya trae sus órbitas):
-    //    escala que gira, arcos de cobre en sentido contrario,
-    //    barrido de radar con los radares cercanos y el rumbo arriba.
-    val c = Offset(b.center.x, b.top + h * RING_Y)
-    val r = h * 0.36f
-    val route = RouteTracker.state.value
-    val spin = (t / 60f) % 360f
-    rotate(spin, c) {
-        drawCircle(AthosBlue.copy(alpha = 0.30f), r, c, style = Stroke(1.6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 9f))))
-    }
-    rotate(-spin * 0.6f, c) {
-        for (i in 0 until 3) {
-            drawArc(
-                AthosCopper.copy(alpha = 0.45f), i * 120f, 38f, false,
-                Offset(c.x - r * 0.9f, c.y - r * 0.9f), Size(r * 1.8f, r * 1.8f), style = Stroke(2.4f, cap = StrokeCap.Round),
-            )
-        }
-    }
-    // Escala de rumbo (marcas cada 5°) fija al norte; el rumbo actual se marca arriba.
-    rotate(-route.bearing, c) {
-        for (i in 0 until 72) {
-            val a = Math.toRadians(i * 5.0 - 90).toFloat()
-            val long = i % 6 == 0
-            val r0 = r * 1.07f; val r1 = r * (if (long) 1.14f else 1.10f)
-            drawLine(Color.White.copy(alpha = if (long) 0.6f else 0.25f), Offset(c.x + cos(a) * r0, c.y + sin(a) * r0), Offset(c.x + cos(a) * r1, c.y + sin(a) * r1), if (long) 2f else 1f)
-        }
-    }
-    val sweep = (t / 12f) % 360f
-    drawArc(
-        Brush.sweepGradient(listOf(Color.Transparent, AthosBlue.copy(alpha = 0.0f), AthosBlue.copy(alpha = 0.12f)), c),
-        sweep - 50f, 50f, true, Offset(c.x - r, c.y - r), Size(2 * r, 2 * r), blendMode = BlendMode.Plus,
-    )
-    // Los radares ya no se pintan sobre el triángulo (con la imagen apenas se veían): van en la
-    // cabecera, en una placa oscura (ver más abajo).
-    // Indicador de rumbo arriba del anillo.
-    val tip = Offset(c.x, c.y - r * 1.17f)
-    drawPath(Path().apply { moveTo(tip.x, tip.y + 10f); lineTo(tip.x - 8f, tip.y - 4f); lineTo(tip.x + 8f, tip.y - 4f); close() }, AthosCopper)
-    centered(tm, feed.text("heading") { "${route.bearing.roundToInt()}° ${compass(route.bearing)}" }!!, st.hud, AthosCopper, Offset(tip.x, tip.y - 26f))
-
-    // 4) Cabecera (los laterales del panel ya llevan las cifras del cuadro): estado de los
-    //    sistemas a la izquierda; la última lectura del registro a la derecha.
-    // Las esquinas de arriba del panel están recortadas en diagonal ([edgeInset]): con el cuadro a
-    // pantalla completa el corte es mayor y la cabecera se metía debajo de las barras.
-    val pad = maxOf(w * 0.075f, edgeInset + 22f * density)
-    val top = b.top + h * 0.075f
-    val tel = Telemetry.state.value
-    val cams = SpeedCameras.state.value
-    val blink = if ((t / 600) % 2 == 0L) 1f else 0.35f
-    var sx2 = b.left + pad + 14f
-    listOf(
-        "GPS" to (route.live && route.fix != null),
-        "CAN" to VehicleRepository.status.value.connected,
-        "IMU" to (tel.gSource.name != "NONE"),
-        "MAPA" to cams.cameras.isNotEmpty(),
-    ).forEach { (name, ok) ->
-        drawCircle(if (ok) AthosOk else AthosCopper.copy(alpha = 0.7f), 3.5f, Offset(sx2 - 8f, top + 28f))
-        val lay = tm.measure(name, st.mono.copy(color = if (ok) Color.White.copy(alpha = 0.85f) else Dim))
-        drawText(lay, topLeft = Offset(sx2, top + 20f))
-        sx2 += lay.size.width + 22f
-    }
-    // Radares: bajo los sistemas, en una placa oscura que se lee sobre la imagen.
-    val radarText = feed.text("radar") {
-        cams.ahead?.let { "RADAR DELANTE · ${radarDistance(it.meters)}" + (it.camera.maxspeed?.let { m -> " · $m km/h" } ?: "") }
-            ?: cams.near.size.takeIf { it > 0 }?.let { "$it RADAR${if (it == 1) "" else "ES"} EN ZONA" }
-    }
-    radarText?.let { txt ->
-        val lay = tm.measure(txt, st.mono.copy(color = if (cams.ahead != null) Color(0xFFFF8A7A) else Color.White.copy(alpha = 0.85f)))
-        val at = Offset(b.left + pad, top + 48f)
-        drawRoundRect(Color.Black.copy(alpha = 0.6f), Offset(at.x - 8f, at.y - 4f), Size(lay.size.width + 30f, lay.size.height + 8f), androidx.compose.ui.geometry.CornerRadius(6f))
-        drawCircle(Color(0xFFFF4A3A).copy(alpha = if (cams.ahead != null) blink else 0.8f), 4f, Offset(at.x + 2f, at.y + lay.size.height / 2f))
-        drawText(lay, topLeft = Offset(at.x + 14f, at.y))
-    }
-    // 1.0.96: sin reloj ni hora en el registro (el usuario: se pisaban; la hora ya va en la base).
-    feed.log.firstOrNull()?.let { textRight(tm, it, st.mono, AthosBlue, Offset(b.right - pad, top + 20f)) }
-
-    // 5) GPS, fuerza G, altitud y CAN ya no van alrededor del anillo: son fichas como las de
-    //    consumo y depósito, en las esquinas de abajo (AthosChips en Cluster.kt), para dejar el vídeo libre.
 }
 
 /** Pasadas del destello (grosor px, opacidad): anchas y tenues por fuera, finas por dentro = difuminado. */
 private val FLASH_PASSES = listOf(30f to 0.035f, 18f to 0.06f, 9f to 0.09f, 4f to 0.12f)
 
+/** El destello de las sílabas fuertes y la onda de la voz. El brillo del corazón y los rayos los pinta [drawEnergy]. */
 private fun DrawScope.drawCrystalVoice(center: Offset, size: Float, lvl: Float, t: Long) {
-    // Halo que respira con la voz, y un brillo blanco en el corazón del cristal.
-    // Respiración lenta (antes un parpadeo rápido) y halos amplios y tenues: difuminado.
-    val breathe = 1f + 0.25f * sin(t / 450f)
-    val halo = size * (0.60f + 0.12f * lvl)
-    drawCircle(
-        Brush.radialGradient(listOf(AthosBlue.copy(alpha = 0.24f * lvl), AthosBlue.copy(alpha = 0.10f * lvl), AthosBlue.copy(alpha = 0.03f * lvl), Color.Transparent), center, halo),
-        halo, center, blendMode = BlendMode.Plus,
-    )
-    val core = size * (0.20f + 0.05f * lvl * breathe)
-    drawCircle(
-        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * lvl), AthosBlue.copy(alpha = 0.08f * lvl), Color.Transparent), center, core),
-        core, center, blendMode = BlendMode.Plus,
-    )
     // Destello en las sílabas fuertes: un reflejo difuminado que cruza el cristal (filo horizontal
     // y vertical hechos de varias pasadas anchas y tenues, sin línea dura) y un brillo central.
     // Más suave que en 0.9.117 (el usuario lo vio intenso).
@@ -332,15 +122,6 @@ private fun DrawScope.drawCrystalVoice(center: Offset, size: Float, lvl: Float, 
             glow, center, blendMode = BlendMode.Plus,
         )
     }
-    // Ondas que salen del cristal mientras habla.
-    for (i in 0 until 3) {
-        val f = ((t / 1100f) + i / 3f) % 1f
-        val rr = size * (0.35f + 0.75f * f)
-        // Dos pasadas (ancha y tenue + fina): onda difuminada, sin filo duro.
-        val fade = (1f - f) * (1f - f) * lvl
-        drawCircle(AthosBlue.copy(alpha = 0.10f * fade), rr, center, style = Stroke(10f + 6f * lvl), blendMode = BlendMode.Plus)
-        drawCircle(AthosBlue.copy(alpha = 0.22f * fade), rr, center, style = Stroke(2f + 1.5f * lvl), blendMode = BlendMode.Plus)
-    }
     // Línea de «forma de onda» bajo el cristal, como un ecualizador fino.
     val ww = size * 0.9f
     val wy = center.y + size * 0.56f
@@ -355,34 +136,4 @@ private fun DrawScope.drawCrystalVoice(center: Offset, size: Float, lvl: Float, 
     drawPath(p, AthosBlue.copy(alpha = 0.10f), style = Stroke(12f), blendMode = BlendMode.Plus)
     drawPath(p, AthosBlue.copy(alpha = 0.22f), style = Stroke(5f), blendMode = BlendMode.Plus)
     drawPath(p, Color.White.copy(alpha = 0.5f * lvl + 0.15f), style = Stroke(1.4f))
-}
-
-private fun DrawScope.spark(ring: AthosFeed.Ring, r: Rect, color: Color) {
-    val n = ring.count
-    val max = ring.max()
-    val min = ring.v.takeLast(n).minOrNull() ?: 0f
-    val span = (max - min).takeIf { it > 0.0001f } ?: 1f
-    val p = Path()
-    for (i in 0 until n) {
-        val v = ring.v[ring.n - n + i]
-        val x = r.left + r.width * i / (ring.n - 1).toFloat() + r.width * (ring.n - n) / (ring.n - 1).toFloat()
-        val y = r.bottom - (v - min) / span * r.height
-        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-    }
-    drawPath(p, color.copy(alpha = 0.35f), style = Stroke(5f), blendMode = BlendMode.Plus)
-    drawPath(p, color, style = Stroke(1.6f))
-    drawLine(Color.White.copy(alpha = 0.12f), Offset(r.left, r.bottom), Offset(r.right, r.bottom), 1f)
-}
-
-private fun DrawScope.text(tm: TextMeasurer, s: String, style: TextStyle, color: Color, at: Offset) =
-    drawText(tm.measure(s, style.copy(color = color)), topLeft = at)
-
-private fun DrawScope.textRight(tm: TextMeasurer, s: String, style: TextStyle, color: Color, at: Offset) {
-    val l = tm.measure(s, style.copy(color = color))
-    drawText(l, topLeft = Offset(at.x - l.size.width, at.y))
-}
-
-private fun DrawScope.centered(tm: TextMeasurer, s: String, style: TextStyle, color: Color, at: Offset) {
-    val l = tm.measure(s, style.copy(color = color))
-    drawText(l, topLeft = Offset(at.x - l.size.width / 2f, at.y - l.size.height / 2f))
 }
