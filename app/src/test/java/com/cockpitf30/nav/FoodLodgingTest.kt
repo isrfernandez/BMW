@@ -78,4 +78,21 @@ class FoodLodgingTest {
         assertEquals(Command.Alerts(AlertCategory.FOOD, false), VoiceCommands.parse("desactiva los avisos de restaurantes"))
         assertEquals(Command.Open(com.cockpitf30.ui.screens.Screen.TOURISM), VoiceCommands.parse("abre turismo"))
     }
+
+    @Test fun nearHomeNoHotelNorDinner() {
+        val eat = StayView(Stay("a", 0.0, 0.0, StayKind.EAT, "restaurant", "Casa Ana"), 800.0, 5f)
+        val hotel = StayView(Stay("b", 0.0, 0.0, StayKind.SLEEP, "hotel", "Hotel Sol"), 900.0, 5f)
+        fun pick(homeM: Double?, vararg v: StayView) = FoodLodging.choose(v.toList(), meal = true, night = true, movingMs = 0, now = 0, sinceFood = Long.MAX_VALUE, sinceStay = Long.MAX_VALUE, recent = { false }, homeM = homeM)
+        assertNull("a 10 km de casa nadie busca hotel", pick(10_000.0, hotel))
+        assertEquals(hotel, pick(60_000.0, hotel))
+        assertEquals("sin casa guardada, como siempre", hotel, pick(null, hotel))
+        assertNull("llegando a casa", pick(400.0, eat))
+        assertEquals(eat, pick(10_000.0, eat))
+    }
+
+    @Test fun nameWithoutAdvertising() {
+        assertEquals("Puerto Gelves", FoodLodging.shortName("Puerto Gelves, SEVILLA+POOL.5 kms del centro"))
+        assertEquals("Peña Bética Cultural \"Rogelio\"", FoodLodging.shortName("Peña Bética Cultural \"Rogelio\""))
+        assertEquals("Casa Juan, Pedro y Luis", FoodLodging.shortName("Casa Juan, Pedro y Luis"))
+    }
 }

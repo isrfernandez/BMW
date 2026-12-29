@@ -68,6 +68,7 @@ object RoadAhead {
     private const val GRADE_WIN_M = 300f
     private const val MATCH_M = 30.0
     private const val MATCH_DEG = 40f
+    private const val TWIN_M = 10.0
     private val ENDPOINTS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
 
     @Volatile private var ways: List<RoadWay> = emptyList()
@@ -142,36 +143,68 @@ object RoadAhead {
     // ── Geometría (puro) ─────────────────────────────────────────────────
 
     private data class Dir(val way: RoadWay, val forward: Boolean)
+    /** Un tramo en el que podemos estar: por dónde se sigue, el nodo siguiente, el punto exacto y a cuántos metros nos queda. */
+    private class Start(val dir: Dir, val next: Int, val at: GeoPoint, val meters: Double)
+    /** Lo recorrido hacia delante: su dibujo, los nodos de OSM por los que pasa y su largo. */
+    private class Trail(val pts: List<GeoPoint>, val nodes: Set<Long>, val meters: Double)
 
     /**
      * El camino por delante desde [pos] con rumbo [heading]: puntos cada [STEP_M] metros, o null
      * si no estamos sobre ninguna carretera conocida.
      */
     fun path(ways: List<RoadWay>, pos: GeoPoint, heading: Float, lengthM: Float): List<GeoPoint>? {
-        if (ways.isEmpty()) return null
-        // 1) El tramo que pisamos.
-        var best: Triple<Dir, Int, Double>? = null
-        var bestPoint: GeoPoint? = null
+        val start = starts(ways, pos, heading).minByOrNull { it.meters } ?: return null
+        if (start.dir.way.roundabout) return null
+        return resample(follow(ways, start, lengthM).pts, STEP_M)
+    }
+
+    /**
+     * ¿Está el nodo [node] de OSM, a [meters] en línea recta, en la carretera que llevamos? null si no se sabe (carretera sin
+     * cargar, o un cruce antes de llegar).
+     *
+     * Para los pasos a nivel (1.0.140): desde el puente del Centenario se avisaba de los de las vías del puerto, que pasan por
+     * debajo. En una autovía no los hay, y en lo demás el paso a nivel es un nodo de la propia carretera.
+     */
+    fun onMyRoad(node: Long, meters: Double, pos: GeoPoint, heading: Float, ways: List<RoadWay> = this.ways): Boolean? {
+        val all = starts(ways, pos, heading)
+        val best = all.minByOrNull { it.meters }?.takeIf { !it.dir.way.roundabout } ?: return null
+        val need = meters * 1.3 + 30
+        var sure = true
+        // Con dos calles paralelas muy juntas el GPS no distingue: vale cualquiera de ellas.
+        for (s in all) if (s.meters <= best.meters + TWIN_M) {
+            val t = follow(ways, s, need.toFloat())
+            if (node in t.nodes) return true
+            if (t.meters < need) sure = false
+        }
+        return if (sure || best.dir.way.highway.startsWith("motorway")) false else null
+    }
+
+    /** Los tramos que pasan por aquí con nuestro rumbo; de cada vía, el punto más cercano. */
+    private fun starts(ways: List<RoadWay>, pos: GeoPoint, heading: Float): List<Start> {
+        val out = ArrayList<Start>()
         for (w in ways) {
+            var best: Start? = null
             for (i in 0 until w.pts.size - 1) {
                 val a = w.pts[i]; val b = w.pts[i + 1]
                 val (q, d) = project(pos, a, b)
-                if (d > MATCH_M || (best != null && d >= best.third)) continue
+                if (d > MATCH_M || (best != null && d >= best.meters)) continue
                 val brg = RouteTracker.bearingBetween(a, b)
                 val fwdOk = w.oneway != -1 && angle(brg, heading) <= MATCH_DEG
                 val revOk = w.oneway != 1 && angle((brg + 180f) % 360f, heading) <= MATCH_DEG
-                if (fwdOk) { best = Triple(Dir(w, true), i, d); bestPoint = q }
-                else if (revOk) { best = Triple(Dir(w, false), i + 1, d); bestPoint = q }
+                if (fwdOk) best = Start(Dir(w, true), i + 1, q, d)
+                else if (revOk) best = Start(Dir(w, false), i, q, d)
             }
+            best?.let { out += it }
         }
-        val (dir0, seg, _) = best ?: return null
-        if (dir0.way.roundabout) return null
-        val raw = ArrayList<GeoPoint>()
-        raw += bestPoint!!
-        // 2) Hacia delante, por la continuación más recta en cada cruce.
+        return out
+    }
+
+    /** Hacia delante desde [start], por la continuación más recta en cada cruce, hasta [lengthM] metros. */
+    private fun follow(ways: List<RoadWay>, start: Start, lengthM: Float): Trail {
+        val raw = arrayListOf(start.at)
         val byNode = nodes(ways)
-        var dir = dir0
-        var idx = if (dir0.forward) seg + 1 else seg - 1 // siguiente nodo
+        var dir = start.dir
+        var idx = start.next
         var total = 0.0
         val visited = HashSet<Long>()
         while (total < lengthM) {
@@ -203,7 +236,7 @@ object RoadAhead {
             if (next == null || nextTurn > 60f) break
             dir = next.first; idx = next.second
         }
-        return resample(raw, STEP_M)
+        return Trail(raw, visited, total)
     }
 
     /** Las curvas del camino (puntos cada [STEP_M] m). */

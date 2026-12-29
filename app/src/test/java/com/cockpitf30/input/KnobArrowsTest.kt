@@ -50,4 +50,17 @@ class KnobArrowsTest {
         assertEquals(mapOf(300 to 4), IDriveInput.clean(mapOf(300 to 4, KeyEvent.KEYCODE_DPAD_LEFT to KeyEvent.KEYCODE_DPAD_UP)))
         IDriveInput.learned = emptyMap()
     }
+
+    @Test
+    fun `Atras y OK tampoco se cambian por otra cosa`() {
+        IDriveInput.learned = emptyMap()
+        IDriveInput.startLearning(KnobFunction.UP)
+        assertEquals(emptyMap<Int, Int>(), IDriveInput.learn(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertEquals("Ese gesto es «Atrás» y ya funciona de serie, así que no lo cambio.", IDriveInput.learnNote.value)
+        IDriveInput.startLearning(KnobFunction.DOWN)
+        assertEquals(emptyMap<Int, Int>(), IDriveInput.learn(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertEquals("Ese gesto es «OK» y ya funciona de serie, así que no lo cambio.", IDriveInput.learnNote.value)
+        // Lo que quedó guardado en la radio el 29-dic: Atrás hacía de Arriba.
+        assertEquals(emptyMap<Int, Int>(), IDriveInput.clean(mapOf(KeyEvent.KEYCODE_BACK to KeyEvent.KEYCODE_DPAD_UP)))
+    }
 }

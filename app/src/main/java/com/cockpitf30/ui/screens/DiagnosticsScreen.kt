@@ -185,6 +185,7 @@ fun DiagnosticsScreen() {
                 var crash by remember { mutableStateOf(com.cockpitf30.system.CrashLog.last(context)) }
                 DiagCard("Cierres inesperados") {
                     val c = crash
+                    remember { com.cockpitf30.system.CrashLog.normal(context) }?.let { Info(it, Cockpit.TextDim) }
                     if (c == null) Info("Ninguno guardado", Cockpit.TextDim)
                     else {
                         c.lineSequence().take(24).forEach { Mono(it) }
@@ -368,9 +369,11 @@ private fun buildReport(
     appendLine()
     appendLine("== Cierres inesperados")
     appendLine(com.cockpitf30.system.CrashLog.last(context) ?: "ninguno guardado")
+    com.cockpitf30.system.CrashLog.normal(context)?.let { appendLine(it) }
     appendLine()
     appendLine("== Teléfono")
     appendLine(com.cockpitf30.system.PhoneLink.describe(context))
+    appendLine("móvil llave: ${com.cockpitf30.system.PhoneKey.describe(context)}")
     appendLine()
     appendLine("== GPS")
     com.cockpitf30.nav.RouteTracker.state.value.let { r ->

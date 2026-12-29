@@ -22,6 +22,7 @@ object CrashLog {
     private const val BEAT = "latido.txt"
     private const val SEP = "\n----\n"
     private const val KEEP = 4
+    private const val KEEP_DAYS = 14L
     private const val BEAT_MS = 20_000L
     /** Reabierta antes de esto desde el último latido: se cerró sola, no es que se apagara el coche. */
     private const val REOPENED_MS = 150_000L
@@ -64,7 +65,15 @@ object CrashLog {
             "memoria ${(rt.totalMemory() - rt.freeMemory()) shr 20}+${android.os.Debug.getNativeHeapAllocatedSize() shr 20} MB · app abierta ${(SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()) / 1000} s"
     }
 
-    private fun beat(c: Context) = File(c.filesDir, BEAT).writeText("${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|${where()}")
+    @Synchronized private fun beat(c: Context) {
+        val car = com.cockpitf30.vehicle.source.RadioCarData.values.value
+        val stopped = com.cockpitf30.vehicle.isParked(car, com.cockpitf30.vehicle.VehicleRepository.state.value.speedKmh)
+        val key = when (com.cockpitf30.vehicle.ignition(car)) { true -> "contacto puesto"; false -> "contacto quitado"; null -> "contacto: no se sabe" }
+        File(c.filesDir, BEAT).writeText("${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|${if (stopped) 1 else 0}|$key · ${where()}")
+    }
+
+    /** Un latido ya, sin esperar al siguiente: al poner o quitar el contacto. */
+    fun beatNow() { app?.let { c -> runCatching { beat(c) } } }
 
     /** Al arrancar: ¿cómo acabó la vez anterior? */
     private fun lookBack(c: Context) {
@@ -76,12 +85,22 @@ object CrashLog {
             add(c, "${time()} · v${version(c)} · cierre del código nativo\n$crash")
         }
         val f = File(c.filesDir, BEAT)
-        val b = runCatching { f.readText() }.getOrNull()?.split('|', limit = 3)?.takeIf { it.size == 3 }
+        val b = runCatching { f.readText() }.getOrNull()?.split('|', limit = 4)?.takeIf { it.size == 4 }
         f.delete()
         if (b != null && !fresh) suddenEnd(b[0].toLong(), b[1].toLong(), System.currentTimeMillis(), SystemClock.elapsedRealtime(), installedAt(c))?.let { ago ->
-            add(c, "${time(b[0].toLong())} · v${version(c)} · se cerró sin dejar error (memoria, bloqueo o la radio la cerró); reabierta $ago s después · ${b[2]}")
+            // Con el coche aparcado no es un fallo: al dormirse, la radio cierra las apps (29-dic, en las dos paradas del viaje).
+            if (b[2] == "1") seen.edit().putString(KEY_OFFS, (listOf(time(b[0].toLong())) + offs(seen)).take(KEEP_OFFS).joinToString("|")).apply()
+            else add(c, "${time(b[0].toLong())} · v${version(c)} · se cerró sin dejar error (memoria, bloqueo o la radio la cerró); reabierta $ago s después · ${b[3]}")
         }
     }
+
+    private const val KEY_OFFS = "radio_offs"
+    private const val KEEP_OFFS = 5
+    private fun offs(p: android.content.SharedPreferences) = p.getString(KEY_OFFS, null).orEmpty().split('|').filter { it.isNotBlank() }
+
+    /** Las veces que la radio la cerró con el coche ya aparcado (normales); null si ninguna. */
+    fun normal(context: Context): String? = offs(context.getSharedPreferences("cockpit", Context.MODE_PRIVATE)).takeIf { it.isNotEmpty() }
+        ?.let { "La radio cerró la app con el coche aparcado (normal): " + it.joinToString(", ") }
 
     private fun installedAt(c: Context) = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime }.getOrDefault(0L)
 
@@ -110,7 +129,15 @@ object CrashLog {
         File(c.filesDir, OLD_FILE).delete()
     }
 
-    private fun entries(c: Context): List<String> =
+    /** Un cierre de hace semanas, de otra versión, ya no dice nada. */
+    internal fun recent(entry: String, now: Long): Boolean {
+        val at = runCatching { SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("es", "ES")).parse(entry.trim().take(19))?.time }.getOrNull() ?: return true
+        return now - at < KEEP_DAYS * 24 * 3600_000L
+    }
+
+    private fun entries(c: Context): List<String> = stored(c).filter { recent(it, System.currentTimeMillis()) }
+
+    private fun stored(c: Context): List<String> =
         runCatching { File(c.filesDir, FILE).takeIf { it.exists() }?.readText()?.split(SEP) }.getOrNull().orEmpty().filter { it.isNotBlank() } +
             listOfNotNull(runCatching { File(c.filesDir, OLD_FILE).takeIf { it.exists() }?.readText() }.getOrNull())
 

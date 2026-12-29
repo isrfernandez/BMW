@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -123,10 +124,21 @@ private fun CapiControls(ctx: android.content.Context) {
     val scope = rememberCoroutineScope()
     var keyLabel by remember { mutableStateOf(com.cockpitf30.system.PhoneKey.registered(ctx)) }
     var keyNote by remember { mutableStateOf<String?>(null) }
+    // Si lo reconoce se ve aquí mismo, sin tener que probar a borrar la cuenta.
+    var seen by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(keyLabel) {
+        while (true) {
+            seen = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.cockpitf30.system.PhoneKey.recognised(ctx) }.getOrNull() }
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
     // Segundo factor: el móvil del Capi conectado por Bluetooth.
     ActionRow(
         "Móvil llave",
-        keyNote ?: (keyLabel?.let { "$it. Para borrar tu cuenta tiene que estar conectado, además del PIN." }
+        keyNote ?: (keyLabel?.let {
+            (when (seen) { true -> "$it, conectado: te reconozco."; false -> "$it. El móvil conectado ahora es otro."; null -> "$it. Ahora no está conectado." }) +
+                " Solo sirve para borrar tu cuenta, junto con el PIN."
+        }
             ?: "Ninguno. Conecta tu móvil por Bluetooth y pulsa Registrar: será la llave para borrar tu cuenta."),
         if (keyLabel == null) "Registrar" else "Cambiar",
     ) {

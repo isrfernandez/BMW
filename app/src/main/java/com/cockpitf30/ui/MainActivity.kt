@@ -94,7 +94,10 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         // Fluidez: en depuración se mide desde el arranque; en la versión de uso, solo si se pide en Diagnóstico.
         com.cockpitf30.system.FrameStats.install(this)
-        IDriveInput.learned = IDriveInput.clean(AppSettings(this).knobKeys)
+        AppSettings(this).let { s ->
+            IDriveInput.learned = IDriveInput.clean(s.knobKeys)
+            if (IDriveInput.learned != s.knobKeys) s.knobKeys = IDriveInput.learned
+        }
         com.cockpitf30.ui.theme.DriveModes.load(this)
         com.cockpitf30.ui.components.DemoTour.recover(this)
         VehicleService.start(this)

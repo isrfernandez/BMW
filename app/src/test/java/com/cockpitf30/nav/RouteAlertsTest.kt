@@ -109,4 +109,21 @@ class RouteAlertsTest {
         assertEquals(Command.Nearby, VoiceCommands.parse("¿qué hay por aquí?"))
         assertEquals(Command.AboutThat, VoiceCommands.parse("háblame de eso"))
     }
+
+    @Test fun doubleTrackIsOneCrossing() {
+        val mem = RouteAlerts.Memory()
+        fun cross(id: String, lat: Double) = PoiView(Poi(id, lat, -6.0, AlertCategory.SAFETY, "level_crossing", null), 300.0, 0f)
+        val first = cross("n1", 37.35); val second = cross("n2", 37.3503); val far = cross("n3", 37.36)
+        val a = RouteAlerts.choose(listOf(first, second), all, 0, 1_000, false, mem)!!
+        mem.mark(RouteAlerts.build(a, null, null), 1_000)
+        assertNull("la otra vía, a 30 m", RouteAlerts.choose(listOf(second), all, 0, 2_000, false, mem))
+        assertEquals("n3", RouteAlerts.choose(listOf(far), all, 0, 2_000, false, mem)?.poi?.id)
+    }
+
+    @Test fun crossingOnAnotherRoadIsSkipped() {
+        val v = PoiView(Poi("n1", 37.35, -6.0, AlertCategory.SAFETY, "level_crossing", null), 300.0, 0f)
+        val curve = PoiView(Poi("n2", 37.35, -6.0, AlertCategory.SAFETY, "curve", null), 320.0, 0f)
+        assertNull(RouteAlerts.choose(listOf(v), all, 0, 0, false, RouteAlerts.Memory()) { false })
+        assertEquals("lo demás sigue igual", "n2", RouteAlerts.choose(listOf(v, curve), all, 0, 0, false, RouteAlerts.Memory()) { false }?.poi?.id)
+    }
 }

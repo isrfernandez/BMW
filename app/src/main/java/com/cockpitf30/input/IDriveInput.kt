@@ -72,13 +72,18 @@ object IDriveInput {
 
     val arrows = KnobArrows()
 
-    private val ARROWS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+    /** Lo que ya funciona de serie: las flechas (girar y empujar), OK y Atrás. */
+    private val BUILT_IN = setOf(
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BACK,
+    )
 
     /**
-     * Las flechas no se cambian por otra cosa: la radio usa la misma para girar que para empujar, y enseñar «Arriba» girando
-     * dejaba la ruleta sin uno de sus dos sentidos. Quita también las que se guardaran así antes de la 1.0.139.
+     * Lo que ya funciona no se cambia por otra cosa. Las flechas, porque la radio usa la misma para girar que para empujar, y
+     * enseñar «Arriba» girando dejaba la ruleta sin uno de sus dos sentidos; y Atrás u OK (1.0.140), porque al pulsarlos con una
+     * función elegida el mando se quedaba sin ellos. Quita también las que ya estuvieran guardadas así.
      */
-    fun clean(map: Map<Int, Int>): Map<Int, Int> = map.filterKeys { it !in ARROWS }
+    fun clean(map: Map<Int, Int>): Map<Int, Int> = map.filterKeys { it !in BUILT_IN }
 
     private val _learnNote = MutableStateFlow<String?>(null)
     /** Qué ha pasado con la última tecla enseñada, para decirlo en Ajustes. */
@@ -103,18 +108,19 @@ object IDriveInput {
         _learning.value = null
         // Si la tecla ya es la estándar, no hace falta traducción; quitamos una posible anterior.
         val standard = event.keyCode == function.keyCode
-        learned = if (standard || event.keyCode in ARROWS) learned - event.keyCode else learned + (event.keyCode to function.keyCode)
+        learned = if (standard || event.keyCode in BUILT_IN) learned - event.keyCode else learned + (event.keyCode to function.keyCode)
         _learnNote.value = when {
             standard -> "«${function.label}» ya funciona de serie en tu mando: no hace falta enseñarlo."
-            event.keyCode in ARROWS -> "Ese gesto es «${ofArrow(event.keyCode)}» y ya funciona de serie, así que no lo cambio."
+            event.keyCode in BUILT_IN -> "Ese gesto es «${ofBuiltIn(event.keyCode)}» y ya funciona de serie, así que no lo cambio."
             else -> "Aprendido: ese botón es ahora «${function.label}»."
         }
         return learned
     }
 
-    private fun ofArrow(code: Int) = when (code) {
+    private fun ofBuiltIn(code: Int) = when (code) {
         KeyEvent.KEYCODE_DPAD_LEFT -> "girar a la izquierda"
         KeyEvent.KEYCODE_DPAD_RIGHT -> "girar a la derecha"
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> KnobFunction.OK.label
         else -> KnobFunction.ofKeyCode(code)?.label.orEmpty()
     }
 

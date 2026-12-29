@@ -8,10 +8,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.sin
 
 /**
@@ -109,11 +107,11 @@ private fun DrawScope.drawCrystalVoice(center: Offset, size: Float, lvl: Float, 
         for ((width, alpha) in FLASH_PASSES) {
             drawLine(
                 Brush.horizontalGradient(listOf(Color.Transparent, AthosBlue.copy(alpha = alpha * 0.8f * flash), Color.White.copy(alpha = alpha * flash), AthosBlue.copy(alpha = alpha * 0.8f * flash), Color.Transparent), startX = center.x - streak, endX = center.x + streak),
-                Offset(center.x - streak, center.y), Offset(center.x + streak, center.y), width * (0.8f + 0.4f * flash), cap = StrokeCap.Round, blendMode = BlendMode.Plus,
+                Offset(center.x - streak, center.y), Offset(center.x + streak, center.y), width * (0.8f + 0.4f * flash), blendMode = BlendMode.Plus,
             )
             drawLine(
                 Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = alpha * 0.7f * flash), Color.Transparent), startY = center.y - len, endY = center.y + len),
-                Offset(center.x, center.y - len), Offset(center.x, center.y + len), width * 0.7f, cap = StrokeCap.Round, blendMode = BlendMode.Plus,
+                Offset(center.x, center.y - len), Offset(center.x, center.y + len), width * 0.7f, blendMode = BlendMode.Plus,
             )
         }
         val glow = size * (0.14f + 0.06f * flash)
@@ -125,15 +123,20 @@ private fun DrawScope.drawCrystalVoice(center: Offset, size: Float, lvl: Float, 
     // Línea de «forma de onda» bajo el cristal, como un ecualizador fino.
     val ww = size * 0.9f
     val wy = center.y + size * 0.56f
-    val p = Path()
     val n = 48
     for (i in 0..n) {
         val x = center.x - ww / 2 + ww * i / n
         val env = sin(Math.PI * i / n).toFloat()
         val y = wy - env * lvl * size * 0.08f * sin(i * 0.9f + t / 80f) * (0.6f + 0.4f * sin(i * 0.37f - t / 90f))
-        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+        wavePts[2 * i] = x; wavePts[2 * i + 1] = y
     }
-    drawPath(p, AthosBlue.copy(alpha = 0.10f), style = Stroke(12f), blendMode = BlendMode.Plus)
-    drawPath(p, AthosBlue.copy(alpha = 0.22f), style = Stroke(5f), blendMode = BlendMode.Plus)
-    drawPath(p, Color.White.copy(alpha = 0.5f * lvl + 0.15f), style = Stroke(1.4f))
+    if (!GlowMesh.ok) return
+    val a = 0.5f * lvl + 0.15f
+    wave.clear()
+    wave.line(wavePts, n + 1, WAVE_HALF, intArrayOf(AthosBlue.copy(alpha = 0f).toArgb(), AthosBlue.copy(alpha = 0.16f).toArgb(), GlowMesh.sum(AthosBlue, 0.32f, Color.White, 0f), GlowMesh.sum(AthosBlue, 0.32f, Color.White, a)))
+    wave.draw(this, BlendMode.Plus)
 }
+
+private val wave = GlowMesh()
+private val wavePts = FloatArray(2 * 49)
+private val WAVE_HALF = floatArrayOf(6f, 2.5f, 1.4f, 0.4f)

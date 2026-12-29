@@ -255,7 +255,11 @@ object TripComputer {
         if (summaryAt != 0L && now >= summaryAt) { summaryAt = 0L; showSummary(now) }
         val acc = accState()
         val accOff = lastAcc == true && acc == false
-        if (acc != lastAcc && acc != null) logSummary("contacto ${if (acc) "puesto" else "quitado"}")
+        if (acc != lastAcc && acc != null) {
+            logSummary("contacto ${if (acc) "puesto" else "quitado"}")
+            // Si la radio cierra la app al dormirse, que al volver se sepa que fue eso y no un fallo.
+            com.cockpitf30.system.CrashLog.beatNow()
+        }
         lastAcc = acc ?: lastAcc
         if (trip == null) return
         if ((rpm ?: 0) >= 400) {
@@ -290,11 +294,7 @@ object TripComputer {
     }
 
     /** Contacto (ACC) según la caja CAN o el servicio del coche: null si no se sabe. */
-    private fun accState(): Boolean? {
-        val v = com.cockpitf30.vehicle.source.RadioCarData.values.value
-        val raw = v["can.acc"] ?: v["state.main.acc"] ?: return null
-        return when (raw.trim().lowercase()) { "true", "1" -> true; "false", "0" -> false; else -> null }
-    }
+    private fun accState(): Boolean? = com.cockpitf30.vehicle.ignition(com.cockpitf30.vehicle.source.RadioCarData.values.value)
 
     private const val ENGINE_OFF_MS = 3_000L
     private const val FAREWELL_MS = 7_000L

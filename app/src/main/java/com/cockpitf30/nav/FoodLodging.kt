@@ -89,6 +89,9 @@ object FoodLodging {
     /** Distancias y huecos de los avisos. */
     private const val FOOD_ALERT_M = 1500.0
     private const val STAY_ALERT_M = 3000.0
+    private const val EAT_FROM_HOME_M = 1_000.0
+    private const val STAY_FROM_HOME_M = 25_000.0
+    private const val LONG_NAME = 30
     const val FOOD_GAP_MS = 45 * 60_000L
     const val STAY_GAP_MS = 30 * 60_000L
     /** Fuera de las horas de dormir, alojamiento solo tras tres horas al volante. */
@@ -172,6 +175,12 @@ object FoodLodging {
     /** «Reintentar» de la pantalla. */
     fun retry(pos: GeoPoint) { lastTry = 0; maybeFetch(null, pos, force = true) }
 
+    /** Sin la publicidad que algunos añaden al nombre («Puerto Gelves, SEVILLA+POOL.5 kms del centro» → «Puerto Gelves»). */
+    fun shortName(name: String): String {
+        if (name.length <= LONG_NAME) return name
+        return name.split(Regex("""\s*[,;+|(•·/]\s*|\s+[-–—]\s+"""), 2).first().trim().takeIf { it.length >= 4 } ?: name
+    }
+
     /** Clave para saber si dos sitios se llaman igual (sin mayúsculas, tildes ni «restaurante»). */
     fun sameName(name: String): String = com.cockpitf30.assistant.VoiceCommands.normalize(name)
         .replace(Regex("^(?:restaurante|bar|cafeteria|cafe|hotel|hostal|hostel|pension|camping) "), "").trim()
@@ -243,7 +252,7 @@ object FoodLodging {
             val lat = if (e.has("lat")) e.getDouble("lat") else center?.optDouble("lat") ?: continue
             val lon = if (e.has("lon")) e.getDouble("lon") else center?.optDouble("lon") ?: continue
             fun tag(k: String) = tags.optString(k).ifBlank { null }
-            val name = tag("name:es") ?: tag("name") ?: continue
+            val name = shortName(tag("name:es") ?: tag("name") ?: continue)
             val amenity = tag("amenity")
             val tourism = tag("tourism")
             val (kind, t) = when {
@@ -381,15 +390,17 @@ object FoodLodging {
      */
     fun choose(
         near: List<StayView>, meal: Boolean, night: Boolean, movingMs: Long?, now: Long,
-        sinceFood: Long, sinceStay: Long, recent: (String) -> Boolean, demo: Boolean = false,
+        sinceFood: Long, sinceStay: Long, recent: (String) -> Boolean, demo: Boolean = false, homeM: Double? = null,
     ): StayView? {
+        // Llegando a casa no se busca restaurante, y cerca de casa nadie duerme en un hotel.
+        val home = homeM ?: Double.MAX_VALUE
         val gap = if (demo) 4 else 1
-        if ((meal || demo) && sinceFood >= FOOD_GAP_MS / gap) {
+        if ((meal || demo) && home > EAT_FROM_HOME_M && sinceFood >= FOOD_GAP_MS / gap) {
             near.filter { it.stay.kind == StayKind.EAT && it.meters < FOOD_ALERT_M && abs(it.relBearing) < 40 && !recent(it.stay.id) }
                 .sortedWith(compareBy({ if (it.stay.detail != null) 0 else 1 }, { it.meters }))
                 .firstOrNull()?.let { return it }
         }
-        if ((night || (movingMs ?: 0) >= STAY_AFTER_MS || demo) && sinceStay >= STAY_GAP_MS / gap) {
+        if ((night || (movingMs ?: 0) >= STAY_AFTER_MS || demo) && home > STAY_FROM_HOME_M && sinceStay >= STAY_GAP_MS / gap) {
             near.filter { (it.stay.kind == StayKind.SLEEP || it.stay.kind == StayKind.CAMP) && it.meters < STAY_ALERT_M && abs(it.relBearing) < 45 && !recent(it.stay.id) }
                 .firstOrNull()?.let { return it }
         }
