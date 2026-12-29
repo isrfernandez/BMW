@@ -142,7 +142,7 @@ object Personality {
      */
     fun spice(plain: String, humor: Int, key: String?, vararg extra: String, random: Random = Random.Default): String {
         if (random.nextDouble() >= jokeChance(humor)) return plain
-        val specific = (key?.let { Lines.QUIPS[it] }.orEmpty()) + extra
+        val specific = (key?.let { Lines.QUIPS[it].orEmpty() + LinesPlus.QUIPS[it].orEmpty() }.orEmpty()) + extra
         val pool = if (key != null && (specific.isEmpty() || random.nextDouble() < GENERIC_SHARE)) specific + Lines.GENERIC else specific
         val q = choose(pool, humor, random) ?: return plain
         return if (q.startsWith("=")) q.drop(1) else "${plain.trimEnd('.')}. $q"
@@ -160,12 +160,21 @@ object Personality {
             else -> listOf("Entendido", "Ahora mismo", "Recibido", "A la orden", "Marchando", "Afirmativo")
         }
         val word = recent.choose(pool.map { "ack.$it" }, random)?.removePrefix("ack.") ?: pool.first()
-        return if (name.isNullOrBlank()) word else "$word, $name"
+        // 1.0.105: el nombre en cada confirmación sonaba a robot; ahora solo a veces.
+        return if (name.isNullOrBlank() || random.nextDouble() >= NAME_SHARE) word else "$word, $name"
     }
 
-    /** «Entendido, Capi, abro los ajustes» a partir de la confirmación y de la respuesta normal. */
+    /**
+     * «Entendido, Capi, abro los ajustes» a partir de la confirmación y de la respuesta normal. 1.0.105:
+     * a veces sin confirmación, directamente «Abro los ajustes», como haría una persona.
+     */
     fun acknowledged(reply: String, humor: Int, name: String? = userName, random: Random = Random.Default): String =
-        "${ack(humor, name, random)}, ${lowerFirst(reply)}"
+        if (random.nextDouble() < BARE_SHARE) reply else "${ack(humor, name, random)}, ${lowerFirst(reply)}"
+
+    /** Parte de las confirmaciones que llevan el nombre del conductor. */
+    const val NAME_SHARE = 0.35
+    /** Parte de las órdenes que se confirman sin «Entendido» delante. */
+    const val BARE_SHARE = 0.3
 
     /**
      * Un aviso dicho al conductor: «Capi, radar a 500 metros». Sin nombre, o si ya lo lleva

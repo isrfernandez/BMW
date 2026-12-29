@@ -12,7 +12,7 @@ enum class ParkingSend { SHARE, EMAIL }
 sealed interface Command {
     data class Open(val screen: Screen) : Command
     data class Info(val topic: InfoTopic) : Command
-    data class Navigate(val destination: String) : Command
+    data class Navigate(val destination: String, /** Ya confirmado aunque esté lejísimos. */ val sure: Boolean = false) : Command
     data object Music : Command
     data object Maps : Command
     /** «Cierra el mapa / Google Maps»: sale de la navegación del todo y vuelve a la app. */
@@ -46,8 +46,6 @@ sealed interface Command {
     /** «Repite», «¿qué has dicho?». */
     data object Repeat : Command
     data object Thanks : Command
-    /** Sin identificar o sin querer perfil: sigue como invitado. */
-    data object Guest : Command
     /** «Sí», «vale», «venga»: contesta a lo último que preguntó el asistente. */
     data object Yes : Command
     /** «No» a una pregunta del asistente (sale de [Conversation], no del texto). */
@@ -66,6 +64,23 @@ sealed interface Command {
     data class SetName(val name: String, val confirmed: Boolean = false) : Command
     /** «¿Cómo me llamo?». */
     data object AskName : Command
+    /** «Mi acompañante es Marta», «vienen conmigo Marta y Luis»; sin nombres, hay que preguntarlo. Sustituye a los de antes, salvo [add] («también viene Ana»). */
+    data class Passenger(val names: List<String>, val add: Boolean = false) : Command
+    /** «Marta se ha bajado», «se bajan Marta y Luis»; sin nombres, todos («ya voy solo»). */
+    data class PassengerLeft(val names: List<String>) : Command
+    /** «Vamos a jugar», «otra partida»: preguntas y respuestas (ver Quiz). */
+    data object QuizStart : Command
+    /** Respuesta a la pregunta en el aire: 0..2, o null («no lo sé»). */
+    data class QuizAnswer(val choice: Int?) : Command
+    /** Se ha contestado algo que no es ninguna de las tres. */
+    data object QuizUnclear : Command
+    data object QuizRepeat : Command
+    data object QuizScore : Command
+    data object QuizPause : Command
+    data object QuizResume : Command
+    data object QuizStop : Command
+    /** «¿Quién viene conmigo?». */
+    data object AskPassengers : Command
     /** «Esta es mi casa»: guardar la posición actual como casa. */
     data object SetHome : Command
     /** «Borra el usuario Luis»; [confirmed] tras el «sí». */
@@ -176,14 +191,16 @@ object VoiceCommands {
     /** Palabras para cortar al asistente mientras habla. */
     /** Cortar y callarse. */
     private val STOP_WORDS = listOf("para", "para ya", "detente", "cancela", "cancelar", "cancélalo", "cancela ya", "silencio", "calla", "callate", "cállate", "basta", "vale ya", "stop",
-        "deja de hablar", "no sigas", "suficiente", "no me interesa")
+        "deja de hablar", "no sigas", "suficiente", "no me interesa",
+        // 1.0.109: se corta por palabras, no por volumen.
+        "vale vale", "déjalo", "déjalo ya", "ya está bien")
     /** Pausar para luego seguir («continúa»). */
     private val PAUSE_WORDS = listOf("pausa", "haz una pausa")
     /** Retomar lo que estaba diciendo. */
     private val RESUME_WORDS = listOf("continua", "continúa", "sigue", "sigue hablando", "continua hablando", "continúa hablando", "sigue por favor")
     /** Cortar sin perder el hilo y escuchar lo que viene («espera, ¿y mañana?»). */
     // Sin «a ver», «oye» ni «perdona»: salen a menudo en sus propias respuestas y se cortaba sola.
-    private val HOLD_WORDS = listOf("espera", "un momento", "aclarame", "aclárame", "aclarame esto", "aclárame esto")
+    private val HOLD_WORDS = listOf("espera", "espérate", "un momento", "aclarame", "aclárame", "aclarame esto", "aclárame esto")
 
     /**
      * Palabras de relleno que se añaden a la gramática de interrupción. Con una gramática cerrada
@@ -250,6 +267,12 @@ object VoiceCommands {
         Regex("\\b(?:ya vale|vale ya)\\b") to "vale ya",
         Regex("\\b(?:ya es )?suficiente\\b") to "suficiente",
         Regex("\\bno me interesa\\b") to "no me interesa",
+        Regex("\\bvale vale\\b") to "vale vale",
+        Regex("\\bdejalo\\b") to "dejalo",
+        Regex("\\bya esta bien\\b") to "ya esta bien",
+        // Estas no la callan del todo: se para y te escucha, sin perder el hilo.
+        Regex("\\bespera(?:te)?\\b") to "espera",
+        Regex("\\bun momento\\b") to "un momento",
     )
 
     /** Todas las órdenes de corte inconfundibles que aparecen en [text] (en su forma canónica). */
@@ -257,6 +280,18 @@ object VoiceCommands {
         val t = normalize(text.replace("[unk]", " "))
         if (t.isEmpty()) return emptySet()
         return STRONG_STOPS.filter { it.first.containsMatchIn(t) }.mapTo(LinkedHashSet()) { it.second }
+    }
+
+    /**
+     * ¿Hay en [heard] palabras que no son de lo que ella está diciendo ([own])? Para saber, con su voz
+     * bajada, si quien se oye eres tú: al menos dos, y que sean la mayoría. Se comparan por la raíz
+     * (4 letras), porque su eco sale mal transcrito.
+     */
+    fun foreignSpeech(heard: String, own: String): Boolean {
+        val words = normalize(heard.replace("[unk]", " ")).split(' ').filter { it.length >= 3 }
+        val mine = normalize(own).split(' ').mapTo(HashSet()) { it.take(4) }
+        val foreign = words.count { it.take(4) !in mine }
+        return foreign >= 2 && foreign * 2 > words.size
     }
 
     /** Lo que pide una palabra dicha mientras habla el asistente. */
@@ -398,9 +433,11 @@ object VoiceCommands {
             (has("intro", "presentacion") && has("muestra", "muestrame", "pon", "ponme", "ver", "ensena", "ensename", "reproduce", "repite", "otra vez", "quiero"))) return Command.Intro
         if (t in setOf("pausa", "haz una pausa")) return Command.Pause
         if (t in setOf("continua", "sigue", "sigue hablando", "continua hablando", "sigue por favor", "continua por favor", "por donde ibas", "donde te habias quedado")) return Command.Resume
-        if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa")) return Command.Cancel
+        if (t in setOf("para", "para ya", "detente", "deten", "detente ya", "parate", "stop", "basta", "basta ya", "vale ya", "ya vale", "no sigas", "suficiente", "no me interesa", "vale vale", "dejalo", "dejalo ya", "ya esta bien")) return Command.Cancel
         if (t in setOf("nada", "no", "no gracias", "cancelar", "cancela", "olvidalo", "salir", "adios", "hasta luego", "nada mas") || has("cancela", "olvidalo")) return Command.Cancel
         silence(t, ::has)?.let { return it }
+        passenger(t, text)?.let { return it }
+        quiz(t)?.let { return it }
         // Ajustes por voz: antes que las pantallas («brillo», «ajustes de voz») y que la charla («habla más rápido»).
         VoiceSettings.parse(t, ::has, ::number)?.let { return it }
         // «Rendimiento», «radares», «ruta»…: el nombre de una pantalla, solo o con «abre / pon / la…».
@@ -416,11 +453,9 @@ object VoiceCommands {
             val q = after.ifEmpty { before.takeIf { it.split(' ').size >= 2 }.orEmpty() }
             return Command.AskGoogle(q.ifEmpty { null })
         }
-        // «Información del Everest», «háblame de Cervantes», «qué sabes de la Alhambra»: buscarlo (no «háblame de eso»).
-        Regex("^(?:dame |busca |buscame )?(?:informacion|info|datos) (?:de|del|sobre|acerca de) (.+)$|^(?:hablame|cuentame|que sabes|sabes algo) (?:de|del|sobre|acerca de) (.+)$")
-            .find(t)?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).trim() }
-            ?.takeIf { it.isNotBlank() && it.split(' ').first() !in setOf("eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "viaje", "la ruta", "el coche") && it !in setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui") }
-            ?.let { return Command.InfoAbout(it) }
+        // «Información del Everest», «háblame acerca del Everest», «qué sabes de la Alhambra»: buscarlo (no «háblame de eso»).
+        // Si el tema es por sí mismo una orden («dime algo del tiempo de mañana», «háblame de música»), manda la orden.
+        infoTopic(t)?.takeIf { parse(it) is Command.Unknown }?.let { return Command.InfoAbout(it) }
         // «¿Hay atasco en la A-4?» (sin decir Google): a la DGT, antes que la charla de «atasco».
         if (com.cockpitf30.nav.TrafficInfo.roadQuestion(t) != null) return Command.AskGoogle(t)
         // «Pregúntale a Gemini / a ChatGPT…»: lo mismo, la respuesta leída.
@@ -542,7 +577,8 @@ object VoiceCommands {
             val dest = m.groupValues[1].replace(Regex("^(la |el |los |las )"), "").trim()
             if (dest.startsWith("gasolinera") || dest == "repostar") return Command.Info(InfoTopic.FUEL_NEAR)
             if (dest in setOf("inicio", "pantalla principal")) return Command.Open(Screen.HOME)
-            if (dest.isNotEmpty()) return Command.Navigate(dest)
+            // «Vamos a jugar», «ir a comer»: es hacer algo, no ir a un sitio (encontró un «Jugar» a 8000 km).
+            if (dest.isNotEmpty() && dest.substringBefore(' ') !in NOT_PLACES) return Command.Navigate(dest)
         }
 
         // «Busca la gasolinera más cercana», «búscame un restaurante».
@@ -661,6 +697,116 @@ object VoiceCommands {
     private val YES = setOf("si", "vale", "venga", "claro", "dale", "por favor", "adelante", "de acuerdo", "ok", "okey", "bueno", "vale vale", "si si", "claro que si", "vamos alla", "por supuesto")
     /** «Soy de Madrid», «soy un desastre»: no son nombres. */
     /** «Luis», «Ana María»: un nombre solo, como respuesta a «¿cómo te llamas?». */
+    private val QUIZ_START = Regex("^(?:oye |venga |pues )*(?:juguemos|jugamos|vamos a jugar|quiero jugar|queremos jugar|me apetece jugar|jugar|echamos una partida|empieza el juego|pon(?:nos|me)? (?:un|el) juego)(?: a algo| un rato| otra vez| contigo| todos| a (?:las |unas )?preguntas(?: y respuestas)?| al trivial)?(?: por favor)?$" +
+        "|^(?:el |un )?trivial$|^(?:(?:juego de|jugar a|hacemos|haznos) )?preguntas y respuestas$|^(?:echamos |jugamos )?(?:otra partida|la revancha|revancha)$")
+    private val QUIZ_ANY = Regex("\\b(?:vamos|vamonos|venga|quiero|queremos|podemos|puedes|empezamos|empecemos|apetece|toca) (?:a |todos a |ya a )?jugar\\b|\\bjuego de (?:las )?preguntas\\b|\\bpreguntas y respuestas\\b")
+    private val OTHER_GAME = Regex("\\b(?:veo veo|adivinanzas?|acertijos?|futbol|padel|tenis|golf|baloncesto|cartas|mus|parchis|ajedrez|bolos|piedra|palabras|partido|consola|play|loteria|no)\\b")
+    private val QUIZ_STOP = Regex("\\b(?:termina|terminamos|terminad|acaba|acabamos|quita|cierra|para|fin|final|finaliza) (?:ya )?(?:del? |el |la |con el )(?:juego|partida|trivial)\\b|^(?:dejamos de jugar|deja de jugar|no quiero jugar mas|no jugamos mas|se acabo el juego)$")
+    private val QUIZ_PAUSE = Regex("^(?:pausa|pon en pausa|para un momento) (?:el juego|la partida)$|^el juego en pausa$")
+    private val QUIZ_RESUME = Regex("^(?:seguimos|sigamos|sigue|continua|continuamos|continuemos)(?: con)? (?:jugando|el juego|la partida)$")
+    private val QUIZ_SCORE = Regex("^(?:el )?marcador$|^(?:la )?puntuacion$|^(?:quien (?:va )?ganando|quien gana|quien va (?:por delante|primero)|cuantos puntos (?:llevo|llevamos|tengo|tenemos)|como va (?:el juego|la partida|el marcador))$")
+
+    private fun quiz(t: String): Command? = when {
+        QUIZ_STOP.containsMatchIn(t) -> Command.QuizStop
+        QUIZ_PAUSE.matches(t) -> Command.QuizPause
+        QUIZ_RESUME.matches(t) -> Command.QuizResume
+        QUIZ_SCORE.matches(t) -> Command.QuizScore
+        QUIZ_START.matches(t) -> Command.QuizStart
+        // Con más palabras («venga, vamos a jugar un poco con Pablo»): también, si no nombra otro juego.
+        QUIZ_ANY.containsMatchIn(t) && !OTHER_GAME.containsMatchIn(t) -> Command.QuizStart
+        else -> null
+    }
+
+    private val NOT_PLACES = setOf(
+        "jugar", "comer", "cenar", "desayunar", "merendar", "almorzar", "ver", "hacer", "hablar", "charlar", "cantar", "parar", "dormir", "descansar", "escuchar", "oir",
+        "probar", "empezar", "seguir", "continuar", "poner", "contar", "salir", "llegar", "tener", "estar", "ser", "pasar", "dejar", "dejarlo", "tomar", "beber", "echar", "buscar",
+        "pedir", "preguntar", "decir", "leer", "conducir", "correr", "trabajar", "comprar", "volver", "terminar", "acabar", "subir", "bajar", "esperar", "repetir", "intentar",
+        "intentarlo", "verlo", "hacerlo", "ello", "mas", "peor", "mejor", "tope", "medias", "dar", "decirle", "celebrar", "celebrarlo", "reir", "reirnos", "pensar", "mirar",
+    )
+    private val PASSENGER_ADD = Regex("^(?:ahora |hoy )?(?:tambien (?:viene|vienen|va|van|me acompa[nñ]an?|se sube|se suben)|se sube|se suben|se ha subido|se han subido|se une|se unen|recogemos a|hemos recogido a|sube tambien) (?:conmigo |con nosotros )?(?:a )?(.+)$")
+    private val PASSENGER_GONE2 = Regex("^(?:aqui |ahora |ya )?(?:se bajan?|se ha bajado|se han bajado|se quedan?|dejamos a|dejo a|hemos dejado a|he dejado a|adios a|despide a|despidete de) (?:aqui |ya )?(?:a )?(.+?)(?: aqui| ya| del coche)?$")
+    /** Nombres compuestos corrientes: los demás, uno a uno (Google no escribe las pausas entre nombres). */
+    private val COMPOUND = setOf(
+        "jose luis", "jose antonio", "jose manuel", "jose maria", "jose miguel", "jose carlos", "jose ramon", "jose angel", "jose ignacio", "jose javier", "jose francisco", "jose juan", "jose vicente", "jose enrique",
+        "juan carlos", "juan jose", "juan antonio", "juan manuel", "juan luis", "juan pablo", "juan ramon", "juan francisco", "juan miguel", "juan ignacio", "juan jesus", "juan andres", "juan pedro", "juan diego",
+        "miguel angel", "luis miguel", "luis alberto", "luis fernando", "luis enrique", "luis carlos", "luis manuel", "luis maria", "francisco javier", "francisco jose", "francisco manuel", "pedro jose", "pedro luis", "pedro antonio", "pedro pablo",
+        "carlos alberto", "carlos javier", "marco antonio", "manuel jesus", "manuel angel", "victor manuel", "jesus maria", "antonio jose", "antonio jesus", "antonio manuel", "angel luis", "angel manuel", "diego jose",
+        "maria jose", "maria jesus", "maria angeles", "maria carmen", "maria luisa", "maria teresa", "maria isabel", "maria pilar", "maria dolores", "maria elena", "maria victoria", "maria antonia", "maria eugenia", "maria cristina", "maria rosa", "maria paz", "maria mar", "maria fernanda", "maria concepcion", "maria mercedes", "maria rosario",
+        "ana maria", "ana belen", "ana isabel", "ana rosa", "ana cristina", "ana luisa", "ana victoria", "rosa maria", "eva maria", "eva mar", "luz maria", "carmen maria", "laura maria", "isabel maria", "marta maria", "monica maria",
+    )
+    private val PASSENGER_IS = listOf(
+        Regex("^(?:hola )?(?:hoy |ahora )?(?:mis?|nuestr[oa]s?|el|la|los|las) acompa[nñ]antes? (?:de hoy )?(?:es|son|se llaman?) (.+)$"),
+        Regex("^(?:hoy |ahora )?(?:me acompa[nñ]an?|viene|vienen|va|van|viaja|viajan) (?:hoy )?conmigo (?:hoy )?(.+)$"),
+        Regex("^(?:hoy |ahora )?me acompa[nñ]an? (?:hoy )?(.+)$"),
+        Regex("^te presento a (.+)$"),
+    )
+    private val PASSENGER_LOOSE = listOf(
+        Regex("^(?:hoy |ahora )?(?:voy|viajo) (?:hoy )?con (.+)$"),
+        Regex("^(?:hoy |ahora )?(.+) (?:viene|vienen|va|van|viaja|viajan) (?:hoy )?conmigo$"),
+    )
+    private val NO_NAME_PASSENGER = Regex("^(?:hoy )?(?:llevo|tengo|voy con|viajo con|viene conmigo) (?:a )?(?:un |una |mi )?(?:acompa[nñ]antes?|compa[nñ]ia|pasajer[oa])$")
+    private val PASSENGER_GONE = Regex("^(?:ya )?(.+?) (?:ya )?(?:se ha bajado|se han bajado|se baja|se bajan|se queda aqui|se quedan aqui)(?: del coche| aqui| ya)?$")
+    private val ALONE = Regex("^(?:ya |ahora )?(?:voy|viajo|estoy|me he quedado|me quedo) (?:ya )?sol[oa]$|^ya no (?:llevo|tengo|hay) (?:a )?(?:ningun )?(?:acompa[nñ]antes?|pasajer[oa]s?|compa[nñ]ia)$")
+    private val WHO_COMES = Regex("^(?:quien|quienes) (?:es|son|viene|vienen|va|van|viaja|viajan) (?:conmigo|mis? acompa[nñ]antes?)$|^como se llaman? mis? acompa[nñ]antes?$")
+    /** «Voy con prisa», «viene conmigo alguien»: no son nombres. */
+    private val NOT_PASSENGER = setOf("prisa", "prisas", "sueno", "sueño", "hambre", "sed", "calor", "frio", "retraso", "tiempo", "cuidado", "ganas", "miedo", "calma",
+        "alguien", "nadie", "gente", "amigos", "ninos", "niños", "mi", "mis", "unos", "unas", "los", "las", "todo", "todos", "ella", "ellos", "cadenas", "remolque", "poca", "poco", "mucha", "mucho", "quien", "quienes", "sin", "con", "a", "en", "por")
+
+    /** Acompañantes de este viaje. [raw]: la frase tal cual, para recuperar las tildes del nombre. */
+    private fun passenger(t: String, raw: String): Command? {
+        if (WHO_COMES.matches(t)) return Command.AskPassengers
+        if (ALONE.matches(t)) return Command.PassengerLeft(emptyList())
+        if (NO_NAME_PASSENGER.matches(t)) return Command.Passenger(emptyList())
+        // Las comas separan nombres («Marta, Luis y Ana») y al normalizar se pierden.
+        val commas = normalize(raw.replace(",", " y "))
+        (PASSENGER_GONE.find(commas) ?: PASSENGER_GONE2.find(commas))?.let { m ->
+            val who = m.groupValues[1]
+            if (Regex("^(?:mis? |el |la |los |las )?(?:acompa[nñ]antes?|pasajer[oa]s?)$").matches(who) || who == "todos") return Command.PassengerLeft(emptyList())
+            passengerNames(who, raw)?.let { return Command.PassengerLeft(it) }
+        }
+        PASSENGER_ADD.find(commas)?.let { passengerNames(it.groupValues[1], raw) }?.let { return Command.Passenger(it, add = true) }
+        // «Mi acompañante es Marta García»: en singular y sin «y», es una persona, se llame como se llame.
+        val one = Regex("^(?:hola )?(?:hoy |ahora )?(?:mi (?:acompa[nñ]ante|copiloto)|viene conmigo|me acompa[nñ]a|te presento a) ").containsMatchIn(commas) && !Regex(" (?:y|e) ").containsMatchIn(commas)
+        PASSENGER_IS.firstNotNullOfOrNull { it.find(commas) }?.let { passengerNames(it.groupValues[1], raw, one) }?.let { return Command.Passenger(it) }
+        // «Voy con Marta» sí, «voy con gasolina justa» no: en estas solo vale si Google lo ha escrito con mayúscula.
+        return PASSENGER_LOOSE.firstNotNullOfOrNull { it.find(commas) }?.let { passengerNames(it.groupValues[1], raw) }
+            ?.takeIf { names -> names.all { n -> Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b").containsMatchIn(raw.trim().replaceFirstChar { c -> if (normalize(raw).startsWith(normalize(n))) c else c.lowercaseChar() }) } }
+            ?.let { Command.Passenger(it) }
+    }
+
+    /** Los nombres de «marta y luis»; null si algo no parece un nombre. */
+    fun passengerNames(list: String, raw: String = list, one: Boolean = false): List<String>? {
+        val parts = normalize(list).replace(Regex(" (?:hoy|en este viaje|por favor)$"), "").split(Regex("(?: (?:y|e))+ ")).map { it.trim() }.filter { it.isNotEmpty() }
+            .flatMap { if (one) listOf(it) else splitNames(it) }
+        if (parts.isEmpty() || parts.size > Passengers.MAX) return null
+        return parts.map { p ->
+            if (p.split(' ').any { it in NOT_PASSENGER }) return null
+            accents(bareName(p) ?: return null, raw)
+        }
+    }
+
+    /** «lourdes pablo» → Lourdes, Pablo; «jose luis lourdes» → José Luis, Lourdes. */
+    private fun splitNames(t: String): List<String> {
+        val w = t.split(' ').filter { it.isNotBlank() }
+        val res = ArrayList<String>()
+        var i = 0
+        while (i < w.size) {
+            // «María del Carmen», «María de los Ángeles».
+            if (w[i] == "maria" && i + 2 < w.size && (w[i + 1] == "del" || w[i + 1] == "de")) {
+                val n = if (w[i + 1] == "de" && i + 3 < w.size && w[i + 2] in setOf("los", "las", "la")) 4 else 3
+                res += w.subList(i, i + n).filter { it !in setOf("de", "del", "los", "las", "la") }.joinToString(" "); i += n
+            } else if (i + 1 < w.size && "${w[i]} ${w[i + 1]}" in COMPOUND) { res += "${w[i]} ${w[i + 1]}"; i += 2 }
+            else { res += w[i]; i++ }
+        }
+        return res
+    }
+
+    /** «Jose» → «José» si en la frase oída lleva tilde. */
+    private fun accents(name: String, raw: String): String {
+        val words = raw.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+        return name.split(' ').joinToString(" ") { n -> words.firstOrNull { normalize(it) == normalize(n) }?.replaceFirstChar { c -> c.uppercase() } ?: n }
+    }
+
     fun bareName(t: String): String? {
         val w = t.trim().removePrefix("me llamo ").removePrefix("soy ").trim().split(' ').filter { it.isNotBlank() }
         if (w.isEmpty() || w.size > 3 || w.any { !it.matches(Regex("[a-zñ]{2,20}")) } || w.first() in NOT_NAMES) return null
@@ -731,6 +877,30 @@ object VoiceCommands {
         "me", "mi", "mis", "nos", "nuestro", "nuestra", "tengo", "llevo", "voy", "vamos", "estoy", "estamos", "queda", "quedan",
         "tu", "tus", "te", "eres", "estas", "tienes", "puedes", "contigo", "conmigo", "athoox", "atox", "aqui",
     )
+
+    /**
+     * 1.0.100: «háblame acerca del Everest» no se entendía (solo valía «acerca de», no «acerca del») y
+     * acababa en «no te he oído bien». Ahora valen «de / del / sobre / acerca de / acerca del», con
+     * «un poco», «algo», «más» en medio y la cortesía delante («oye», «puedes»…).
+     */
+    private val INFO_ABOUT = Regex(
+        "^(?:(?:oye|por favor|athoox|atox|puedes|podrias|me puedes|me podrias) )*" +
+            "(?:(?:dame|busca|buscame|quiero|necesito) )?(?:mas )?(?:informacion|info|datos) (?:acerca del|acerca de|sobre|del|de) (.+)$" +
+            "|^(?:(?:oye|por favor|athoox|atox) )*(?:hablame|hablanos|cuentame|cuentanos|dime|explicame|que sabes|sabes algo|que me puedes contar|que me cuentas|puedes hablarme|me puedes hablar|me hablas|me cuentas)" +
+            "(?: (?:un poco|algo|cosas|mas|lo que sepas))? (?:de la historia del|de la historia de|acerca del|acerca de|sobre|del|de) (.+)$"
+    )
+    private val INFO_NOT_FIRST = setOf("que", "donde", "como", "cuanto", "cuando", "quien", "eso", "ese", "esa", "esto", "este", "esta", "aqui", "ti", "mi", "mis", "tu", "tus", "vosotros", "nosotros", "viaje")
+    private val INFO_NOT_TOPIC = setOf("el coche", "la ruta", "mi viaje", "el viaje", "aqui", "la zona", "esta zona", "este sitio", "este lugar",
+        "el sitio", "alrededor", "los alrededores", "por aqui", "lo que hay", "la carretera")
+
+    /** El tema de «háblame de X», «información sobre X»… o null si no es eso (o es sobre él, el coche o la zona). */
+    fun infoTopic(text: String): String? {
+        val t = normalize(text)
+        val m = INFO_ABOUT.find(t) ?: return null
+        val topic = m.groupValues[1].ifBlank { m.groupValues[2] }.trim()
+        if (topic.isBlank() || topic.split(' ').first() in INFO_NOT_FIRST || topic in INFO_NOT_TOPIC) return null
+        return topic
+    }
 
     fun isRealQuestion(text: String): Boolean =
         REAL_QUESTION.containsMatchIn(normalize(text))

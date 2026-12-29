@@ -24,6 +24,12 @@ object Wiki {
     @Synchronized fun cached(p: Poi): WikiSummary? = cache[p.id]
     @Synchronized fun isCached(p: Poi) = cache.containsKey(p.id)
 
+    /** Deja puesto el resumen y la popularidad de un punto (los de la demo): no se busca en Internet. */
+    @Synchronized fun seed(id: String, s: WikiSummary, popularity: Int) { cache[id] = s; fame[id] = popularity }
+
+    /** La foto del artículo [title] de la Wikipedia en español (bloqueante, en IO). */
+    fun articleImage(title: String): ByteArray? = summary("es", title)?.image
+
     /** Descarga (bloqueante, llamar en IO) el resumen del punto; null si no hay artículo. */
     fun load(p: Poi): WikiSummary? {
         if (isCached(p)) return cached(p)
@@ -94,6 +100,29 @@ object Wiki {
             if (!v.isNullOrBlank()) return v
         }
         return null
+    }
+
+    /**
+     * 1.0.116: la foto del tema de una charla («Renault Clio», «Roma»): busca el artículo en la Wikipedia en
+     * español y devuelve su resumen con la miniatura. null si no hay artículo que case o no tiene foto (bloqueante, en IO).
+     */
+    fun topic(name: String): WikiSummary? = runCatching {
+        val search = get("https://es.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch=" + URLEncoder.encode(name, "UTF-8"))
+            ?: return@runCatching null
+        val hits = JSONObject(search).optJSONObject("query")?.optJSONArray("search") ?: return@runCatching null
+        val titles = (0 until hits.length()).mapNotNull { hits.optJSONObject(it)?.optString("title")?.ifBlank { null } }
+        val title = titles.firstOrNull { matches(name, it) } ?: return@runCatching null
+        summary("es", title)?.takeIf { it.image != null }
+    }.getOrNull()
+
+    /** ¿El artículo [title] es del tema [name]? Comparten casi todas las palabras con contenido. */
+    fun matches(name: String, title: String): Boolean {
+        fun words(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+            .split(Regex("[^a-z0-9]+")).filter { it.length > 1 && it !in setOf("el", "la", "los", "las", "de", "del", "y") }.toSet()
+        val n = words(name)
+        val t = words(title)
+        if (n.isEmpty() || t.isEmpty()) return false
+        return n.count { it in t } * 10 >= n.size * 6
     }
 
     /** Descarga una imagen (bloqueante, en IO). */

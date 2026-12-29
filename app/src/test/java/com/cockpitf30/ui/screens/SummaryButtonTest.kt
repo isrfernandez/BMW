@@ -11,6 +11,7 @@ import com.cockpitf30.vehicle.trip.Trip
 import com.cockpitf30.vehicle.trip.TripComputer
 import com.cockpitf30.vehicle.trip.TripsState
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.cockpitf30.testing.withComponentActivity
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +21,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h720dp-land-mdpi")
 class SummaryButtonTest {
-    @get:Rule val rule = createComposeRule()
+    val rule = createComposeRule()
+    @get:Rule val chain = withComponentActivity(rule)
 
     @Test fun verResumen() {
         val now = System.currentTimeMillis()

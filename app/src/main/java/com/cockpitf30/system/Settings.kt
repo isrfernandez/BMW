@@ -200,6 +200,11 @@ class AppSettings(context: Context) {
         get() = prefs.getString("assistant_user_name", null)
         set(value) = prefs.edit().putString("assistant_user_name", value).apply()
 
+    /** Acompañantes de este viaje (ver Passengers): sobreviven a apagar la radio para repostar. */
+    var passengers: String?
+        get() = prefs.getString("passengers", null)
+        set(value) = prefs.edit().putString("passengers", value).apply()
+
     /** Últimas frases dichas por el asistente, para no repetirlas (ver RecentLines). */
     var assistantRecentLines: String?
         get() = prefs.getString("assistant_recent_lines", null)
@@ -350,6 +355,26 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_CAN_ASK_SPEED, true)
         set(value) = prefs.edit().putBoolean(KEY_CAN_ASK_SPEED, value).apply()
 
+    /** Cada cuánto se piden velocidad y rpm a la caja CAN, en ms (1.0.122: se puede probar más rápido). */
+    var canQueryMs: Int
+        get() = prefs.getInt("can_query_ms", 100)
+        set(value) = prefs.edit().putInt("can_query_ms", value).apply()
+
+    /** Sonido deportivo por los altavoces: índice de EngineSound.Style (0 apagado). */
+    var engineSound: Int
+        get() = prefs.getInt("engine_sound", 0)
+        set(value) = prefs.edit().putInt("engine_sound", value).apply()
+
+    /** Intensidad del sonido deportivo, 10..100. */
+    var engineSoundLevel: Int
+        get() = prefs.getInt("engine_sound_level", 50)
+        set(value) = prefs.edit().putInt("engine_sound_level", value).apply()
+
+    /** Petardeo al soltar gas con el sonido deportivo. */
+    var engineSoundPops: Boolean
+        get() = prefs.getBoolean("engine_sound_pops", false)
+        set(value) = prefs.edit().putBoolean("engine_sound_pops", value).apply()
+
     /** Trayectos terminados (ver TripHistory), en JSON. */
     var tripHistory: String?
         get() = prefs.getString("trip_history", null)
@@ -461,9 +486,19 @@ class AppSettings(context: Context) {
         get() = prefs.getLong("last_briefing_at", 0L)
         set(value) = prefs.edit().putLong("last_briefing_at", value).apply()
 
+    /** Pantalla apaisada y baja (1920×720): la radio. Ahí el vídeo va directo de serie; en la tablet, no. */
+    private fun radioScreen(): Boolean = android.content.res.Resources.getSystem().displayMetrics.let { m ->
+        maxOf(m.widthPixels, m.heightPixels) >= 2.3f * minOf(m.widthPixels, m.heightPixels)
+    }
+
+    /** El decodificador de este aparato no llega a 60 fotogramas con el vídeo de Athoox: se queda en 30. */
+    var video60Bad: Boolean
+        get() = prefs.getBoolean("video60_bad", false)
+        set(value) = prefs.edit().putBoolean("video60_bad", value).apply()
+
     /** Vídeo de la vista Athoox directo a la pantalla (SurfaceView), sin capa ni recorte: para la GPU de la radio. */
     var athooxVideoLight: Boolean
-        get() = prefs.getBoolean("athoox_video_light", false)
+        get() = prefs.getBoolean("athoox_video_light", radioScreen())
         set(value) = prefs.edit().putBoolean("athoox_video_light", value).apply()
 
     /** Halo de luz ambiente en los bordes de la pantalla. */

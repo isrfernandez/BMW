@@ -34,7 +34,7 @@ object AssistantDuck {
             .build()
         request = req
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
-            VoiceAssistant.state.map { it.phase == AssistantPhase.LISTENING || it.phase == AssistantPhase.ANSWERING }
+            VoiceAssistant.state.map { it.phase == AssistantPhase.LISTENING || it.phase == AssistantPhase.ANSWERING || it.thinking }
                 .distinctUntilChanged()
                 .collect { active ->
                     if (active && AppSettings(app).radioDuckAssistant) runCatching { am.requestAudioFocus(req) }

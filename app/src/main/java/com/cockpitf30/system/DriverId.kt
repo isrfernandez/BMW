@@ -12,19 +12,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Quién conduce, al arrancar y sin tocar nada. De más a menos seguro:
- *  1. La red Wi-Fi del móvil del conductor (su punto de acceso): si la radio la ve o está conectada
- *     a ella, es él. No hace falta emparejar nada por Bluetooth.
- *  2. Su voz, la primera vez que dice «Hola Athoox» en el viaje ([VoicePrint]).
- *  3. Si no, el último que condujo, con un aviso en pantalla y «No soy yo» para cambiar.
+ * Quién conduce, al arrancar:
+ *  1. La llave, solo si hay dos asociadas y la caja las distingue ([CarKey]).
+ *  2. Si no, el último que condujo, con un aviso en pantalla y un botón por cada otro conductor.
  *
- * La llave del coche sería lo ideal, pero la caja Raise no manda ninguna trama con el número de
- * llave (solo 0x12, 0x16, 0x30, 0x43, 0x46 y 0x50). Por si acaso, se guarda una «huella de
- * arranque» con las tramas de cada encendido: arrancando con cada llave se ve en Diagnóstico si
- * algún byte cambia.
+ * 1.0.130: sin invitado ni pregunta de «llave nueva» (la caja no da el número de llave y salía
+ * siempre). Las tramas de cada encendido se guardan con quién conducía: arrancando con cada llave se
+ * ve en Diagnóstico si algún byte cambia.
  */
 object DriverId {
-    enum class How(val text: String) { KEY("por tu llave"), WIFI("por tu móvil"), VOICE("por tu voz"), SAID("por tu nombre"), LAST("último conductor"), GUEST("modo invitado") }
+    enum class How(val text: String) { KEY("por tu llave"), WIFI("por tu móvil"), VOICE("por tu voz"), SAID("por tu nombre"), LAST("último conductor") }
     data class Greeting(val profileId: String, val name: String, val capi: Boolean, val how: How, val at: Long = System.currentTimeMillis())
 
     /** Aviso en pantalla de quién conduce (unos segundos tras arrancar o al reconocerlo). */
@@ -38,9 +35,6 @@ object DriverId {
 
     /** Pedir en pantalla el PIN de Zeus para entrar en su perfil (nombre del perfil). */
     val askPin = MutableStateFlow<String?>(null)
-
-    /** Se ha preguntado «¿quién conduce?» y se espera respuesta. */
-    @Volatile var asked = false
 
     private const val KEY_WIFI = "driver_wifi_"
     private const val KEY_STARTS = "start_frames"
@@ -84,10 +78,10 @@ object DriverId {
 
     /**
      * Una vez por arranque de la app: saluda al último conductor y, en cuanto llegan las tramas de
-     * la caja, mira la llave ([CarKey]). Si es la de otro conductor, pasa a su perfil y lo dice.
+     * la caja, mira la llave ([CarKey]). Si es la de otro conductor, pasa a su perfil y lo dice; si no se sabe, nada.
      * Ya no se pregunta ni se escucha la voz (en la radio cortaba y creaba usuarios por error).
      */
-    fun onStart(context: Context, scope: CoroutineScope, ask: () -> Unit, unknown: () -> Unit = {}, identified: (Profile, How) -> Unit) {
+    fun onStart(context: Context, scope: CoroutineScope, identified: (Profile, How) -> Unit) {
         if (started) return
         started = true
         val ctx = context.applicationContext
@@ -104,31 +98,18 @@ object DriverId {
             delay(1_000)
             keyNote = CarKey.describe()
             val hit = CarKey.identify(ctx)
-            keyMatch = hit?.let { (p, s) -> "${p.name.ifBlank { "sin nombre" }} (${"%.0f".format(s * 100)} %)" } ?: "ningún conductor"
+            keyMatch = hit?.let { (p, s) -> "${p.name.ifBlank { "sin nombre" }} (${"%.0f".format(s * 100)} %)" } ?: "no se puede saber"
             if (hit != null && !answered) {
                 val (p, score) = hit
                 // Cada arranque reconocido se guarda: así se aprende qué bytes cambian entre arranques.
                 CarKey.reinforce(ctx, p.id, CarKey.current())
                 if (p.id != Profiles.current(ctx).id) identified(p, How.KEY)
                 else greeting.value = Greeting(p.id, p.name, p.capi, How.KEY)
-            } else if (hit == null && !answered && CarKey.available()) {
-                // 1.0.84: llave que no es de nadie. Ya no hay invitado (la llave es por comodidad, para
-                // cargar los ajustes de cada uno, no por seguridad): se sigue con el perfil anterior y
-                // se pregunta en pantalla de quién es, para crear su usuario o unirla a uno que ya existe.
-                unknownKey = true
-                newKey.value = true
-                unknown()
             }
             delay(14_000)
             recordStart(ctx)
         }
     }
-
-    /** Se ha arrancado con una llave que no es de ningún conductor. */
-    @Volatile var unknownKey = false
-
-    /** Hay que preguntar de quién es la llave de este arranque ([com.cockpitf30.ui.components.NewKeyDialog]). */
-    val newKey = MutableStateFlow(false)
 
     /** Diagnóstico: tramas de la llave de este arranque y a quién se parecen. */
     @Volatile var keyNote: String? = null
@@ -137,7 +118,8 @@ object DriverId {
     // ── Huella de arranque (para buscar la llave) ──────────────────────
 
     fun recordStart(ctx: Context) {
-        val frames = listOf(0x12, 0x30, 0x46).mapNotNull { t -> CanBoxData.last(t) }
+        // La 0x12 va solo para verla: no sirve para la llave.
+        val frames = (listOf(0x12) + CarKey.TYPES).mapNotNull { t -> CanBoxData.last(t) }
         if (frames.isEmpty()) return
         val o = JSONObject().put("at", System.currentTimeMillis()).put("who", Profiles.current(ctx).name).put("frames", JSONArray(frames))
         val old = runCatching { JSONArray(prefs(ctx).getString(KEY_STARTS, "[]")) }.getOrDefault(JSONArray())

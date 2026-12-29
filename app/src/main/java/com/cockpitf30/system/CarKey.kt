@@ -8,16 +8,17 @@ import org.json.JSONObject
 /**
  * Quién conduce según la llave con la que se ha arrancado (una llave = un conductor).
  *
- * La caja CAN no da el número de llave como tal, pero al encender manda unas tramas (0x12 y las
- * de ajustes 0x43–0x47) en las que cambia algún byte según la llave. No sabemos de antemano cuál:
- * se aprende. Cada conductor guarda la «huella» de su llave al pulsar «Asociar la llave de este
+ * La caja CAN no da el número de llave. Lo único que podría cambiar con ella son las tramas de
+ * ajustes del coche (0x43–0x47), porque BMW guarda ajustes por llave; si no cambian, no hay forma de
+ * distinguirlas. 1.0.130: la 0x12 ya no se mira: son litros, cinturones, freno de mano y cierre, que
+ * cambian en cada arranque (por eso la llave asociada salía siempre como desconocida). Cada conductor guarda la «huella» de su llave al pulsar «Asociar la llave de este
  * arranque» en Ajustes › Usuarios (y se refuerza en cada arranque reconocido). Al arrancar se
  * comparan solo los bytes que distinguen unas llaves de otras y que no cambian entre arranques
  * de la misma llave.
  */
 object CarKey {
-    /** Tramas que se miran (0x30 es la versión de la caja y 0x16/0x50 cambian sin parar). */
-    val TYPES = listOf(0x12, 0x43, 0x44, 0x45, 0x46, 0x47)
+    /** Tramas que se miran: solo las de ajustes (0x12 es el estado del coche, 0x30 la versión de la caja). */
+    val TYPES = listOf(0x43, 0x44, 0x45, 0x46, 0x47)
     private const val KEY = "carkey_"
     private const val MAX_SAMPLES = 6
 
@@ -42,7 +43,7 @@ object CarKey {
 
     fun samples(ctx: Context, profileId: String): List<Map<String, Int>> = runCatching {
         val a = JSONArray(prefs(ctx).getString(KEY + profileId, "[]"))
-        (0 until a.length()).map { i -> a.getJSONObject(i).let { o -> o.keys().asSequence().associateWith { o.getInt(it) } } }
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { o -> o.keys().asSequence().filterNot { it.startsWith("12:") }.associateWith { o.getInt(it) } } }.filter { it.isNotEmpty() }
     }.getOrDefault(emptyList())
 
     fun has(ctx: Context, profileId: String) = samples(ctx, profileId).isNotEmpty()
@@ -50,14 +51,12 @@ object CarKey {
     /**
      * «Asociar la llave de este arranque». Si el conductor ya tenía huellas de esta misma llave, se
      * añade a ellas (así se aprende qué bytes cambian de un arranque a otro); si no, empieza de cero.
-     * Solo se quita la llave a otro conductor si la huella es exactamente la suya.
+     * 1.0.130: no se le quita a otro conductor aunque den lo mismo: así se ve que no se distinguen.
      */
     fun associate(ctx: Context, profileId: String): Boolean {
         val fp = current()
         if (fp.isEmpty()) return false
-        val others = Profiles.list(ctx).filter { it.id != profileId }
         val all = Profiles.list(ctx).map { it.id to samples(ctx, it.id) }
-        others.forEach { p -> if (exact(stable(samples(ctx, p.id)), fp, noise(all))) forget(ctx, p.id) }
         val mine = samples(ctx, profileId)
         // Parecida (pocos bytes distintos): la misma llave en otro arranque, se suma para aprender.
         val sm = stable(mine)
@@ -79,9 +78,6 @@ object CarKey {
         list.forEach { m -> a.put(JSONObject().apply { m.forEach { (k, v) -> put(k, v) } }) }
         prefs(ctx).edit().putString(KEY + profileId, a.toString()).apply()
     }
-
-    /** Hay al menos un conductor con llave asociada (si no, una llave desconocida no dice nada). */
-    fun anyAssociated(ctx: Context): Boolean = Profiles.list(ctx).any { has(ctx, it.id) }
 
     /** El conductor de esta llave y con qué seguridad (1 = todos los bytes que distinguen coinciden). */
     fun identify(ctx: Context): Pair<Profile, Double>? {
@@ -107,7 +103,7 @@ object CarKey {
     /** Para Diagnóstico: qué bytes distinguen las llaves guardadas («46:2 64≠65»). */
     fun distinguishing(ctx: Context): String {
         val all = Profiles.list(ctx).map { it to samples(ctx, it.id) }.filter { it.second.isNotEmpty() }
-        if (all.size < 2) return if (all.isEmpty()) "ninguna llave asociada" else "solo hay una llave asociada"
+        if (all.size < 2) return if (all.isEmpty()) "ninguna llave asociada" else "solo hay una llave asociada: falta la otra para comparar"
         val n = noise(all.map { it.first.id to it.second })
         val st = all.map { it.first.name.ifBlank { "?" } to stable(it.second) }
         val keys = st.map { it.second.keys }.reduce { a, b -> a intersect b }.filter { it !in n }
@@ -131,9 +127,6 @@ object CarKey {
 
     private fun mismatches(m: Map<String, Int>, fp: Map<String, Int>, noise: Set<String>) = differing(m, fp, noise).size
 
-    private fun exact(m: Map<String, Int>, fp: Map<String, Int>, noise: Set<String>) =
-        m.keys.count { it in fp && it !in noise } >= 3 && mismatches(m, fp, noise) == 0
-
     /**
      * Lógica pura (tests): [keys] = (perfil, huellas guardadas). Una llave solo es de alguien si
      * TODOS sus bytes estables coinciden (menos los que se sabe que cambian entre arranques): la
@@ -144,11 +137,8 @@ object CarKey {
         val st = keys.map { (id, s) -> id to stable(s) }.filter { it.second.isNotEmpty() }
         if (st.isEmpty()) return null
         val n = noise(keys)
-        if (st.size == 1) {
-            // Una sola llave guardada: tiene que coincidir entera (otra llave puede diferir en un byte).
-            val (id, m) = st[0]
-            return if (exact(m, fp, n)) id to 1.0 else null
-        }
+        // 1.0.130: con una sola llave guardada no hay con qué compararla: coincidir no demuestra nada.
+        if (st.size == 1) return null
         // 1.0.95: con dos o más llaves, la más parecida. Con una muestra por conductor, los bytes que
         // «distinguen» las llaves incluyen también los que cambian de un arranque a otro (contadores,
         // ajustes), así que exigirlos todos dejaba la llave de siempre como desconocida (prueba en el
@@ -162,7 +152,8 @@ object CarKey {
         if (second != null && second.second <= best.second) return null // empate: la caja no las distingue
         val m = st.first { it.first == best.first }.second
         // Al menos un byte que distingue las llaves tiene que ser el suyo (el de la propia llave).
-        if (dist.isNotEmpty() && dist.none { fp[it] == m[it] }) return null
+        // 1.0.130: y si no ha llegado ninguno de esos bytes, no se decide.
+        if (dist.none { fp[it] == m[it] }) return null
         if (best.second > maxOf(MAX_DRIFT, best.third / 4)) return null
         return best.first to (1.0 - best.second.toDouble() / best.third)
     }

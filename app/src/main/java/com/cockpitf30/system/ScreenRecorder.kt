@@ -82,19 +82,35 @@ object ScreenRecorder {
             synchronized(lock) { videoTrack = -1; audioTrack = -1; muxerStarted = false; pending.clear() }
             muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
+            val vc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            // 1.0.118: con 2,5 Mb/s en perfil básico y una imagen clave cada 2 s, el codificador de la radio
+            // daba 145 MB de vídeo pastoso (el vídeo del cuadro se mueve mucho y se comía los bits). Ahora:
+            // perfil High si lo tiene (≈30 % más eficiente), una imagen clave cada 5 s (son las que más
+            // pesan) y más caudal. Lo elegido queda en Diagnóstico para afinarlo con datos de la radio.
+            val caps = runCatching { vc.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull()
+            val high = caps?.profileLevels?.any { it.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh } == true
+            val cbr = caps?.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true
+            val vbr = caps?.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) == true
             val vf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                // 1.0.39: 8 Mb/s daba 256 MB para la demo entera; la interfaz cambia poco entre
-                // fotogramas y con 2,5 Mb/s en VBR se ve igual de nítida (unos 80-90 MB).
                 setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                // VBR reparte: poco en las pantallas quietas y más cuando se mueve el cuadro.
+                if (vbr || !cbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 5)
+                if (high) {
+                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                    setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
+                }
                 // Si la pantalla no cambia, repite el último fotograma (si no, el vídeo «se congela» raro).
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             }
-            val vc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            vc.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            runCatching { vc.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }.onFailure {
+                // Si no acepta el perfil High, como antes (básico).
+                vf.removeKey(MediaFormat.KEY_PROFILE); vf.removeKey(MediaFormat.KEY_LEVEL)
+                vc.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+            com.cockpitf30.assistant.VoiceAssistant.note("grabación: ${vc.name}, ${if (high) "High" else "básico"}, ${VIDEO_BITRATE / 1_000_000} Mb/s ${if (vbr || !cbr) "VBR" else "CBR"}")
             inputSurface = vc.createInputSurface()
             vc.start()
             video = vc
@@ -250,7 +266,11 @@ object ScreenRecorder {
         lastResult = if (f == null || !started || !f.exists() || f.length() < 1024) {
             f?.delete()
             "No se guardó el vídeo (no llegó a grabarse nada)"
-        } else publish(context.applicationContext, f)
+        } else {
+            val secs = ((nowUs() - t0Us) / 1_000_000L).coerceAtLeast(1L)
+            com.cockpitf30.assistant.VoiceAssistant.note("grabación: ${f.length() / 1_000_000} MB en ${secs} s (${f.length() * 8 / secs / 1000} kb/s de media)")
+            publish(context.applicationContext, f)
+        }
         com.cockpitf30.assistant.VoiceAssistant.note("grabación: $lastResult")
         return lastResult
     }
@@ -297,5 +317,5 @@ object ScreenRecorder {
     private fun nowUs() = System.nanoTime() / 1000
     private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
     private const val SAMPLE_RATE = 44_100
-    private const val VIDEO_BITRATE = 2_500_000
+    private const val VIDEO_BITRATE = 5_000_000
 }

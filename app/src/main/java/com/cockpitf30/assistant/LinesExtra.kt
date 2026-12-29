@@ -542,10 +542,6 @@ object LinesExtra {
         "offer.joke" to listOf("¿Te cuento un chiste para animarte?", "¿Quieres un chiste?", "¿Te animo con un chiste?"),
         "offer.chat" to listOf("¿Charlamos un rato?", "¿Te hago una pregunta para pasar el rato?", "¿Hablamos un poco?"),
         "offer.riddle" to listOf("¿Otra?", "¿Quieres otra?", "¿Vamos con otra?"),
-        "unknown.question" to listOf(
-            "Eso no lo sé. ¿Quieres que se lo pregunte a Google?", "No tengo esa respuesta. ¿Se lo pregunto a Google?",
-            "Ahí me pillas. ¿Le pregunto a Google?",
-        ),
     )
 
     val GENERIC: List<String> = listOf(

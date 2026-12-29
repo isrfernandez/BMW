@@ -34,25 +34,43 @@ object WeatherRepository {
     val state: StateFlow<WeatherState> = _state.asStateFlow()
     private var cacheLoaded = false
 
-    /** Modo demo: el tiempo es el de este sitio (Madrid) y no se guarda en caché ni en recientes. */
-    @Volatile var demoPlace: Place? = null
+    /** Durante la demo, el tiempo de verdad se guarda aquí (null = no hay demo). */
+    private var real: WeatherState? = null
+
+    /** Cambia el tiempo de verdad, lo esté viendo la app o lo tape la demo. */
+    @Synchronized private fun edit(f: (WeatherState) -> WeatherState) {
+        val r = real
+        if (r != null) real = f(r) else _state.update(f)
+    }
+
+    /** Modo demo (1.0.125): un tiempo de ejemplo en Madrid, sin Internet; al acabar vuelve el de verdad. */
+    @Synchronized fun setDemo(on: Boolean) {
+        if (on == (real != null)) return
+        if (on) {
+            real = _state.value
+            _state.value = WeatherState(com.cockpitf30.nav.DemoData.forecast(), "Madrid", System.currentTimeMillis())
+        } else {
+            _state.value = real ?: WeatherState()
+            real = null
+        }
+    }
 
     fun loadCache(context: Context) {
         if (cacheLoaded) return
         cacheLoaded = true
         val (json, place, time) = AppSettings(context).weatherCache ?: return
         runCatching { parseForecast(json) }.onSuccess { f ->
-            _state.update { it.copy(forecast = f, placeName = place, updatedAtMillis = time) }
+            edit { it.copy(forecast = f, placeName = place, updatedAtMillis = time) }
         }
     }
 
     suspend fun refresh(context: Context) {
         loadCache(context)
-        _state.update { it.copy(loading = true, error = null) }
+        if (real != null) return // la demo lleva su propio tiempo
+        edit { it.copy(loading = true, error = null) }
         val settings = AppSettings(context)
         val result = runCatching {
-            val demo = demoPlace
-            val place = demo ?: settings.weatherPlace ?: currentPlace(context)
+            val place = settings.weatherPlace ?: currentPlace(context)
                 ?: error(if (hasLocationPermission(context)) "Ubicación no disponible" else "Sin permiso de ubicación")
             val json = httpGet(
                 "https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}" +
@@ -64,16 +82,14 @@ object WeatherRepository {
             )
             val forecast = parseForecast(json)
             val now = System.currentTimeMillis()
-            if (demo == null) {
-                settings.weatherCache = Triple(json, place.name, now)
-                settings.addRecentPlace(place)
-            }
+            settings.weatherCache = Triple(json, place.name, now)
+            settings.addRecentPlace(place)
             Triple(forecast, place.name, now)
         }
         result.onSuccess { (f, name, time) ->
-            _state.value = WeatherState(forecast = f, placeName = name, updatedAtMillis = time)
+            edit { WeatherState(forecast = f, placeName = name, updatedAtMillis = time) }
         }.onFailure { e ->
-            _state.update { it.copy(loading = false, error = e.message ?: e.javaClass.simpleName) }
+            edit { it.copy(loading = false, error = e.message ?: e.javaClass.simpleName) }
         }
     }
 

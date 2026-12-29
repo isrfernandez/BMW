@@ -15,6 +15,8 @@ data class CopilotSnapshot(
     val rhythm: com.cockpitf30.drive.Rhythm? = null,
     /** Tiempo en movimiento del viaje en curso. */
     val movingMs: Long? = null,
+    /** Duración total, paradas incluidas: la que cuadra con [tripAvgKmh] y con la pantalla Viaje. */
+    val tripMs: Long? = null,
     val tripKm: Double? = null,
     val tripAvgKmh: Int? = null,
     val rangeKm: Int? = null,
@@ -99,7 +101,7 @@ object Copilot {
         },
         Topic("trip", false, 20) { s ->
             val k = s.tripKm ?: return@Topic null
-            val ms = s.movingMs ?: return@Topic null
+            val ms = s.tripMs ?: return@Topic null
             if (k < 2) return@Topic null
             val avg = s.tripAvgKmh?.let { ". Media de $it kilómetros por hora" } ?: ""
             CopilotLine("trip", "Llevamos ${km(k)} kilómetros en ${duration(ms)}$avg.")
@@ -156,7 +158,7 @@ object Copilot {
         CopilotLine("idle.distance", "Mantén la distancia de seguridad. Lo digo por el de delante, que frena sin avisar."),
         CopilotLine("idle.weather", "¿Quieres que te diga el tiempo? Di sí.", Command.Info(InfoTopic.WEATHER)),
         CopilotLine("idle.radar", "Aquí sigo. Vigilando radares y aguantando tu música."),
-        CopilotLine("idle.score", "¿Me pones nota como copiloto? Del uno al diez. Bueno, mejor no contestes."),
+        CopilotLine("idle.score", "¿Qué nota me pones como copiloto, del uno al diez? Aguanto las críticas."),
         CopilotLine("idle.tomorrow", "¿Quieres saber qué tiempo hará mañana? Di sí.", Command.WeatherDay(1)),
         CopilotLine("idle.water", "Recuerda beber agua en los viajes largos. Yo no puedo, pero tú sí."),
         CopilotLine("idle.posture", "Relaja los hombros y suelta un poco el volante. Se conduce mejor sin tensión."),
@@ -176,7 +178,7 @@ object Copilot {
         CopilotLine("idle.landscape", "Disfruta del paisaje. Yo me encargo de los números."),
         CopilotLine("idle.stretch", "Si llevas rato sentado, en la próxima parada estira un poco las piernas."),
         CopilotLine("idle.humor", "Si mis bromas te parecen pocas, súbeme el humor. Si te parecen muchas, también puedes bajarlo."),
-    )
+    ) + LinesPlus.IDLE
 
     /** Lo único que se cuenta en ciudad (además de lo urgente). */
     private val CITY_TOPICS = setOf("dest", "cameras", "time")
@@ -187,6 +189,10 @@ object Copilot {
         fun ok(id: String, gapMs: Long, now: Long) = said[id]?.let { now - it >= gapMs } ?: true
         fun mark(id: String, now: Long) { said[id] = now }
     }
+
+    /** ¿Hay algo urgente que decirle al conductor ahora? (entonces no es turno del acompañante). */
+    fun hasUrgent(s: CopilotSnapshot, mem: Memory): Boolean =
+        TOPICS.any { it.urgent && mem.ok(it.id, if (s.demo) it.gapMin * 60_000L / 4 else it.gapMin * 60_000L, s.now) && it.make(s) != null }
 
     /** Lo próximo que debería decir el copiloto, o null si no hay nada. */
     fun next(s: CopilotSnapshot, mem: Memory, knowsName: Boolean = false, random: Random = Random.Default): CopilotLine? {

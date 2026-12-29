@@ -6,6 +6,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -95,6 +96,27 @@ object FoodLodging {
 
     private val _state = MutableStateFlow(StayState())
     val state: StateFlow<StayState> = _state.asStateFlow()
+    /** Durante la demo, lo de verdad se guarda aquí (null = no hay demo). */
+    @Volatile private var real: StayState? = null
+
+    /** Cambia los datos de verdad, los esté viendo la app o los tape la demo. */
+    @Synchronized private fun edit(f: (StayState) -> StayState) {
+        val r = real
+        if (r != null) real = f(r) else _state.update(f)
+    }
+
+    /** 1.0.125: la demo enseña sitios inventados de Madrid sin descargar nada; al acabar vuelven los de verdad. */
+    @Synchronized fun setDemo(on: Boolean) {
+        if (on == (real != null)) return
+        if (on) {
+            real = _state.value
+            _state.value = StayState(DemoData.stays, updatedAt = System.currentTimeMillis(), center = RouteTracker.state.value.position)
+        } else {
+            _state.value = real ?: StayState()
+            real = null
+        }
+    }
+
     @Volatile private var lastTry = 0L
     @Volatile private var loadingSince = 0L
     @Volatile private var failures = 0
@@ -113,6 +135,7 @@ object FoodLodging {
      */
     @Suppress("UNUSED_PARAMETER")
     fun maybeFetch(scope: CoroutineScope?, pos: GeoPoint, force: Boolean = false) {
+        if (real != null) return // la demo lleva sus propios sitios
         val s = _state.value
         val now = System.currentTimeMillis()
         if (s.loading) {
@@ -130,24 +153,41 @@ object FoodLodging {
         if (now - lastTry < gap) return
         lastTry = now
         loadingSince = now
-        _state.value = s.copy(loading = true)
+        edit { it.copy(loading = true) }
         own.launch {
             val r = runCatching { fetch(pos) }
             r.onSuccess { list ->
                 failures = 0
                 note = "${list.size} sitios · ${java.time.LocalTime.now().withNano(0)}"
-                _state.value = StayState(list, false, null, System.currentTimeMillis(), pos)
+                edit { StayState(list, false, null, System.currentTimeMillis(), pos) }
             }.onFailure {
                 failures++
                 val msg = it.message ?: it.javaClass.simpleName
                 note = "fallo $failures: $msg"
-                _state.value = _state.value.copy(loading = false, error = msg)
+                edit { it.copy(loading = false, error = msg) }
             }
         }
     }
 
     /** «Reintentar» de la pantalla. */
     fun retry(pos: GeoPoint) { lastTry = 0; maybeFetch(null, pos, force = true) }
+
+    /** Clave para saber si dos sitios se llaman igual (sin mayúsculas, tildes ni «restaurante»). */
+    fun sameName(name: String): String = com.cockpitf30.assistant.VoiceCommands.normalize(name)
+        .replace(Regex("^(?:restaurante|bar|cafeteria|cafe|hotel|hostal|hostel|pension|camping) "), "").trim()
+
+    /**
+     * Quita los repetidos: mismo nombre a menos de [within] metros (OSM tiene a veces el mismo sitio como
+     * punto y como edificio). Las sucursales de una cadena, lejos una de otra, se quedan.
+     */
+    fun <T> nearDistinct(items: List<T>, name: (T) -> String, point: (T) -> GeoPoint, within: Double = 400.0): List<T> {
+        val kept = ArrayList<T>()
+        for (it in items) {
+            val k = sameName(name(it))
+            if (kept.none { o -> sameName(name(o)) == k && RouteTracker.distance(point(o), point(it)) < within }) kept += it
+        }
+        return kept
+    }
 
     fun views(pos: GeoPoint, bearing: Float, list: List<Stay> = _state.value.stays): List<StayView> =
         list.map { StayView(it, RouteTracker.distance(pos, it.point), RoutePois.relative(RouteTracker.bearingBetween(pos, it.point), bearing)) }
@@ -303,6 +343,9 @@ object FoodLodging {
 
     private val photos = HashMap<String, ByteArray?>()
 
+    /** La imagen de un sitio ya sabida (los dibujos de la demo). */
+    fun seedPhoto(id: String, bytes: ByteArray) = synchronized(photos) { photos[id] = bytes }
+
     /**
      * Foto del sitio (bloqueante, en IO): la URL de «image», el archivo de Commons o la imagen de
      * su ficha de Wikidata. null si no tiene ninguna (entonces la pantalla pone un mapa).
@@ -369,6 +412,7 @@ object FoodLodging {
             "stay." + s.id, AlertCategory.FOOD, s.name,
             "${s.what} · ${short(v.meters)} ${where.second}" + (s.detail?.let { " · $it" } ?: ""),
             speech, text = listOfNotNull(s.detail?.replaceFirstChar { it.uppercase() }, s.phone?.let { "Tel. $it" }).joinToString(" · ").ifBlank { null },
+            image = synchronized(photos) { photos[s.id] },
             poi = Poi("stay." + s.id, s.lat, s.lon, AlertCategory.FOOD, s.tag, s.name),
         )
     }
@@ -396,12 +440,13 @@ object FoodLodging {
         if (st.stays.isEmpty() || near.isEmpty()) {
             return when {
                 !havePos -> "No sé dónde estamos: la radio aún no tiene posición GPS." to null
-                st.loading || st.updatedAt == 0L -> "Estoy buscando $what por la zona. Pregúntame en un momento." to null
+                st.loading || st.updatedAt == 0L -> "Estoy buscando $what por la zona. Pregúntame en un rato." to null
                 st.error != null -> "No he podido buscar $what (${st.error}). Lo vuelvo a intentar; pregúntame en un minuto." to null
                 else -> "No veo $what por aquí cerca." to null
             }
         }
-        val list = near.filter { it.stay.kind in kinds }
+        // 1.0.119: sin repetir nombre (cadenas como VIPS, o el mismo sitio como punto y como edificio en OSM).
+        val list = near.filter { it.stay.kind in kinds }.distinctBy { sameName(it.stay.name) }
         if (list.isEmpty()) return "No veo $what por aquí cerca." to null
         val ahead = list.filter { abs(it.relBearing) < 60 }
         val pick = (if (ahead.size >= 2) ahead else list).take(3)

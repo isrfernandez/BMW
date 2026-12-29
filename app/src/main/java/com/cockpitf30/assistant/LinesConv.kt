@@ -120,8 +120,8 @@ object LinesConv {
             "Decía Enzo Ferrari que el coche más bonito es el que aún no has construido. Yo diría que el mejor viaje es el que aún no has hecho. Y ese lo tienes siempre por delante.",
         ),
         "games" to listOf(
-            "Venga, jugamos. Te pongo una adivinanza: di, adivinanza. O prefieres que te haga preguntas, di, pregúntame algo.",
-            "Me sé pocos juegos de volante, pero puedo con las adivinanzas y las preguntas. Di: adivinanza, o pregúntame algo.",
+            "A eso no sé, pero a preguntas y respuestas soy imbatible. Di: vamos a jugar, y llevo el marcador.",
+            "Me sé dos juegos de volante: las adivinanzas y las preguntas con marcador. Di: adivinanza, o vamos a jugar.",
             "Juguemos al que más sabe: yo pregunto curiosidades, tú aciertas. Di: dato curioso. O vamos de adivinanzas.",
         ),
         "holiday" to listOf(

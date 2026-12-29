@@ -128,6 +128,9 @@ fun TourismScreen() {
         buildItems(tab, sort, pos, route.bearing, pois.pois, stays.stays)
     }
     LaunchedEffect(tab) { selected = null }
+    // Modo demo (1.0.118): abre varios sitios de cada pestaña, con su foto, horario y web.
+    val demoPick = com.cockpitf30.ui.components.DemoTour.tourPick
+    LaunchedEffect(demoPick, tab, items.size) { demoPick?.let { p -> items.getOrNull(p)?.let { selected = it } } }
 
     TriangleBackground(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -135,6 +138,7 @@ fun TourismScreen() {
                 Text(
                     when {
                         pos == null -> "Sin posición GPS todavía"
+                        RouteTracker.demoOverride -> "${items.size} sitios · datos de ejemplo de la demo"
                         tab == TourTab.SEE && pois.loading -> "Descargando sitios de interés…"
                         tab != TourTab.SEE && stays.loading -> "Buscando dónde comer y dormir…"
                         tab != TourTab.SEE && stays.error != null && stays.stays.isEmpty() -> "Sin conexión (${stays.error})"
@@ -213,7 +217,7 @@ private fun buildItems(
             val fame = Wiki.fame(p.wikidata)
             TourItem(
                 p.id, p.name ?: p.what, p.what, null, RouteTracker.distance(pos, p.point), rel(p.lat, p.lon), p.lat, p.lon,
-                fame ?: 0, fame?.takeIf { it > 0 }?.let { "En $it ${if (it == 1) "Wikipedia" else "Wikipedias"}" }, poi = p,
+                fame ?: 0, fame?.takeIf { it > 0 && !p.id.startsWith(com.cockpitf30.nav.DemoData.PREFIX) }?.let { "En $it ${if (it == 1) "Wikipedia" else "Wikipedias"}" }, poi = p,
             )
         }
         TourTab.EAT, TourTab.SLEEP -> {
@@ -229,10 +233,12 @@ private fun buildItems(
     val perPoint = if (tab == TourTab.SEE) 1000.0 else 400.0
     // En los sitios la popularidad (nº de Wikipedias) se aplana: de 40 en adelante cuenta igual.
     fun points(i: TourItem) = if (tab == TourTab.SEE) minOf(i.popularity, 40) / 4 else i.popularity
+    // Sin repetidos: el mismo sitio dos veces en OpenStreetMap (punto y edificio) salía dos veces.
+    val unique = FoodLodging.nearDistinct(list.sortedBy { it.meters }, { it.name }, { GeoPoint(it.lat, it.lon) })
     return when (sort) {
-        TourSort.NEAR -> list.sortedBy { it.meters }
-        TourSort.POPULAR -> list.sortedWith(compareByDescending<TourItem> { it.popularity }.thenBy { it.meters })
-        TourSort.BEST -> list.sortedBy { FoodLodging.rank(it.meters, points(it), perPoint) }
+        TourSort.NEAR -> unique.sortedBy { it.meters }
+        TourSort.POPULAR -> unique.sortedWith(compareByDescending<TourItem> { it.popularity }.thenBy { it.meters })
+        TourSort.BEST -> unique.sortedBy { FoodLodging.rank(it.meters, points(it), perPoint) }
     }.take(60)
 }
 

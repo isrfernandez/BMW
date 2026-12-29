@@ -22,6 +22,17 @@ class CanBoxFramesTest {
         assertTrue("la fórmula de la radio no vale para el F30", "can.out_temp" !in v)
     }
 
+    @Test fun elDedoEnLaPantallaNoLlenaElRegistro() {
+        val data = com.cockpitf30.vehicle.source.CanBoxData
+        data.mark("voy a pulsar SPORT")
+        data.feed(CanBoxFrames.make(0x46, hex("01 64 01")))
+        // Del informe del 23/12: cientos de 0x50 con la posición del dedo.
+        for (y in 0..500) data.feed(CanBoxFrames.make(0x50, hex("01 00 FF 84 03") + byteArrayOf((y and 0xFF).toByte(), (y shr 8).toByte())))
+        val log = data.changes()
+        assertTrue(log.none { "  50 " in it })
+        assertTrue(log[0].endsWith("46 01 64 01") && "SPORT" in log[1])
+    }
+
     @Test fun badChecksumIsRejected() {
         var bad = 0
         val frames = CanBoxFrames.split(hex("5A A5 09 12 01 00 00 01 00 12 00 28 00 57")) { bad++ }

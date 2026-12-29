@@ -197,7 +197,7 @@ private fun OdometerPanel(odo: Long?, inline: Boolean, first: FocusRequester, on
             var typed by remember { mutableStateOf(odo?.toString() ?: "") }
             val parsed = typed.toLongOrNull()?.takeIf { it in 1..2_000_000 }
             fun save() { if (parsed != null) { TripComputer.setOdometerKm(parsed); editing = false; onChange() } }
-            androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
+            androidx.compose.runtime.LaunchedEffect(Unit) { if (!com.cockpitf30.ui.components.DemoTour.running) runCatching { field.requestFocus() } }
             OutlinedTextField(
                 value = typed, onValueChange = { v -> typed = v.filter(Char::isDigit).take(7) }, singleLine = true,
                 placeholder = { Text("Km", style = numeric(22)) },

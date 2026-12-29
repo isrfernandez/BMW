@@ -82,7 +82,7 @@ class ChatAndStopTest {
         for (r in LinesExtra.RIDDLES) assertTrue(r.question, r.matches(r.answer))
         for (k in listOf("talkative", "chatty", "sad", "riddle.right", "riddle.wrong", "riddle.giveup", "chat.answer", "question", "aboutme"))
             assertTrue(k, Lines.CHAT[k].orEmpty().isNotEmpty())
-        for (k in listOf("offer.copilot", "offer.fact", "offer.quiet", "offer.joke", "offer.chat", "offer.riddle", "unknown.question"))
+        for (k in listOf("offer.copilot", "offer.fact", "offer.quiet", "offer.joke", "offer.chat", "offer.riddle"))
             assertTrue(k, Lines.PLAIN[k].orEmpty().isNotEmpty())
         assertEquals(Copilot.IDLE.size, Copilot.IDLE.map { it.id }.toSet().size)
     }

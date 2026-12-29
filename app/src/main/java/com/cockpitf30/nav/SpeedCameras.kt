@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,6 +76,28 @@ object SpeedCameras {
     @Volatile var onAlert: ((CameraView) -> Unit)? = null
 
     private var job: Job? = null
+    private var fetchJob: Job? = null
+    /** Durante la demo, lo de verdad se guarda aquí (null = no hay demo). */
+    private var real: CameraState? = null
+
+    /** Cambia los datos de verdad, los esté viendo la app o los tape la demo. */
+    @Synchronized private fun edit(f: (CameraState) -> CameraState) {
+        val r = real
+        if (r != null) real = f(r) else _state.update(f)
+    }
+
+    /** 1.0.125: la demo enseña radares inventados (sin aviso hablado); al acabar vuelven los de verdad. */
+    @Synchronized fun setDemo(on: Boolean) {
+        if (on == (real != null)) return
+        if (on) {
+            real = _state.value.copy(near = emptyList(), ahead = null)
+            _state.value = CameraState(cameras = DemoData.cameras, updatedAt = System.currentTimeMillis())
+        } else {
+            _state.value = real ?: CameraState()
+            real = null
+        }
+    }
+
     private var center: GeoPoint? = null
     private var lastFail = 0L
     private val alerted = HashSet<Long>()
@@ -89,7 +112,8 @@ object SpeedCameras {
                 val route = RouteTracker.state.value
                 val pos = route.position
                 if (pos != null) {
-                    maybeFetch(ctx, pos)
+                    // Aparte: la descarga puede tardar y no debe parar los avisos.
+                    if (real == null && fetchJob?.isActive != true) fetchJob = scope.launch { runCatching { maybeFetch(ctx, pos) } }
                     update(pos, route.bearing)
                 }
                 delay(1000)
@@ -97,7 +121,11 @@ object SpeedCameras {
         }
     }
 
-    fun stop() { job?.cancel(); job = null }
+    fun stop() {
+        job?.cancel(); job = null
+        fetchJob?.cancel(); fetchJob = null
+        edit { it.copy(loading = false) }
+    }
 
     private suspend fun maybeFetch(ctx: Context, pos: GeoPoint) {
         val s = _state.value
@@ -106,15 +134,15 @@ object SpeedCameras {
         val far = c == null || RouteTracker.distance(c, pos) > REFETCH_M
         if (!(stale || far) || s.loading) return
         if (System.currentTimeMillis() - lastFail < 120_000) return
-        _state.value = s.copy(loading = true)
+        edit { it.copy(loading = true) }
         val result = withContext(Dispatchers.IO) { runCatching { fetch(pos) } }
         result.onSuccess { cams ->
             center = pos
-            _state.value = _state.value.copy(cameras = cams, loading = false, error = null, updatedAt = System.currentTimeMillis())
+            edit { it.copy(cameras = cams, loading = false, error = null, updatedAt = System.currentTimeMillis()) }
             saveCache(ctx, pos, cams)
         }.onFailure {
             lastFail = System.currentTimeMillis()
-            _state.value = _state.value.copy(loading = false, error = it.message ?: it.javaClass.simpleName)
+            edit { s -> s.copy(loading = false, error = it.message ?: it.javaClass.simpleName) }
         }
     }
 
@@ -131,10 +159,11 @@ object SpeedCameras {
                 // Si el mapa dice hacia dónde mira, solo cuenta si vamos en ese sentido.
                 (v.camera.direction?.let { abs(relative(it, bearing)) < 60f } ?: true)
         }
-        if (ahead != null && ahead.meters < 600 && alerted.add(ahead.camera.id)) onAlert?.invoke(ahead)
+        if (real == null && ahead != null && ahead.meters < 600 && alerted.add(ahead.camera.id)) onAlert?.invoke(ahead)
         // Olvida los avisos de los radares que ya quedan lejos, para volver a avisar otro día.
         if (alerted.size > 0) alerted.retainAll(near.filter { it.meters < 1500 }.map { it.camera.id }.toSet())
-        _state.value = s.copy(near = near, ahead = ahead)
+        // Si entretanto ha cambiado la lista (descarga o demo), en un segundo se vuelve a medir.
+        _state.update { if (it.cameras === s.cameras) it.copy(near = near, ahead = ahead) else it }
     }
 
     private fun relative(target: Float, heading: Float): Float {
@@ -244,7 +273,7 @@ object SpeedCameras {
             )
         }
         center = GeoPoint(o.getDouble("lat"), o.getDouble("lon"))
-        _state.value = _state.value.copy(cameras = cams, updatedAt = o.getLong("time"))
+        edit { it.copy(cameras = cams, updatedAt = o.getLong("time")) }
     }
 
     /** Para capturas y pruebas. */

@@ -313,7 +313,7 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
                             glassOverlay(item.art.accent, shade = if (Cockpit.Light) 0f else 0.30f)
                         },
                     ) {
-                        SideArtwork(item.art, lit, Modifier.matchParentSize())
+                        SideArtwork(item.art, lit, item.active, Modifier.matchParentSize())
                         // Marca del ítem activo: filo del color de acento a la izquierda.
                         if (item.active) {
                             Box(
@@ -408,34 +408,13 @@ private fun DrawScope.lightBackdrop(art: SideArt, dim: Float) {
  * Apagada cuando no está activo ni enfocado.
  */
 @Composable
-private fun SideArtwork(art: SideArt, lit: Boolean, modifier: Modifier = Modifier) {
+private fun SideArtwork(art: SideArt, lit: Boolean, active: Boolean, modifier: Modifier = Modifier) {
     val dim = if (lit) 1f else 0.9f
     Box(modifier) {
         Canvas(Modifier.matchParentSize()) { backdrop(art, dim) }
         if (art == SideArt.HOME) {
-            // El logo de Athoox (1.0.62, antes el coche en 3/4). Va en dos capas: el resplandor, que
-            // toma el color del modo (azul Normal, rojo Sport, ámbar Night), y el metal y el cobre, que
-            // en el tema diurno se oscurecen para que se lean sobre la placa clara.
-            val light = Cockpit.Light
-            val glowTint = if (light) Cockpit.Blue else Cockpit.BlueLight
-            val logo = Modifier.matchParentSize().padding(horizontal = 14.dp, vertical = 10.dp)
-            // Halo de luz del color del modo detrás del logo: tecnológico, sin desentonar con las demás placas.
-            Canvas(Modifier.matchParentSize()) {
-                val c = Offset(size.width / 2f, size.height * 0.52f)
-                val r = size.minDimension * 0.62f
-                drawCircle(Brush.radialGradient(listOf(glowTint.copy(alpha = (if (light) 0.22f else 0.38f) * dim), glowTint.copy(alpha = 0.10f * dim), Color.Transparent), c, r), r, c)
-                drawCircle(glowTint.copy(alpha = (if (light) 0.25f else 0.35f) * dim), size.minDimension * 0.40f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-            }
-            Image(
-                cachedPainter(R.drawable.athoox_logo_glow), null, logo,
-                contentScale = ContentScale.Fit, alpha = dim,
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(glowTint, androidx.compose.ui.graphics.BlendMode.SrcIn),
-            )
-            Image(
-                cachedPainter(R.drawable.athoox_logo_body), null, logo,
-                contentScale = ContentScale.Fit, alpha = dim,
-                colorFilter = if (light) DAY_LOGO else null,
-            )
+            // El logo del vídeo elegido, animado con el Inicio delante (1.0.109; antes, un dibujo fijo).
+            SceneLogo(Modifier.matchParentSize().padding(horizontal = 4.dp, vertical = 4.dp), animate = active)
         } else {
             Canvas(Modifier.matchParentSize()) {
                 val w = size.width; val h = size.height
@@ -460,16 +439,6 @@ private fun SideArtwork(art: SideArt, lit: Boolean, modifier: Modifier = Modifie
 }
 
 private const val ART_SCALE = 1.22f
-
-/** Logo en el tema diurno: metal más oscuro y más opaco, para que no se pierda sobre el aluminio claro. */
-private val DAY_LOGO = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-    androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
-        0.36f, 0f, 0f, 0f, 0f,
-        0f, 0.36f, 0f, 0f, 0f,
-        0f, 0f, 0.36f, 0f, 0f,
-        0f, 0f, 0f, 1.7f, 0f,
-    )),
-)
 
 /** Centro aproximado de cada dibujo (fracción de la placa), que se lleva al centro. */
 private val ART_CENTER = mapOf(

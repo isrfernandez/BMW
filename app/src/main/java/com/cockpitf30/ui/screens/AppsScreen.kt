@@ -60,7 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import com.cockpitf30.ui.components.ScaledDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -218,7 +218,7 @@ private fun AppsContent(apps: Map<String, AppInfo>) {
     val group = openGroup?.let { id -> layout.firstOrNull { it.id == id } as? LayoutEntry.Group }
     if (openGroup != null && group == null) openGroup = null
     if (group != null) {
-        Dialog(onDismissRequest = { if (moving == null) openGroup = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        ScaledDialog(onDismissRequest = { if (moving == null) openGroup = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             TriangleBackground(Modifier.width(1500.dp).heightIn(max = 620.dp).clip(RoundedCornerShape(20.dp)).glassPanel(20.dp).padding(28.dp), dim = 0.5f) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -371,7 +371,7 @@ private fun ArrowButton(symbol: String, onClick: () -> Unit) {
  */
 @Composable
 private fun ActionSheet(title: String, options: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ScaledDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ActionSheetContent(title, options, onDismiss)
     }
 }

@@ -12,8 +12,10 @@ class ConvExpansionTest {
     @Test fun newChatTopicsAreRecognised() {
         assertEquals(Command.Chat("story"), p("cuéntame una historia"))
         assertEquals(Command.Chat("story"), p("cuéntame una batallita"))
-        assertEquals(Command.Chat("games"), p("juguemos a algo"))
-        assertEquals(Command.Chat("games"), p("quiero jugar"))
+        // 1.0.111: ahora empieza el juego de preguntas; los demás juegos siguen siendo charla.
+        assertEquals(Command.QuizStart, p("juguemos a algo"))
+        assertEquals(Command.QuizStart, p("quiero jugar"))
+        assertEquals(Command.Chat("games"), p("jugamos al veo veo"))
         assertEquals(Command.Chat("tonguetwister"), p("dime un trabalenguas"))
         assertEquals(Command.Chat("holiday"), p("feliz navidad"))
         assertEquals(Command.Chat("holiday"), p("hoy es mi cumpleaños"))

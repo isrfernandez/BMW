@@ -127,10 +127,21 @@ object RouteTracker {
     @Volatile var demoOverride = false
         private set
 
+    private var beforeDemo: RouteState? = null
+    /** Recién acabada la demo, sus últimas posiciones (mientras se cambia de fuente) no cuentan. */
+    @Volatile private var simulateAfter = 0L
+
     fun setDemoOverride(on: Boolean) {
         if (on == demoOverride) return
+        if (on) beforeDemo = _state.value
         demoOverride = on
-        if (on) {
+        if (!on) {
+            // 1.0.125: vuelve la posición de antes. Aparcado sin GPS se quedaba en Madrid, y se
+            // descargaban (y guardaban) los sitios de allí como si fueran los de aquí.
+            simulateAfter = System.currentTimeMillis() + 5_000
+            beforeDemo?.let { _state.value = it }
+            beforeDemo = null
+        } else {
             demoMeters = 0.0
             val (p, bearing) = DemoRoute.at(0.0)
             push(p, bearing, live = false, time = System.currentTimeMillis(), reset = true)
@@ -180,6 +191,7 @@ object RouteTracker {
     /** Modo Demo: avanza por un recorrido de ejemplo mientras no haya GPS real. */
     fun simulate(speedKmh: Int, dtSeconds: Double) {
         val s = _state.value
+        if (!demoOverride && System.currentTimeMillis() < simulateAfter) return
         if (!demoOverride && s.live && System.currentTimeMillis() - s.time < 15_000) return
         demoMeters += speedKmh / 3.6 * dtSeconds
         val (p, bearing) = DemoRoute.at(demoMeters)

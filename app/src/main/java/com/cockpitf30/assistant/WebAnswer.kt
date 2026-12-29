@@ -33,7 +33,41 @@ object WebAnswer {
         // El último que contestó va delante: así no se repiten cada vez los intentos que fallan.
         val first = if (model == DEFAULT_MODEL) listOfNotNull(lastModel, suggested) + found + model
             else listOf(model) + listOfNotNull(lastModel, suggested) + found
-        return (first + SPARE_MODELS).distinct().filter { it !in gone }.take(6)
+        return slowLast((first + SPARE_MODELS).distinct().filter { it !in gone }).take(6)
+    }
+
+    /**
+     * 1.0.107: modelos que se han quedado colgados, y hasta cuándo se dejan para el final. Antes, si el
+     * primero no contestaba, se volvía a esperar por él en cada pregunta.
+     */
+    private val slowUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    internal fun markSlow(m: String, now: Long = System.currentTimeMillis()) { slowUntil[m] = now + SLOW_MS }
+    internal fun slowLast(names: List<String>, now: Long = System.currentTimeMillis()): List<String> =
+        names.sortedBy { if ((slowUntil[it] ?: 0L) > now) 1 else 0 }
+
+    /** Los ligeros (Flash-Lite), que contestan antes: para no quedarse esperando a uno que no llega. */
+    private fun liteModels(): List<String> =
+        slowLast((listed + SPARE_MODELS).distinct().filter { "lite" in it && it !in gone }).take(3)
+
+    /**
+     * Pide a [first] y, si en [hedgeMs] no ha contestado (o ha fallado), también a [second]: vale el primero
+     * que llegue. null si ninguno contesta en [totalMs].
+     */
+    internal fun <T : Any> race(hedgeMs: Long, totalMs: Long, first: () -> T?, second: () -> T?): T? {
+        val results = java.util.concurrent.LinkedBlockingQueue<java.util.Optional<T>>()
+        val until = System.nanoTime() + totalMs * 1_000_000
+        fun left() = (until - System.nanoTime()) / 1_000_000
+        fun launch(f: () -> T?) = Thread({ results.put(java.util.Optional.ofNullable(runCatching(f).getOrNull())) }, "gemini").apply { isDaemon = true }.start()
+        fun await(ms: Long) = results.poll(ms.coerceAtLeast(0), java.util.concurrent.TimeUnit.MILLISECONDS)
+        launch(first)
+        val a = await(minOf(hedgeMs, totalMs))
+        if (a != null && a.isPresent) return a.get()
+        launch(second)
+        repeat(if (a == null) 2 else 1) {
+            val r = await(left()) ?: return null
+            if (r.isPresent) return r.get()
+        }
+        return null
     }
 
     /** Modelo que Google sugiere en un 404 («Please update your code to use models/gemini-…»). */
@@ -78,15 +112,39 @@ object WebAnswer {
             .thenBy { "preview" in it.first }.thenBy { it.first.length })
             .map { it.first }.distinct()
     }
-    /** Modelos que no admiten thinkingBudget (400): se les llama directamente sin él. */
-    private val noBudget = java.util.Collections.synchronizedSet(HashSet<String>())
-    private fun budgets(m: String) = if (m in noBudget) listOf(false) else listOf(true, false)
+    /**
+     * Cómo pedirle que piense poco (contestar rápido). 1.0.100: los Gemini 3.x no admiten `thinkingBudget: 0`
+     * (dan 400) y antes se repetía SIN límite: pensando a fondo y con búsqueda pasaba de los 12 s y acababa en
+     * «HTTP 0: timeout». Ahora a los 3.x (y los «latest», que pueden serlo) se les pide `thinkingLevel`
+     * mínimo o bajo; a los 2.x, presupuesto 0. Lo que un modelo rechaza se apunta y no se vuelve a probar.
+     */
+    internal enum class Think { MINIMAL, LOW, BUDGET0, DEFAULT }
+    private val refused = java.util.concurrent.ConcurrentHashMap<String, MutableSet<Think>>()
+    internal fun thinkModes(m: String): List<Think> {
+        val major = Regex("^gemini-(\\d+)").find(m)?.groupValues?.get(1)?.toIntOrNull()
+        val base = if (major == null || major >= 3) listOf(Think.MINIMAL, Think.LOW, Think.BUDGET0, Think.DEFAULT)
+            else listOf(Think.BUDGET0, Think.DEFAULT)
+        val no = refused[m].orEmpty()
+        return base.filter { it !in no }.ifEmpty { listOf(Think.DEFAULT) }
+    }
+    private fun refuse(m: String, t: Think) { if (t != Think.DEFAULT) refused.getOrPut(m) { java.util.Collections.synchronizedSet(HashSet()) }.add(t) }
     /** Modelos cuyo cupo de búsqueda de Google se agotó: una hora sin búsqueda, directos. */
     private val noGroundingUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun groundings(m: String) = if ((noGroundingUntil[m] ?: 0L) > System.currentTimeMillis()) listOf(false) else listOf(true, false)
     /** Tope de espera de una pregunta: pasado, se deja Gemini y se prueba lo siguiente. */
-    private const val GEMINI_DEADLINE_MS = 14_000L
+    private const val GEMINI_DEADLINE_MS = 12_000L
+    /** De enciclopedia no hay que buscar: si en esto no ha llegado, ya no merece la pena esperar. */
+    private const val KNOWN_DEADLINE_MS = 9_000L
+    private const val HEDGE_MS = 3_000L
+    private const val SEARCH_HEDGE_MS = 5_000L
+    private const val CHAT_HEDGE_MS = 2_500L
+    private const val SLOW_MS = 10 * 60_000L
+    private const val CHAT_DEADLINE_MS = 6_000L
     private const val MAX_CALLS = 3
+    /** Espera de una llamada: así, si una se cuelga, aún queda tiempo para otra más ligera (sin búsqueda). */
+    private const val CALL_READ_MS = 8_000
+    /** Código interno de «no ha contestado a tiempo» (HttpURLConnection no tiene código). */
+    private const val TIMEOUT = -1
 
 
     /** Saturado o caído: no sirve repetir con otras opciones del mismo modelo, se salta al siguiente. */
@@ -115,17 +173,37 @@ object WebAnswer {
         serpKey: String? = null, allowSerp: Boolean = true, onSerpSearch: () -> Unit = {}, serpBudgetLeft: Int = 0,
     ): Answer? {
         val q = query.trim().trimEnd('?', '.', ' ').ifEmpty { return null }
+        lastError = null; serpError = null
+        serpNote = "no hizo falta"
         // Con clave de Gemini, Gemini con búsqueda de Google va primero: una sola llamada (2–4 s), frente a
         // SerpApi + resumen (dos o tres llamadas seguidas). SerpApi queda de reserva y gasta menos cupo.
         if (key != null) {
-            gemini(q, key, model)?.let { return Answer(it, "Gemini") }
+            askGemini(q, key, model)?.let { lastError = null; return Answer(it, "Gemini") }
         }
+        // A Google y a la Wikipedia, solo el tema: con la frase entera («háblame acerca del Everest»), el
+        // filtro de resultados exigía también «háblame» y «acerca» y los tiraba todos (fallo de la 1.0.105).
+        val topic = searchText(q)
         if (serpKey != null && allowSerp) {
-            val facts = runCatching { serp(q, serpKey, onSerpSearch, serpBudgetLeft > 10 && key == null) }.getOrElse { serpError = it.message; null }
-            if (facts != null) return Answer(clean(facts), "Google")
-        }
-        return wikipedia(q)?.let { Answer(it, "Wikipedia") }
+            val facts = runCatching { serp(topic, serpKey, onSerpSearch, serpBudgetLeft > 10 && key == null) }.getOrElse { serpError = it.message; null }
+            if (facts != null) { serpNote = "ha contestado"; return Answer(clean(facts), "Google") }
+            serpNote = serpError ?: "buscó, pero nada útil"
+        } else serpNote = if (serpKey == null) "sin clave" else "tope del mes gastado"
+        return wikipedia(topic)?.let { Answer(it, "Wikipedia") }
     }
+
+    /** Qué pasó con SerpApi en la última pregunta (sin clave, tope gastado, nada útil…), para Diagnóstico. */
+    @Volatile var serpNote: String = ""
+        private set
+
+    /** Lo que se busca: el tema de «háblame de X» / «información sobre X»; las preguntas, enteras. */
+    internal fun searchText(q: String): String = VoiceCommands.infoTopic(q) ?: q
+
+    /**
+     * ¿Basta con lo que Gemini ya sabe? «Háblame del Everest» es de enciclopedia: sin búsqueda contesta antes
+     * y no gasta el cupo de búsquedas. Si suena a actualidad, o es una pregunta concreta, primero con búsqueda.
+     */
+    internal fun encyclopedic(q: String): Boolean = VoiceCommands.infoTopic(q) != null && !CURRENT.containsMatchIn(VoiceCommands.normalize(q))
+    private val CURRENT = Regex("\\b(?:hoy|ayer|ahora|actual|actuales|actualidad|actualmente|ultim[oa]s?|noticias?|reciente|recientes|semana|mes|temporada|partido|resultados?|elecciones|precios?|horarios?|20[2-9]\\d)\\b")
 
     /**
      * SerpApi (Google de verdad): la Vista creada con IA si viene, si no el cuadro de respuesta, la ficha
@@ -198,9 +276,9 @@ object WebAnswer {
         val text = "Con esta información de Google:\n${facts.take(2500)}\n\n" + prompt(q)
         for (m in models(model, key)) {
             if (m in gone) continue
-            for (thinkingOff in budgets(m)) {
-                val r = runCatching { call(m, key, text, grounded = false, thinkingOff = thinkingOff, raw = true) }.getOrNull() ?: continue
-                if (r.code == 400 && thinkingOff) noBudget += m
+            for (think in thinkModes(m)) {
+                val r = runCatching { call(m, key, text, grounded = false, think = think, raw = true) }.getOrNull() ?: continue
+                if (r.code == 400) refuse(m, think)
                 if (r.text != null) return clean(r.text)
                 if (r.code != 400) break
             }
@@ -229,22 +307,39 @@ object WebAnswer {
             "Se va a leer en voz alta: sin listas, sin asteriscos, sin enlaces, sin citar fuentes y con los números como se dicen. " +
             "Si no lo sabes con seguridad, dilo en una frase.\nPregunta: $q"
 
-    private fun gemini(q: String, key: String, model: String): String? {
-        val until = System.currentTimeMillis() + GEMINI_DEADLINE_MS
-        val queue = ArrayDeque(models(model, key)); val tried = HashSet<String>(); var quota429 = 0; var spent = 0
+    /** El modelo de siempre y, si tarda, a la vez uno ligero: el primero que conteste. */
+    private fun askGemini(q: String, key: String, model: String): String? {
+        val known = encyclopedic(q)
+        val total = if (known) KNOWN_DEADLINE_MS else GEMINI_DEADLINE_MS
+        val hedge = if (known) HEDGE_MS else SEARCH_HEDGE_MS
+        // El ligero, con búsqueda si la pregunta la necesita: sin ella podría contestar con datos viejos.
+        return race(hedge, total,
+            { gemini(q, key, models(model, key), total, if (known) listOf(false, true) else listOf(true, false)) },
+            { gemini(q, key, liteModels(), total - hedge, listOf(!known)) })?.let { (m, text) -> lastModel = m; text }
+    }
+
+    /** Modelo y respuesta, o null. [order]: con búsqueda de Google (true) o sin ella, en el orden en que se prueba. */
+    private fun gemini(q: String, key: String, names: List<String>, deadlineMs: Long, order: List<Boolean>): Pair<String, String>? {
+        val until = System.currentTimeMillis() + deadlineMs
+        val queue = ArrayDeque(names); val tried = HashSet<String>(); var quota429 = 0; var spent = 0
         models@ while (queue.isNotEmpty()) {
             val m = queue.removeFirst()
             if (m in gone || !tried.add(m)) continue
             // Primero con búsqueda de Google (actual); si la cuota o el modelo no la deja, sin ella.
-            for (grounded in groundings(m)) {
-                for (thinkingOff in budgets(m)) {
-                    if (System.currentTimeMillis() > until) return null
-                    // Cada llamada gasta cupo: como mucho 3 por pregunta (los 404 no cuentan, no gastan).
+            grounding@ for (grounded in order.filter { it in groundings(m) }) {
+                for (think in thinkModes(m)) {
+                    val left = until - System.currentTimeMillis()
+                    if (left < 2_500) return null
+                    // Cada llamada gasta cupo: como mucho 3 por pregunta (los 404 y 400 no cuentan, no gastan).
                     if (spent >= MAX_CALLS) return null
-                    val r = runCatching { call(m, key, q, grounded, thinkingOff) }.getOrElse { Result(0, null, it.message) }
-                    if (r.code != 404) spent++
-                    if (r.text != null) { lastError = null; lastModel = m; return clean(r.text) }
-                    lastError = "HTTP ${r.code} ($m)${r.error?.let { ": ${it.take(220)}" } ?: ""}"
+                    val r = runCatching { call(m, key, q, grounded, think, readMs = minOf(CALL_READ_MS.toLong(), left).toInt()) }.getOrElse {
+                        Result(if (it is java.net.SocketTimeoutException) TIMEOUT else 0, null, if (it is java.net.SocketTimeoutException) "timeout" else it.message)
+                    }
+                    if (r.code != 404 && r.code != 400) spent++
+                    if (r.text != null) return m to clean(r.text)
+                    lastError = (if (r.code == TIMEOUT) "sin respuesta a tiempo" else "HTTP ${r.code}") + " ($m${if (grounded) ", con búsqueda" else ""})${r.error?.let { ": ${it.take(220)}" } ?: ""}"
+                    // Se ha colgado: con búsqueda, el mismo modelo sin ella (mucho más rápido); sin ella, el siguiente modelo.
+                    if (r.code == TIMEOUT) { if (grounded) continue@grounding else { if (left > 4_000) markSlow(m); continue@models } }
                     // 404 «ya no está disponible… usa models/X»: se apunta y se prueba X enseguida.
                     if (r.code == 404) { gone += m; learnFrom(r.error)?.takeIf { it !in tried }?.let { queue.addFirst(it) } }
                     // 429 con búsqueda: suele ser el cupo de «búsqueda de Google», aparte; se prueba el mismo modelo sin ella.
@@ -253,7 +348,7 @@ object WebAnswer {
                     if (r.code == 429 && ++quota429 >= 3) return null
                     if (busy(r.code)) continue@models
                     when (r.code) {
-                        400 -> if (thinkingOff) { noBudget += m; continue } else break   // no admite thinkingBudget
+                        400 -> if (think != Think.DEFAULT) { refuse(m, think); continue } else break   // no admite ese modo de pensar
                         401, 403 -> if (!grounded) return null else break  // clave sin permiso: sin búsqueda o nada
                         404 -> break
                         429 -> break
@@ -267,18 +362,58 @@ object WebAnswer {
 
     private class Result(val code: Int, val text: String?, val error: String?)
 
-    private fun call(model: String, key: String, q: String, grounded: Boolean, thinkingOff: Boolean, raw: Boolean = false): Result {
+    /** Último fallo de la charla con Gemini (Diagnóstico). */
+    @Volatile var chatError: String? = null
+
+    /**
+     * 1.0.105: charla (no búsqueda): [prompt] ya lleva la personalidad y la conversación. Sin búsqueda
+     * de Google y pensando lo mínimo, para que conteste en 1–3 s; null si no llega antes de [deadlineMs].
+     */
+    fun chat(prompt: String, key: String, model: String = DEFAULT_MODEL, deadlineMs: Long = CHAT_DEADLINE_MS): String? =
+        race(CHAT_HEDGE_MS, deadlineMs, { chatWith(prompt, key, models(model, key), deadlineMs) }, { chatWith(prompt, key, liteModels(), deadlineMs - CHAT_HEDGE_MS) })
+            ?.also { chatError = null }
+
+    private fun chatWith(prompt: String, key: String, names: List<String>, deadlineMs: Long): String? {
+        val until = System.currentTimeMillis() + deadlineMs
+        var spent = 0
+        for (m in names) {
+            if (m in gone) continue
+            for (think in thinkModes(m)) {
+                val left = until - System.currentTimeMillis()
+                if (left < 1_200 || spent >= 2) return null
+                val r = runCatching { call(m, key, prompt, grounded = false, think = think, raw = true, readMs = left.toInt(), temperature = 0.8) }.getOrElse {
+                    Result(if (it is java.net.SocketTimeoutException) TIMEOUT else 0, null, it.message)
+                }
+                if (r.code != 400 && r.code != 404) spent++
+                if (r.text != null) return clean(r.text)
+                if (r.code == TIMEOUT && left > 3_000) markSlow(m)
+                chatError = (if (r.code == TIMEOUT) "sin respuesta a tiempo" else "HTTP ${r.code}") + " ($m)${r.error?.let { ": ${it.take(160)}" } ?: ""}"
+                if (r.code == 400 && think != Think.DEFAULT) { refuse(m, think); continue }
+                if (r.code == 404) gone += m
+                break
+            }
+        }
+        return null
+    }
+
+    private fun call(model: String, key: String, q: String, grounded: Boolean, think: Think, raw: Boolean = false, readMs: Int = CALL_READ_MS, temperature: Double = 0.3): Result {
         val body = JSONObject().apply {
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", if (raw) q else prompt(q))))))
             if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.3)
-                put("maxOutputTokens", 400)
-                if (thinkingOff) put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                put("temperature", temperature)
+                // 1.0.105: 400 se quedaba corto con algunos modelos (el «pensar» también gasta) y la respuesta llegaba vacía.
+                put("maxOutputTokens", 1024)
+                when (think) {
+                    Think.MINIMAL -> put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+                    Think.LOW -> put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+                    Think.BUDGET0 -> put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    Think.DEFAULT -> Unit
+                }
             })
         }
         val c = URL("$ENDPOINT$model:generateContent").openConnection() as HttpURLConnection
-        c.connectTimeout = 6_000; c.readTimeout = 12_000
+        c.connectTimeout = 5_000; c.readTimeout = readMs
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -355,6 +490,7 @@ object WebAnswer {
     /** Quita el «qué es», «quién fue», «dime»… para buscar solo el tema. */
     fun topicOf(q: String): String {
         var t = q.lowercase().trim()
+        t = t.replace(Regex("""^(háblame|hablame|cuéntame|cuentame|dime|dame|información|informacion)( un poco| algo| más| mas)?( información| informacion)?\s+(de la historia de|acerca del|acerca de|sobre|del|de)\s+"""), "")
         val lead = Regex("""^(dime|sabes|me puedes decir|puedes decirme|busca|buscame|búscame|cuentame|cuéntame|explicame|explícame)\s+""")
         t = t.replace(lead, "")
         t = t.replace(Regex("""^(que|qué|quien|quién|quienes|quiénes|cual|cuál|cuales|cuáles|como|cómo|donde|dónde|cuando|cuándo|cuanto|cuánto|cuantos|cuántos)\s+(es|son|era|eran|fue|fueron|esta|está|están|estan|se|hay|mide|tiene|vive|nació|nacio|murió|murio)?\s*"""), "")

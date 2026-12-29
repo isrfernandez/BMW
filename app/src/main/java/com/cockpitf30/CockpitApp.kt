@@ -16,7 +16,9 @@ class CockpitApp : Application() {
         com.cockpitf30.radio.Radio.init(this)
         com.cockpitf30.radio.AssistantDuck.start(this)
         com.cockpitf30.radio.NavDuck.start(this)
+        com.cockpitf30.drive.EngineSound.start(this)
         com.cockpitf30.assistant.VoiceButton.register(this)
+        com.cockpitf30.system.Profiles.dropGuest(this)
         // Radares: aviso hablado al acercarse a uno que queda delante. Va aquí (y no en la pantalla)
         // para que avise también con Maps delante o con la actividad recreada.
         com.cockpitf30.assistant.VoiceAssistant.attach(this)

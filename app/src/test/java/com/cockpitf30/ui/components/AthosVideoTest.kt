@@ -17,6 +17,7 @@ import com.cockpitf30.vehicle.SourceStatus
 import com.cockpitf30.vehicle.VehicleState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import com.cockpitf30.testing.withComponentActivity
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +28,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w1920dp-h720dp-land-mdpi")
 class AthosVideoTest {
-    @get:Rule val rule = createComposeRule()
+    val rule = createComposeRule()
+    @get:Rule val chain = withComponentActivity(rule)
 
     private fun textureViews(v: View): List<TextureView> = when (v) {
         is TextureView -> listOf(v)

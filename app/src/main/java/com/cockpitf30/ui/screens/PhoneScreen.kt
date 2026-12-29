@@ -18,7 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.window.Dialog
+import com.cockpitf30.ui.components.ScaledDialog
 import androidx.compose.ui.window.DialogProperties
 import com.cockpitf30.system.VoiceMatch
 import kotlinx.coroutines.delay
@@ -276,7 +276,7 @@ private fun DrawScope.mic(color: Color) {
 /** Aviso a pantalla completa "Llamando a X" con cuenta atrás y botón de cancelar. */
 @Composable
 private fun CallingOverlay(contact: Contact, seconds: Int, onCancel: () -> Unit) {
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ScaledDialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier.width(820.dp).background(Cockpit.SurfaceHigh, RoundedCornerShape(20.dp)).padding(40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

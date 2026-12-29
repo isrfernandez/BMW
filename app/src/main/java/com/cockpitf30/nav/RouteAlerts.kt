@@ -32,6 +32,8 @@ data class RouteAlert(
     val image: ByteArray? = null,
     val at: Long = System.currentTimeMillis(),
     val poi: Poi? = null,
+    /** Etiqueta de la ventanita en vez del tipo de aviso («Charla»). */
+    val label: String? = null,
 )
 
 /** Gasolinera vista desde el coche. */
@@ -100,6 +102,19 @@ object RouteAlerts {
      */
     @Volatile var holdUntil = 0L
 
+    /**
+     * 1.0.107: hasta cuándo esperan solo turismo y restaurantes: se colaban entre «se lo pregunto a Gemini»
+     * y la respuesta. Seguridad, viento, combustible y lo demás se avisan igual.
+     */
+    @Volatile var leisureHoldUntil = 0L
+    internal fun leisureHeld(c: AlertCategory, now: Long) = now < leisureHoldUntil && (c == AlertCategory.TOURISM || c == AlertCategory.FOOD)
+
+    /**
+     * 1.0.117: la demo lleva su guion (turismo, viento, comida…): mientras dura, en ruta solo se avisa solo de
+     * lo de seguridad, que corta lo que se esté diciendo y luego lo retoma. Así no se pisa ella sola.
+     */
+    @Volatile var demoScripted = false
+
     fun hide() { _current.value = null }
     fun show(a: RouteAlert) { _current.value = a }
     fun visible(a: RouteAlert?, now: Long) = a != null && now - a.at < VISIBLE_MS
@@ -109,11 +124,12 @@ object RouteAlerts {
         val st = AppSettings(ctx)
         // En ciudad, solo lo práctico: ni turismo ni restaurantes (ver [com.cockpitf30.drive.Rhythm]).
         val city = com.cockpitf30.drive.DriveCoach.state.value.rhythm == com.cockpitf30.drive.Rhythm.CIUDAD
+        val now = System.currentTimeMillis()
         val on = AlertCategory.entries.filter {
-            st.alertOn(it) && it != AlertCategory.RADAR && it != AlertCategory.ROAD &&
+            st.alertOn(it) && !leisureHeld(it, now) && it != AlertCategory.RADAR && it != AlertCategory.ROAD &&
                 !(city && (it == AlertCategory.TOURISM || it == AlertCategory.FOOD))
         }.toSet()
-        val now = System.currentTimeMillis()
+            .let { if (demoScripted) it.filter { c -> c == AlertCategory.SAFETY }.toSet() else it }
         if (on.isEmpty()) { pending = null; return }
         if (now < holdUntil) return
         val demo = VehicleRepository.status.value.sourceName == "Demo"
@@ -127,7 +143,7 @@ object RouteAlerts {
 
         pending?.let { p ->
             if (now - p.at > 30_000) pending = null
-            else { if (send(p, now)) pending = null; return }
+            else if (!leisureHeld(p.category, now)) { if (send(p, now)) pending = null; return }
         }
 
         val movingMs = TripComputer.state.value.current?.movingMillis
@@ -192,7 +208,7 @@ object RouteAlerts {
     }
 
     /** Dice y enseña [a] ya (lo usa [com.cockpitf30.drive.DriveCoach]); false si el asistente está ocupado. */
-    fun deliverNow(a: RouteAlert): Boolean = send(a, System.currentTimeMillis())
+    fun deliverNow(a: RouteAlert): Boolean = if (demoScripted) true else send(a, System.currentTimeMillis())
 
     private fun send(a: RouteAlert, now: Long): Boolean {
         val d = deliver ?: return true
@@ -358,12 +374,20 @@ object RouteAlerts {
 
     private fun shortDistance(m: Double) = if (m < 1000) "${maxOf(50, (m / 50).roundToInt() * 50)} m" else "%.1f km".format(Locale("es", "ES"), m / 1000)
 
+    /** Demo: un peligro en la Castellana, que corta lo que se esté diciendo (p. ej. el turismo) y luego lo retoma. */
+    fun safetyTest() {
+        val p = Poi("test.hazard." + System.currentTimeMillis(), 40.4400, -3.6920, AlertCategory.SAFETY, "pedestrians", null, null)
+        send(build(PoiView(p, 400.0, 4f), null, null), System.currentTimeMillis())
+    }
+
     /** Ajustes → Probar: el sitio turístico más cercano (o el Acueducto de Segovia) con su foto. */
-    fun test(scope: CoroutineScope) {
+    fun test(scope: CoroutineScope, demo: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            val v = RoutePois.state.value.near.firstOrNull { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" }
-                ?: PoiView(Poi("test.prado", 40.41380, -3.69210, AlertCategory.TOURISM, "museum", "Museo del Prado", "es:Museo del Prado"), 600.0, 30f)
-            val a = build(v, null, Wiki.load(v.poi)).copy(id = "test." + System.currentTimeMillis())
+            val prado = PoiView(if (demo) DemoData.prado else Poi("test.prado", 40.41380, -3.69210, AlertCategory.TOURISM, "museum", "Museo del Prado", "es:Museo del Prado"), 600.0, 30f)
+            val v = if (demo) prado else RoutePois.state.value.near.firstOrNull { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" } ?: prado
+            // En la demo el texto (y la foto, si dio tiempo a bajarla) ya están puestos por DemoData.
+            val wiki = Wiki.load(v.poi)
+            val a = build(v, null, wiki).copy(id = "test." + System.currentTimeMillis())
             send(a, System.currentTimeMillis())
         }
     }
@@ -388,13 +412,13 @@ object RouteAlerts {
             if (!s.loading) RoutePois.requestRefresh()
             return when {
                 pos == null -> "No sé dónde estamos: la radio aún no tiene posición GPS."
-                s.loading -> "Estoy descargando los puntos de interés de la zona. Pregúntame en un momento."
+                s.loading -> "Estoy descargando los puntos de interés de la zona. Pregúntame en un rato."
                 s.error != null -> "No he podido descargar los puntos de interés (${s.error}). Lo vuelvo a intentar ahora; pregúntame en un minuto."
                 s.updatedAt > 0 -> "En el mapa no aparece nada por aquí. Lo vuelvo a mirar ahora."
                 else -> "Ahora mismo descargo los puntos de interés de la zona. Pregúntame en un minuto."
             }
         }
-        return nearbyText(near)
+        return nearbyText(FoodLodging.nearDistinct(near, { it.poi.name ?: it.poi.what }, { it.poi.point }))
     }
 
     /**
@@ -409,7 +433,7 @@ object RouteAlerts {
         val near = if (pos == null) s.near else s.pois.map {
             PoiView(it, RouteTracker.distance(pos, it.point), RoutePois.relative(RouteTracker.bearingBetween(pos, it.point), bearing))
         }.sortedBy { it.meters }
-        val sights = near.filter { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" }
+        val sights = FoodLodging.nearDistinct(near.filter { it.poi.category == AlertCategory.TOURISM && it.poi.kind != "place" }, { it.poi.name ?: it.poi.what }, { it.poi.point })
         val v = sights.firstOrNull() ?: return nearby(scope).let { if (s.pois.isEmpty()) it else "No veo sitios turísticos cerca. $it" }
         val others = sights.drop(1).take(2).mapNotNull { it.poi.name }
         val also = if (others.isEmpty()) "" else " Cerca también: ${join(others)}."
@@ -427,7 +451,7 @@ object RouteAlerts {
             val w = Wiki.load(v.poi)
             withContext(Dispatchers.Main) { later(tell(w)) }
         }
-        return "Miro qué hay de ${v.poi.name ?: v.poi.what.lowercase()}, un momento."
+        return "Miro qué hay de ${v.poi.name ?: v.poi.what.lowercase()}, un segundo."
     }
 
     /** «Háblame de eso»: más texto del último sitio turístico. */

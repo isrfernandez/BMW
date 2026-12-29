@@ -251,6 +251,7 @@ object TripComputer {
      * con el coche quieto. Se enseña el resumen una vez por viaje.
      */
     private fun checkEngineOff(now: Long, rpm: Int?, speed: Int?, trip: Trip?) {
+        if (summaryAt != 0L && now >= summaryAt) { summaryAt = 0L; showSummary(now) }
         val acc = accState()
         val accOff = lastAcc == true && acc == false
         if (acc != lastAcc && acc != null) logSummary("contacto ${if (acc) "puesto" else "quitado"}")
@@ -262,7 +263,7 @@ object TripComputer {
             if (!accOff) return
         }
         // Con el contacto quitado no se espera: la radio puede apagarse en un par de segundos.
-        if (accOff) return summarize(now, trip, "contacto quitado")
+        if (accOff) return summarize(now, trip, "contacto quitado", wait = false)
         if (!engineSeen || (speed ?: 0) > 2) { engineOffSince = 0L; return }
         if (engineOffSince == 0L) engineOffSince = now
         if (now - engineOffSince < ENGINE_OFF_MS) return
@@ -270,14 +271,20 @@ object TripComputer {
         summarize(now, trip, "rpm a cero ${ENGINE_OFF_MS / 1000} s")
     }
 
-    private fun summarize(now: Long, trip: Trip, why: String) {
+    private fun summarize(now: Long, trip: Trip, why: String, wait: Boolean = true) {
         if (summarizedStart == trip.startMillis) return
         summarizedStart = trip.startMillis
         engineSeen = false
         when {
             trip.distanceKm < SUMMARY_MIN_KM -> logSummary("motor parado ($why) pero el trayecto es corto: ${"%.2f".format(trip.distanceKm)} km")
-            !::settings.isInitialized || !settings.tripSummary -> logSummary("motor parado ($why): resumen desactivado en Ajustes")
-            else -> { logSummary("motor parado ($why)"); showSummary(now) }
+            !::settings.isInitialized || !settings.tripSummary -> { logSummary("motor parado ($why): resumen desactivado en Ajustes"); com.cockpitf30.assistant.VoiceAssistant.farewellAtStop() }
+            else -> {
+                logSummary("motor parado ($why)")
+                // Con acompañantes, primero la despedida y luego el resumen. Al quitar el contacto no se espera:
+                // la radio puede apagarse enseguida.
+                val bye = com.cockpitf30.assistant.VoiceAssistant.farewellAtStop()
+                if (bye && wait) summaryAt = now + FAREWELL_MS else showSummary(now)
+            }
         }
     }
 
@@ -289,6 +296,9 @@ object TripComputer {
     }
 
     private const val ENGINE_OFF_MS = 3_000L
+    private const val FAREWELL_MS = 7_000L
+    /** Cuándo enseñar el resumen que espera a la despedida (0 = ninguno). */
+    private var summaryAt = 0L
 
     private fun persist() {
         val s = _state.value

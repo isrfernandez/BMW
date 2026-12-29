@@ -40,4 +40,11 @@ class CardOrderTest {
         assertEquals(defaults, CardOrder.move(defaults, 0, -1))
         assertEquals(defaults, CardOrder.move(defaults, 7, 2))
     }
+
+    @Test fun laTarjetaNuevaVaJuntoAlAsistente() {
+        assertEquals(listOf("fuel", "assistant", "quiz", "trip"), CardOrder.insertAfter(listOf("fuel", "assistant", "trip"), "quiz", "assistant"))
+        // Si ya la ha movido, se queda donde la puso; sin orden guardado manda el de fábrica.
+        assertEquals(listOf("assistant", "trip", "quiz"), CardOrder.insertAfter(listOf("assistant", "trip", "quiz"), "quiz", "assistant"))
+        assertEquals(emptyList<String>(), CardOrder.insertAfter(emptyList(), "quiz", "assistant"))
+    }
 }

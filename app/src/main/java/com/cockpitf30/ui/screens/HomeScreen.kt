@@ -157,6 +157,8 @@ fun HomeScreen(onOpen: (Screen) -> Unit, part: HomePart = HomePart.CLASSIC) {
         listOf(
             // Antes "Música" (ya está en la barra lateral): ahora el asistente de voz «Hola Athos».
             Card("assistant", "Athoox", "Asistente de voz", CardTheme.ASSIST, { VoiceAssistant.tap(it) }),
+            // Juego de preguntas (1.0.114): empieza una partida o sigue la que esté en pausa.
+            Card("quiz", "Juego", "Preguntas por turnos", CardTheme.QUIZ, { VoiceAssistant.quizOpen(it) }, Alignment.BottomStart) { QuizBody() },
             // Antes "Navegación" (repetida en la barra lateral): ahora la gasolinera más cercana.
             Card("fuel", "Gasolinera", "La más cercana", CardTheme.FUEL, { onOpen(Screen.FUEL) }),
             // Modo de conducción: cada pulsación pasa al siguiente (Normal → Sport → Night).
@@ -179,7 +181,8 @@ fun HomeScreen(onOpen: (Screen) -> Unit, part: HomePart = HomePart.CLASSIC) {
     }
     // Quien tenía guardado el orden con "nav" o "music" encuentra la gasolinera o el asistente en el mismo sitio.
     var order by remember(capi) {
-        mutableStateOf(CardOrder.merge(settings.cardOrder.map { when (it) { "nav" -> "fuel"; "music" -> "assistant"; else -> it } }, cards.keys.toList()))
+        val saved = settings.cardOrder.map { when (it) { "nav" -> "fuel"; "music" -> "assistant"; else -> it } }
+        mutableStateOf(CardOrder.merge(CardOrder.insertAfter(saved, "quiz", "assistant"), cards.keys.toList()))
     }
     val fuel = rememberFuelView()
     val moving by Reorder.moving.collectAsStateWithLifecycle()
@@ -655,4 +658,11 @@ internal fun launch(context: Context, intent: Intent) {
     }
 }
 
-enum class Screen { HOME, CARDS, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM, CONNECTIONS }
+enum class Screen { HOME, CARDS, VEHICLE, TRIP, APPS, DIAGNOSTICS, SETTINGS, WEATHER, PHONE, FUEL, PERFORMANCE, ROUTE, MAINTENANCE, RADIO, TOURISM, CONNECTIONS, QUIZ }
+
+/** Aviso en la tarjeta del juego cuando hay una partida a medias. */
+@Composable
+private fun QuizBody() {
+    val game by com.cockpitf30.assistant.Quiz.game.collectAsStateWithLifecycle()
+    if (game?.over == false) Text("Partida a medias", style = MaterialTheme.typography.labelLarge, color = CardTheme.QUIZ.to)
+}

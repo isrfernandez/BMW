@@ -123,8 +123,10 @@ fun DiagnosticsScreen() {
             }
             item {
                 DiagCard("Modo demo") {
-                    Info("Recorre sola toda la app y la pone a prueba: las vistas del cuadro, el asistente contestando por voz, " +
-                        "gasolineras, resumen del viaje, avisos en ruta, turismo, una salida cronometrada en Rendimiento, los modos " +
+                    Info("Recorre sola toda la app, con tu estilo y tu vídeo, y la pone a prueba: las vistas del cuadro, el asistente contestando por voz, " +
+                        "la charla del copiloto con su foto, un acompañante que sube y baja, gasolineras, dónde comer y dormir, resumen del viaje, " +
+                        "la ruta con destino, avisos en ruta (un peligro corta el turismo y luego lo retoma), turismo con sus fichas, " +
+                        "una partida del juego con marcador y logro, una salida cronometrada en Rendimiento, los modos " +
                         "Sport, Night y diurno y un repaso rápido de Ajustes, con datos de demostración (unos " +
                         "${com.cockpitf30.ui.components.DemoTour.totalSeconds.let { "%d:%02d".format(it / 60, it % 60) }} min). " +
                         "Arriba se ve qué es cada paso; «Detener» o atrás la para. Nada se guarda: al acabar todo vuelve a como estaba.", Cockpit.TextDim)
@@ -135,6 +137,24 @@ fun DiagnosticsScreen() {
                         else runCatching {
                             recordLauncher.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
                         }.onFailure { e -> android.widget.Toast.makeText(context, "No se puede grabar la pantalla: ${e.message}", android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }
+            item {
+                DiagCard("Botón Sport / Comfort / Eco Pro") {
+                    Info("Para saber si el coche le cuenta a la radio el modo de conducción. Con el motor en marcha y parado: pulsa aquí el modo " +
+                        "que vas a poner, luego el botón del coche, y deja 5 segundos antes del siguiente. Al acabar, guarda el informe.", Cockpit.TextDim)
+                    ChipRow(listOf("Voy a pulsar Sport", "Voy a pulsar Comfort", "Voy a pulsar Eco Pro"), -1) {
+                        val what = "voy a pulsar " + listOf("SPORT", "COMFORT", "ECO PRO")[it]
+                        com.cockpitf30.vehicle.source.CanBoxData.mark(what)
+                        com.cockpitf30.vehicle.source.RadioCarData.note("──── $what")
+                    }
+                    now.let {
+                        val can = com.cockpitf30.vehicle.source.CanBoxData.changes().take(8)
+                        Info("Caja del coche (lo más nuevo arriba):", Cockpit.TextDim)
+                        if (can.isEmpty()) Info("sin cambios todavía", Cockpit.TextDim) else can.forEach { l -> Mono(l) }
+                        Info("Datos de la radio:", Cockpit.TextDim)
+                        radioChanges.take(6).forEach { l -> Mono(l) }
                     }
                 }
             }
@@ -150,10 +170,10 @@ fun DiagnosticsScreen() {
             }
             item {
                 DiagCard("Quién conduce (llave)") {
-                    Info("Tramas de la llave de este arranque: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()}")
-                    Info("Se parece a: ${com.cockpitf30.system.DriverId.keyMatch ?: "aún sin mirar"}")
+                    Info("Tramas de ajustes de este arranque: ${com.cockpitf30.system.DriverId.keyNote ?: com.cockpitf30.system.CarKey.describe()}")
+                    Info("Conductor por la llave: ${com.cockpitf30.system.DriverId.keyMatch ?: "aún sin mirar"}")
                     Info("Bytes que distinguen las llaves guardadas: ${com.cockpitf30.system.CarKey.distinguishing(context)}")
-                    Info("Huella de arranque (arranca con cada llave y mira si cambia algún byte):")
+                    Info("La caja no da el número de llave. Arranca con cada llave, con su conductor puesto, y mira si cambia algo en las tramas 43 a 47 (la 12 son litros, cinturones y freno de mano: cambia siempre):")
                     com.cockpitf30.system.DriverId.starts(context).ifEmpty { listOf("Aún ninguna: se guarda 20 s después de arrancar, si llegan tramas de la caja.") }
                         .forEach { Info(it) }
                 }
@@ -243,6 +263,8 @@ fun DiagnosticsScreen() {
                     Info("Leído: ${vehicleSummary(vehicle)}")
                     if (com.cockpitf30.vehicle.source.CanBoxData.summary().isEmpty()) Info("Caja CAN: todavía no ha llegado ninguna trama", Cockpit.TextDim)
                     else Info("Caja CAN: ${canBoxSummary(radioValues)}")
+                    val es = com.cockpitf30.drive.EngineSound
+                    Info("Rpm de la caja: cada ${es.gapAvgMs} ms de media, la más lenta ${es.gapMaxMs} ms · Sonido deportivo: ${es.status}", Cockpit.TextDim)
                 }
             }
             item {
@@ -432,6 +454,7 @@ private fun radioReport(values: Map<String, String>, changes: List<String>, vehi
     appendLine()
     appendLine("== Caja CAN (tramas callback.pt.canbus_cmd)")
     appendLine(canBoxSummary(values))
+    appendLine("rpm cada ${com.cockpitf30.drive.EngineSound.gapAvgMs} ms de media, la más lenta ${com.cockpitf30.drive.EngineSound.gapMaxMs} ms (pedidas cada ${AppSettings(context).canQueryMs} ms) · sonido: ${com.cockpitf30.drive.EngineSound.status}")
     com.cockpitf30.vehicle.source.CanBoxData.summary().forEach(::appendLine)
     appendLine("-- cambios de contenido (la más nueva arriba)")
     com.cockpitf30.vehicle.source.CanBoxData.changes().forEach(::appendLine)

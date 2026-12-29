@@ -74,11 +74,7 @@ object DriveCoach {
     fun start(context: Context, scope: CoroutineScope) {
         if (job != null) return
         val ctx = context.applicationContext
-        com.cockpitf30.system.DriverId.onStart(ctx, scope, ask = {
-            scope.launch(kotlinx.coroutines.Dispatchers.Main) { com.cockpitf30.assistant.VoiceAssistant.askWho(ctx, atStart = true) }
-        }, unknown = {
-            scope.launch(kotlinx.coroutines.Dispatchers.Main) { com.cockpitf30.assistant.VoiceAssistant.unknownKey(ctx) }
-        }) { p, how ->
+        com.cockpitf30.system.DriverId.onStart(ctx, scope) { p, how ->
             scope.launch(kotlinx.coroutines.Dispatchers.Main) { com.cockpitf30.assistant.VoiceAssistant.identified(ctx, p, how) }
         }
         job = scope.launch {
@@ -204,7 +200,7 @@ object DriveCoach {
         // ── Carretera por delante: curvas cerradas y pendientes fuertes ──
         val pos = route.position
         if (pos != null && speed != null && speed >= 30f && !coverage.blind && st.alertOn(AlertCategory.SAFETY)) {
-            val (path, curves) = com.cockpitf30.nav.RoadAhead.update(scope, pos, route.bearing, netOk)
+            val (path, curves) = com.cockpitf30.nav.RoadAhead.update(scope, pos, route.bearing, netOk && !com.cockpitf30.nav.RouteTracker.demoOverride)
             ahead.tick(now, speed, path, curves, com.cockpitf30.nav.RoadAhead.gradesNow(pos))?.let { e ->
                 queue(when (e) {
                     is AheadEvent.Curve -> RouteAlert(

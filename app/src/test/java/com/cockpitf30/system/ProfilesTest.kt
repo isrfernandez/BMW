@@ -104,4 +104,20 @@ class ProfilesTest {
         assertEquals(ProfileSwitch.NAMED, Profiles.switchTo(ctx, "Pepe"))
         assertEquals(true, Profiles.current(ctx).capi)
     }
+
+    @Test fun guestIsRemovedOnceKeepingTheOthers() {
+        prefs.edit().clear().putInt("assistant_humor", 40).commit()
+        Profiles.switchTo(ctx, "Capi"); Profiles.switchTo(ctx, "Lourdes")
+        prefs.edit().putInt("assistant_humor", 70).commit()
+        Profiles.switchTo(ctx, "Invitado")
+        Profiles.dropGuest(ctx)
+        assertEquals(listOf("Capi", "Lourdes"), Profiles.list(ctx).map { it.name })
+        assertEquals("Capi", Profiles.current(ctx).name)
+        assertEquals(40, prefs.getInt("assistant_humor", -1))
+        Profiles.switchTo(ctx, "Lourdes")
+        assertEquals(70, prefs.getInt("assistant_humor", -1))
+        // Otra vez no toca nada.
+        Profiles.dropGuest(ctx)
+        assertEquals("Lourdes", Profiles.current(ctx).name)
+    }
 }

@@ -171,7 +171,7 @@ object Lines {
      * Bromas que valen para cualquier respuesta: se mezclan de vez en cuando con las de cada tipo
      * para que no siempre suene lo mismo.
      */
-    val GENERIC: List<String> = LinesExtra.GENERIC + listOf(
+    val GENERIC: List<String> = LinesPlus.GENERIC + LinesExtra.GENERIC + listOf(
         "Hecho. Sin dramas.", "No me lo agradezcas. Aún.", "Lo he hecho sin pensar. Y eso que pienso mucho.",
         "Otra misión cumplida.", "Ni un error. De momento.", "Esto se me da bien.", "Lo pongo en mi currículum.",
         "Mis circuitos están satisfechos.", "Cien por cien eficiente. Bueno, noventa.",
@@ -191,8 +191,8 @@ object Lines {
         "ack" to listOf("Vale", "De acuerdo", "Hecho", "Entendido", "Muy bien", "Listo", "Ahora mismo", "Claro", "Marchando", "Enseguida"),
         "cancel" to listOf("Vale", "De acuerdo", "Entendido", "Como quieras", "Cancelado", "Sin problema", "Lo dejamos", "Olvidado"),
         "thanks" to listOf("De nada", "A ti", "Para eso estoy", "No hay de qué", "Cuando quieras", "Un placer", "A mandar", "Siempre a tu servicio"),
-        "unknown.short" to LinesMore.UNKNOWN_SHORT,
-        "home.arrived" to LinesMore.HOME_ARRIVED,
+        "unknown.short" to LinesMore.UNKNOWN_SHORT + LinesPlus.UNKNOWN_SHORT,
+        "home.arrived" to LinesMore.HOME_ARRIVED + LinesPlus.HOME,
         "unknown" to LinesMore.UNKNOWN + listOf(
             "No te he entendido. Prueba con: qué tiempo hace, o pregunta a Google y tu pregunta.",
             "No lo he pillado. Puedes decirme, por ejemplo: gasolinera más cercana.",
@@ -487,7 +487,7 @@ object Lines {
         return out
     }
 
-    val CHAT: Map<String, List<String>> = mergeChat(LinesExtra.CHAT, Asimov.CHAT, LinesConv.CHAT, mapOf(
+    val CHAT: Map<String, List<String>> = mergeChat(LinesPlus.CHAT, LinesExtra.CHAT, Asimov.CHAT, LinesConv.CHAT, mapOf(
         "hello" to listOf(
             "{greet}. ¿En qué te ayudo?", "{greet}, {name}. ¿Qué necesitas?", "{greet}. Aquí estoy, como siempre.",
             "{greet}. Tú conduces, yo hablo.", "{greet}. Listo para lo que mandes.",
