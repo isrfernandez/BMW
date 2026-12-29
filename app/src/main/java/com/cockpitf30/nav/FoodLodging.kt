@@ -124,7 +124,7 @@ object FoodLodging {
      * Propio, no el de quien pregunta: con el de la pantalla, al salir de ella se cancelaba la
      * descarga a medias y se quedaba «cargando» para siempre (Comer y Dormir en «Buscando…»).
      */
-    private val own = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val own = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.cockpitf30.system.CrashLog.guard("comer y dormir"))
     /** Qué ha pasado en la última descarga (para la pantalla y Diagnóstico). */
     @Volatile var note: String = "sin descargar"
         private set

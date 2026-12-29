@@ -124,7 +124,12 @@ data class AssistantState(
     val readMs: Long = 0,
     /** Google aún está abriendo el micrófono: lo que se diga ahora se pierde. */
     val opening: Boolean = false,
-)
+    /** Ya se oye. Lo que dice por su cuenta no sale escrito hasta entonces (al arrancar, la voz tardaba y el texto iba delante). */
+    val voiced: Boolean = true,
+) {
+    /** Va a decir algo que nadie le ha pedido y aún no suena. */
+    val aboutToSpeak: Boolean get() = phase == AssistantPhase.ANSWERING && !voiced && heard == null
+}
 
 /**
  * Asistente de voz del cockpit. Escucha sin conexión con Vosk (modelo pequeño en español) mientras
@@ -225,7 +230,7 @@ object VoiceAssistant {
     var permissionRequester: (() -> Unit)? = null
 
     private lateinit var app: Context
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + com.cockpitf30.system.CrashLog.guard("asistente"))
 
     /** Respuesta que no debe callarse aunque hable Google Maps (radar, peligro). */
     @Volatile private var urgentReplyId: String? = null
@@ -370,9 +375,7 @@ object VoiceAssistant {
     /** La app vuelve a estar en pantalla (o ha cambiado un ajuste / el permiso). */
     fun resume(context: Context) {
         appVisible = true
-        contactsCache = null
         app = context.applicationContext
-        scope.launch(Dispatchers.IO) { contactsCache = com.cockpitf30.system.Contacts.load(app).takeIf { it.isNotEmpty() } }
         resumed = true
         _humor.value = settings().assistantHumor
         if (Personality.userName == null) Personality.userName = com.cockpitf30.system.Profiles.callName(com.cockpitf30.system.Profiles.current(app))
@@ -1843,11 +1846,17 @@ object VoiceAssistant {
             afterSpeaking { com.cockpitf30.system.Contacts.call(app, number) }
             return "Llamando al ${number.chunked(3).joinToString(" ")}"
         }
-        val book = contactsCache ?: com.cockpitf30.system.Contacts.load(app).also { if (it.isNotEmpty()) contactsCache = it }
+        // La del móvil conectado por Bluetooth; sin móvil, la de la radio (ver [PhoneLink]).
+        val agenda = com.cockpitf30.system.PhoneLink.agenda.value
+        val book = agenda.contacts
         if (book.isEmpty()) {
             open(Screen.PHONE)
-            return if (!com.cockpitf30.system.Contacts.canRead(app)) "No tengo permiso para ver tus contactos. Te abro el teléfono"
-            else "No veo la agenda. ¿Está el móvil conectado por Bluetooth?"
+            return when {
+                agenda.phone != null && agenda.status == com.cockpitf30.system.BookStatus.LOADING -> "Estoy pidiendo la agenda a tu móvil. Dame un momento y me lo repites"
+                agenda.phone != null -> "Tu móvil no me deja ver sus contactos. Dale permiso a la radio en los ajustes de Bluetooth del móvil"
+                !com.cockpitf30.system.Contacts.canRead(app) -> "No tengo permiso para ver tus contactos. Te abro el teléfono"
+                else -> "La radio no tiene contactos. Conecta tu móvil por Bluetooth y uso los suyos"
+            }
         }
         val found = com.cockpitf30.system.VoiceMatch.match(who, book) { it.name }
         val people = found.distinctBy { com.cockpitf30.system.VoiceMatch.normalize(it.name) }
@@ -1855,7 +1864,7 @@ object VoiceAssistant {
             found.isEmpty() -> joke("No encuentro a $who en tus contactos", "call.notfound")
             people.size == 1 -> {
                 val c = found.first()
-                afterSpeaking { com.cockpitf30.system.Contacts.call(app, c.number) }
+                afterSpeaking { com.cockpitf30.system.Contacts.call(app, c.number, c.name) }
                 joke("Llamando a ${c.name}", "call.found")
             }
             else -> {
@@ -1873,6 +1882,8 @@ object VoiceAssistant {
     fun announce(text: String, urgent: Boolean = false, important: Boolean = urgent, onSaid: (() -> Unit)? = null) {
         // En silencio («desconecta», «cállate media hora») solo se dice lo importante (radares, peligros).
         if (!important && Silence.active()) return
+        // En una llamada por el móvil, lo mismo: no se mete en la conversación.
+        if (!important && com.cockpitf30.system.PhoneLink.inCall) { logState("aviso descartado (en una llamada): «${text.take(30)}»"); return }
         // La ventanita que acompaña a lo que se está diciendo (antes de que la tape la del aviso).
         val popup = com.cockpitf30.nav.RouteAlerts.current.value?.takeIf { com.cockpitf30.nav.RouteAlerts.visible(it, System.currentTimeMillis()) }
         scope.launch {
@@ -2119,11 +2130,32 @@ object VoiceAssistant {
             val started = System.currentTimeMillis()
             runCatching { t.synthesizeToFile("Hola.", Bundle(), f, "warmup") }
             logState("voz precalentada (motor listo en ${w} ms)")
+            // La primera frase del saludo, ya hecha: sale en cuanto toca, y lo demás se prepara mientras suena.
+            if (StartupBriefing.due(app)) prepare(t, Briefing.greeting(java.time.LocalDateTime.now().hour, settings().assistantUserName?.takeIf { it.isNotBlank() }))
             // Sin aviso de fin para «warmup»: se borra luego.
             delay(10_000)
             if (System.currentTimeMillis() - started >= 10_000) f.delete()
         }
     }
+
+    /** Deja hecha una frase corta con la voz TARS (la normal ya empieza enseguida). */
+    private suspend fun prepare(t: TextToSpeech, phrase: String) {
+        val s = settings()
+        if (!s.assistantRobotVoice || !s.assistantRobotStrength.filter || useCloud() || phrase.length > ROBOT_CACHE_CHARS) return
+        val chunk = phrase.replace("Athoox", "Átox")
+        val key = robotKey(chunk)
+        if (synchronized(robotCache) { robotCache[key] } != null) return
+        val id = "prep-${++robotSeq}"
+        val f = robotFile(id)
+        prepared = null
+        if (runCatching { t.synthesizeToFile(chunk, Bundle(), f, id) }.getOrDefault(TextToSpeech.ERROR) != TextToSpeech.SUCCESS) return
+        var w = 0L
+        while (prepared != id && w < 10_000) { delay(50); w += 50 }
+        if (prepared == id) withContext(Dispatchers.Default) { runCatching { RobotVoice.readWav(f)?.let { RobotVoice.process(it, s.assistantRobotStrength) } }.getOrNull() }
+            ?.takeIf { it.samples.isNotEmpty() }?.let { synchronized(robotCache) { robotCache[key] = it }; logState("saludo preparado en $w ms") }
+        f.delete()
+    }
+    @Volatile private var prepared: String? = null
 
     /**
      * Una respuesta que llega después (p. ej. el resumen de Wikipedia que se estaba descargando):
@@ -2246,7 +2278,6 @@ object VoiceAssistant {
         java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%d:%02d".format(it.hour, it.minute) }
 
     /** La agenda leída (se relee al reanudar la app, por si se conectó otro móvil). */
-    @Volatile private var contactsCache: List<com.cockpitf30.system.Contact>? = null
 
     /** Humor de ahora: el de Ajustes, ajustado al ritmo del viaje (más de paseo, menos en ciudad). */
     private fun humor() = com.cockpitf30.drive.DriveCoach.humor(settings().assistantHumor)
@@ -3357,6 +3388,7 @@ object VoiceAssistant {
                 override fun onDone(utteranceId: String?) {
                     when {
                         utteranceId?.startsWith(ROBOT_ID) == true -> robotReady[utteranceId] = true
+                        utteranceId?.startsWith("prep-") == true -> prepared = utteranceId
                         // Solo cuenta el aviso del último trozo de la frase en curso: el de una anterior
                         // (cortada por la nueva) o el de un trozo intermedio daba por terminada la frase a medias.
                         utteranceId != null && utteranceId == lastChunkId -> scope.launch { if (utteranceId == lastChunkId) finishSoon("aviso del motor") }
@@ -3701,7 +3733,7 @@ object VoiceAssistant {
         listenAfterReply = listenAfter
         spokenPos = 0
         replyId = REPLY_ID + (++replySeq)
-        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false, readFrom = 0, readTo = 0) }
+        _state.update { it.copy(phase = AssistantPhase.ANSWERING, reply = text, replyAt = System.currentTimeMillis(), engine = null, paused = false, speaking = true, replyUntil = 0, thinking = false, readFrom = 0, readTo = 0, voiced = false) }
         SpeechPulse.speaking(true)
         unmuteJob?.cancel()
         stopSpeaking(newSpeech = true)
@@ -3734,6 +3766,7 @@ object VoiceAssistant {
                 ttsLastError = "no habla: motor de voz ${_tts.value.text}"
                 initTts() // por si ya se ha instalado
             }
+            _state.update { it.copy(voiced = true) }
             unmuteJob = scope.launch { delay(1_200); doneSpeaking("sin voz") }
         }
     }
@@ -4146,7 +4179,8 @@ object VoiceAssistant {
      */
     private fun markSpeechStarted() {
         val now = System.currentTimeMillis()
-        _state.update { it.copy(replyUntil = maxOf(it.replyUntil, now + MIN_SHOWN_MS)) }
+        if (!_state.value.voiced && now - speechStartedAt > 1_500) logState("la voz ha tardado ${now - speechStartedAt} ms en salir")
+        _state.update { it.copy(replyUntil = maxOf(it.replyUntil, now + MIN_SHOWN_MS), voiced = true) }
     }
     private const val MIN_SHOWN_MS = 6_000L
 

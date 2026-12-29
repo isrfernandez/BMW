@@ -62,7 +62,7 @@ object NavDuck {
     /** Últimas indicaciones vistas y qué se hizo con la radio. */
     val log: StateFlow<List<String>> = _log.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + com.cockpitf30.system.CrashLog.guard("volumen con Maps"))
     private var started = false
     private var holding = false
     private var releaseJob: Job? = null

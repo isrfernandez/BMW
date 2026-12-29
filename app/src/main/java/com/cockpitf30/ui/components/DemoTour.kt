@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -372,7 +373,7 @@ object DemoTour {
     /** Quién cambia de pantalla (la raíz de la app). */
     var navigator: ((Screen) -> Unit)? = null
 
-    private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + com.cockpitf30.system.CrashLog.guard("demo")) }
     private var job: Job? = null
     private var saved: Saved? = null
     /** La partida del juego que hubiera a medias: la demo juega la suya y luego la devuelve. */
@@ -639,7 +640,7 @@ fun DemoTourBanner(modifier: Modifier = Modifier) {
                 }
                 Box(
                     Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f))
-                        .clickable { DemoTour.stop() }.padding(horizontal = 20.dp, vertical = 10.dp),
+                        .focusProperties { canFocus = false }.clickable { DemoTour.stop() }.padding(horizontal = 20.dp, vertical = 10.dp),
                 ) { Text("Detener", color = Color.White, fontSize = 18.sp) }
             }
             Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.12f))) {

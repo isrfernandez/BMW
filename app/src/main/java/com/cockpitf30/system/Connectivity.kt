@@ -159,7 +159,7 @@ data class ConnState(
  * - GPS: satélites, precisión y posición, todo legible.
  */
 object Connectivity {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + com.cockpitf30.system.CrashLog.guard("conexiones"))
     private val _state = MutableStateFlow(ConnState())
     val state: StateFlow<ConnState> = _state.asStateFlow()
 
@@ -510,9 +510,14 @@ object Connectivity {
             val connected = hfp != null && hfp >= 3
             val name = (vals["state.bt.remote_name"] as? String)?.takeIf { it.isNotBlank() && connected }
             val addr = (vals["state.bt.remote_addr"] as? String)?.takeIf { it.isNotBlank() && connected }
-            val paired = devices(vals["state.bt.pair_list"]).map { it.copy(connected = connected && (it.addr != null && it.addr.equals(addr, true) || it.name == name)) }
-            val found = devices(vals["state.bt.find_phone"]).filter { f -> paired.none { p -> p.addr != null && p.addr.equals(f.addr, true) } }
+            // Por la dirección: puede haber dos emparejados con el mismo nombre (el móvil y su copia de otra vez).
+            val paired = devices(vals["state.bt.pair_list"]).map { d -> d.copy(connected = connected && if (addr != null && d.addr != null) d.addr.equals(addr, true) else d.name == name) }
+                .sortedByDescending { it.connected }
             val search = vals["state.bt.search_state"]
+            // La radio solo enseña el último que ha encontrado: se van juntando mientras busca.
+            val found = ((if (old.searching) old.found else emptyList()) + devices(vals["state.bt.find_phone"]))
+                .distinctBy { (it.addr ?: it.name).uppercase() }
+                .filter { f -> paired.none { p -> p.addr != null && p.addr.equals(f.addr, true) } }
             return old.copy(
                 source = BtSource.RADIO,
                 powered = power?.let { it == 1 },
@@ -560,9 +565,13 @@ object Connectivity {
         else -> null
     }
 
+    /** Emparejados tal como los da esta radio: «2|9812E0E7E3A6|Xiaomi 15T Pro». */
+    private val PAIRED = Regex("^\\d+\\|([0-9A-Fa-f]{12})\\|(.*)$")
+    private val PLAIN_MAC = Regex("^[0-9A-Fa-f]{12}$")
+
     /**
-     * Lista de aparatos del Bluetooth de la radio. No sabemos su formato (no está documentado):
-     * se aceptan JSON, Bundle, arrays y texto con direcciones MAC.
+     * Lista de aparatos del Bluetooth de la radio: el formato de esta (visto en el coche, [PAIRED]) y, por si otra lo da de
+     * otra manera, JSON, Bundle, arrays y texto con direcciones MAC.
      */
     fun devices(v: Any?): List<BtDev> {
         v ?: return emptyList()
@@ -570,7 +579,11 @@ object Connectivity {
             when (v) {
                 is String -> fromText(v)
                 is Bundle -> fromBundle(v)
-                is Array<*> -> v.flatMap { item -> when (item) { is String -> fromText(item); is Bundle -> fromBundle(item); null -> emptyList(); else -> listOfNotNull(fromObject(item)) } }
+                // El encontrado al buscar: dirección y nombre, uno en cada casilla.
+                is Array<*> -> if (v.size == 2 && v.count { it is String && PLAIN_MAC.matches(it) } == 1) {
+                    val (a, n) = v.map { it.toString() }.partition { PLAIN_MAC.matches(it) }
+                    listOf(BtDev(n.first().ifBlank { a.first() }, a.first()))
+                } else v.flatMap { item -> when (item) { is String -> fromText(item); is Bundle -> fromBundle(item); null -> emptyList(); else -> listOfNotNull(fromObject(item)) } }
                 is Collection<*> -> devices(v.toTypedArray())
                 else -> listOfNotNull(fromObject(v))
             }
@@ -580,6 +593,7 @@ object Connectivity {
     private fun fromText(s: String): List<BtDev> {
         val t = s.trim()
         if (t.isEmpty()) return emptyList()
+        PAIRED.find(t)?.let { m -> return listOf(BtDev(m.groupValues[2].trim().ifEmpty { m.groupValues[1] }, m.groupValues[1])) }
         if (t.startsWith("[") || t.startsWith("{")) runCatching {
             val arr = if (t.startsWith("[")) JSONArray(t) else JSONObject(t).let { o -> o.keys().asSequence().map { o.get(it) }.firstOrNull { it is JSONArray } as? JSONArray ?: JSONArray().put(o) }
             return (0 until arr.length()).mapNotNull { i ->

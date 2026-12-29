@@ -53,6 +53,9 @@ object PhoneKey {
     @SuppressLint("MissingPermission")
     suspend fun connected(ctx: Context): List<SeenPhone> {
         val out = ArrayList<SeenPhone>()
+        // 0) El móvil que la radio dice tener conectado (1.0.139: antes no se miraba y salía «no hay dispositivos»).
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PhoneLink.now(ctx) }.phone
+            ?.let { out += SeenPhone(it.name, it.address, "Bluetooth de la radio") }
         // 1) Bluetooth de Android: manos libres y audio.
         runCatching {
             val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter ?: BluetoothAdapter.getDefaultAdapter()

@@ -26,10 +26,13 @@ object Briefing {
     /** No se repite si la app vuelve a arrancar antes de esto (paradas cortas). */
     const val GAP_MS = 45 * 60_000L
 
+    /** La primera frase del saludo: se prepara mientras se ve la intro para que la voz salga al momento. */
+    fun greeting(hour: Int, name: String?): String =
+        when (hour) { in 6..12 -> "Buenos días"; in 13..20 -> "Buenas tardes"; else -> "Buenas noches" } + (name?.let { ", $it" } ?: "") + "."
+
     fun text(b: BriefingInput): String {
-        val greet = when (b.hour) { in 6..12 -> "Buenos días"; in 13..20 -> "Buenas tardes"; else -> "Buenas noches" }
         // Se presenta: la app y el asistente se llaman Athos.
-        val parts = mutableListOf(greet + (b.name?.let { ", $it" } ?: "") + ". Aquí Athoox.")
+        val parts = mutableListOf(greeting(b.hour, b.name) + " Aquí Athoox.")
         val w = listOfNotNull(b.tempC?.let { "$it grados" }, b.weather?.lowercase()).joinToString(" y ")
         if (w.isNotEmpty()) parts += "Fuera hay $w" + if (b.rainLater) ", y puede llover más tarde." else "."
         b.wind?.let { parts += "$it." }

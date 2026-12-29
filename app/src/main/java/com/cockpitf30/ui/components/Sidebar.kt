@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -196,7 +197,7 @@ fun Sidebar(items: List<SideItem>, modifier: Modifier = Modifier) {
 
     Column(
         modifier
-            .onGloballyPositioned { c -> FocusOrder.sidebarRight = c.positionInRoot().x + c.size.width }
+            .onGloballyPositioned { c -> FocusOrder.sidebarRight = c.positionInRoot().x + c.size.width; FocusOrder.sidebarRoot = c.findRootCoordinates() }
             .width(132.dp)
             .fillMaxHeight()
             .then(

@@ -83,7 +83,7 @@ object MapTiles {
     private val memory = LruCache<Long, ImageBitmap>(96)
     private val pending = ConcurrentHashMap.newKeySet<Long>()
     private val failedAt = ConcurrentHashMap<Long, Long>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.cockpitf30.system.CrashLog.guard("mapas"))
     private val network = Semaphore(4)
     @Volatile private var dir: File? = null
 

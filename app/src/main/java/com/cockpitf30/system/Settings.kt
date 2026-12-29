@@ -533,7 +533,12 @@ class AppSettings(context: Context) {
         get() = prefs.getString("radio_last_played", null)
         set(value) = prefs.edit().putString("radio_last_played", value).apply()
 
-    /** Volver a poner la última emisora al arrancar la app. */
+    /** La radio estaba sonando la última vez que se supo (no la paró el conductor ni otra música). */
+    var radioOn: Boolean
+        get() = prefs.getBoolean("radio_on", false)
+        set(value) = prefs.edit().putBoolean("radio_on", value).apply()
+
+    /** Volver a poner la última emisora al arrancar la app, si sonaba al apagar ([radioOn]). */
     var radioAutoPlay: Boolean
         get() = prefs.getBoolean("radio_auto_play", true)
         set(value) = prefs.edit().putBoolean("radio_auto_play", value).apply()

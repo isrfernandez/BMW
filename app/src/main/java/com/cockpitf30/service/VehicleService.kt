@@ -32,7 +32,7 @@ import kotlinx.coroutines.cancel
 class VehicleService : LifecycleService() {
     private var source: VehicleDataSource? = null
     private var sourceScope: CoroutineScope? = null
-    private val tripScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val tripScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.cockpitf30.system.CrashLog.guard("datos del coche"))
 
     override fun onCreate() {
         super.onCreate()
@@ -96,11 +96,18 @@ class VehicleService : LifecycleService() {
         if (!ok && location != 0) runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, special and location.inv()) }
     }
 
+    private var sourceRetries = 0
+
     private fun restartSource() {
         stopSource()
         val next = createSource(AppSettings(this))
         VehicleRepository.reset(next.name)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // Si la lectura del coche se para por un error, no puede quedarse el cuadro con la última velocidad: se vuelve a arrancar.
+        val log = com.cockpitf30.system.CrashLog.guard("datos del coche")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { c, e ->
+            log.handleException(c, e)
+            if (sourceRetries++ < MAX_SOURCE_RETRIES) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (source === next) restartSource() }, 1_500)
+        })
         next.start(scope)
         source = next
         sourceScope = scope
@@ -134,6 +141,7 @@ class VehicleService : LifecycleService() {
     }
 
     companion object {
+        private const val MAX_SOURCE_RETRIES = 5
         private const val NOTIFICATION_ID = 1
         private const val ACTION_RESTART = "com.cockpitf30.RESTART_SOURCE"
         private const val EXTRA_FROM_UI = "from_ui"
