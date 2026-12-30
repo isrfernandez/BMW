@@ -234,12 +234,37 @@ object VoiceCommands {
         val words = spoken(text)
         val at = words.indexOfLast { it == "despierta" || it == "despiertate" || it == "volver" }
         if (at < 0 || words[at] == "volver" && words.getOrNull(at - 1) != "puedes") return false
-        return isName(words.drop(at + 1))
+        return isName(words.drop(at + 1).filterNot { it == "ya" })
     }
 
-    /** ¿Aparece la palabra clave en lo que ha escrito el reconocedor libre? Para no fiarse solo de la lista cerrada. */
-    fun echoesHush(free: String): Boolean = Regex("\\bsilencio").containsMatchIn(normalize(free))
-    fun echoesAwake(free: String): Boolean = Regex("\\bd[ei]s?p[ie]+r|\\bvolver|\\bvuelve|\\bpuedes").containsMatchIn(normalize(free))
+    /** Con una de estas detrás, la frase sigue por otro lado («despierta a los niños», «puedes volver a casa»). */
+    private val NOT_NAME = setOf("el", "la", "los", "las", "un", "una", "del", "de", "en", "mi", "mis", "me", "te", "se", "que", "cuando",
+        "casa", "ninos", "llamar", "hombre", "favor", "por")
+
+    /**
+     * Lo que ha escrito el reconocedor libre ([free]) detrás de la palabra clave: true si ahí acaba la frase o queda algo corto
+     * que puede ser su nombre («a todos», «atrás», «tours»…); false si sigue con otra cosa; null si la palabra ni aparece.
+     */
+    private fun endsInName(free: String, awake: Boolean): Boolean? {
+        val words = spoken(free)
+        val at = words.indexOfLast { if (awake) Regex("^d[ei]s?p[ie]+r.*|^volver$|^vuelve$").matches(it) else it.startsWith("silencio") }
+        if (at < 0) return null
+        val rest = words.drop(at + 1).let { if (it.firstOrNull() == "ya") it.drop(1) else it }
+        if (rest.sumOf { it.length } > 7 || rest.any { it in NOT_NAME } || "al" in rest.dropLast(1)) return false
+        // «Despierta tu ex» es él; «despierta a tu hijo», no.
+        return rest.zipWithNext().none { (a, b) -> (a == "tu" || a == "su") && b.length >= 4 }
+    }
+
+    /**
+     * La lista cerrada mete en sus frases lo que se les parece («hay que guardar silencio a toda costa»): antes de callarse o de
+     * despertar ([awake]) se compara con lo que escribe el libre. Para despertar basta con estar muy seguro si el libre no se
+     * ha enterado, porque no hay otra forma de que vuelva hablándole. Medido con el modelo de la radio (30-12-2026).
+     */
+    fun meantIt(awake: Boolean, confidence: Double, free: String): Boolean = when (endsInName(free, awake)) {
+        true -> confidence >= 0.5
+        null -> awake && confidence >= 0.85
+        false -> false
+    }
 
     /** Palabras para cortar al asistente mientras habla. */
     /** Cortar y callarse. */

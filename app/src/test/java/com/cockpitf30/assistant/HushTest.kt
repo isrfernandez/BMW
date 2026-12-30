@@ -47,12 +47,22 @@ class HushTest {
         assertTrue(awake.filter { !it.startsWith("hola") }.none { VoiceCommands.afterWakeWord(it) != null })
     }
 
-    @Test fun `el libre tiene que haber oido la palabra clave`() {
-        assertTrue(VoiceCommands.echoesHush("silencio a todos"))
-        assertFalse(VoiceCommands.echoesHush("el servicio a todos"))
-        assertTrue(VoiceCommands.echoesAwake("despierta a todos"))
-        assertTrue(VoiceCommands.echoesAwake("ya puedes volver auto"))
-        assertFalse(VoiceCommands.echoesAwake("la puerta de atrás"))
+    // Lo que escribe el modelo de la radio con frases dichas por tres voces, en limpio y con ruido de coche.
+    @Test fun `callarse pide que la frase acabe en su nombre`() {
+        for (s in listOf("silencio a todos", "silencio", "silencio a tours", "silencio athos", "vale silencio todos", "silencio ya a todos", "silencio ya", "silencio ya a tu ex")) assertTrue(s, VoiceCommands.meantIt(false, 0.7, s))
+        for (s in listOf("hay que guardar silencio a toda costa", "el silencio de los datos es muy elocuente", "héroes del silencio en el estadio", "el servicio a todos", ""))
+            assertFalse(s, VoiceCommands.meantIt(false, 0.95, s))
+        assertFalse(VoiceCommands.meantIt(false, 0.4, "silencio a todos"))
+    }
+
+    @Test fun `despertar tambien, pero muy seguro le basta`() {
+        for (s in listOf("despierta a todos", "despierta atrás", "despierta", "ya puedes volver a todos", "ya puedes volver aquí", "ya puedes volver a", "ya pueden volver al", "despierta a tu ex", "despierta ya a todos")) assertTrue(s, VoiceCommands.meantIt(true, 0.7, s))
+        for (s in listOf("despierta a los niños", "despierta los niños", "despierta a los niños que llegamos", "cuando quieras volver a casa me lo dices", "puedes volver a casa",
+            "despierta tu hermano", "despierta a tu hijo", "despierta tu curiosidad", "puedes volver al cole"))
+            assertFalse(s, VoiceCommands.meantIt(true, 0.95, s))
+        // El libre no se ha enterado de nada: manda lo segura que esté la lista cerrada.
+        assertTrue(VoiceCommands.meantIt(true, 0.9, "es cierto"))
+        assertFalse(VoiceCommands.meantIt(true, 0.7, "es cierto"))
     }
 
     @Test fun `el silencio total no caduca y anula al que tenia hora`() {

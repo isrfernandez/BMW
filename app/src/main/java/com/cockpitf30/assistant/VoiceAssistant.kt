@@ -711,6 +711,14 @@ object VoiceAssistant {
                     // El parcial libre crece sin parar mientras suena la voz: se reinicia de vez en cuando.
                     if (fRaw.length > 120) freeRec.reset()
                     if (gFinal && wakeHit == null) bargeRec.reset()
+                    // «¡Silencio, Athoox!» encima de su voz: la lista cerrada lo oye mejor que el libre, y con la frase ya entera
+                    // no hay que esperar a que diga su nombre después.
+                    if ((VoiceCommands.hushes(fRaw) || gFinal && VoiceCommands.hushes(gRaw) && confidence(gJson) >= HUSH_OVER_CONF) && !saysItNow("silencio")) {
+                        bargeHit = null; checkUntil = 0L; nameUntil = 0L
+                        bargeRec.reset(); freeRec.reset()
+                        withContext(Dispatchers.Main) { safely("silencio total") { panic(app, "«${gRaw.takeLast(30)}» mientras hablaba; libre: «${fRaw.takeLast(30)}»") } }
+                        continue
+                    }
                     val hit = wakeHit ?: wordHit
                     if (hit != bargeHit) { bargeHit = hit; bargeSince = now }
                     val stableMs = if (wakeHit == null && strong != null) STRONG_STABLE_MS else BARGE_STABLE_MS
@@ -786,14 +794,11 @@ object VoiceAssistant {
                             utteranceAt = now
                             if (listenUntil > 0) listenUntil = maxOf(listenUntil, now + END_SILENCE_UNSURE_MS + 1_000)
                         } else if (hushed && VoiceCommands.awakes(clean) || !hushed && VoiceCommands.hushes(clean)) {
-                            // La lista cerrada mete ahí cosas que se parecen: se comprueba con lo que escribe el libre. Para
-                            // despertarlo basta con estar muy seguro (si no lo oye, no hay forma de que vuelva).
                             val conf = confidence(json)
-                            val clear = hushed && conf >= 0.85
-                            // Repasarlo cuesta un momento en la radio: solo si hace falta.
-                            val heard = if (clear || conf < 0.5) "" else reheard(CHECK_LONG_BLOCKS)
-                            val sure = clear || conf >= 0.5 && (if (hushed) VoiceCommands.echoesAwake(heard) else VoiceCommands.echoesHush(heard))
-                            logState("«$clean» (confianza ${"%.2f".format(conf)}; sonaba «${heard.takeLast(40)}») → " + if (sure) (if (hushed) "despierto" else "silencio total") else "no es a mí")
+                            val t0 = System.currentTimeMillis()
+                            val heard = if (conf < 0.5) "" else reheard(CHECK_LONG_BLOCKS)
+                            val sure = VoiceCommands.meantIt(hushed, conf, heard)
+                            logState("«$clean» (confianza ${"%.2f".format(conf)}; repasado en ${System.currentTimeMillis() - t0} ms, sonaba «${heard.takeLast(40)}») → " + if (sure) (if (hushed) "despierto" else "silencio total") else "no es a mí")
                             if (sure) withContext(Dispatchers.Main) { safely("silencio total") { if (hushed) awaken(app, "«$clean»") else panic(app, "«$clean»") } }
                         } else if (wakeAccepted(json, clean, settings().wakeSensitivity)) {
                             // ¿Ha seguido hablando tras «Hola Athoox» sin esperar al pitido? (palabras [unk] detrás del nombre)
@@ -4239,6 +4244,8 @@ object VoiceAssistant {
     }
     /** Cuánto se baja, cuánto rato escucha así y cuánto espera para volver a sospechar. */
     private const val CHECK_VOLUME = 0.15f
+    /** Lo segura que ha de estar la lista cerrada para callarlo del todo mientras habla. */
+    private const val HUSH_OVER_CONF = 0.75
     private const val CHECK_MS = 1_800L
     private const val CHECK_REST_MS = 4_000L
 
