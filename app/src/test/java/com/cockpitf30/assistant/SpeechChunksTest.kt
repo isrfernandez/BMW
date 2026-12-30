@@ -24,6 +24,14 @@ class SpeechChunksTest {
         assertTrue(chunks.all { it.length <= SpeechChunks.MAX })
     }
 
+    // «Mmm…» dura menos que el búfer de la pista: sin relleno no sonaba nunca (1.0.144).
+    @Test fun `lo mas corto que el bufer se rellena`() {
+        assertEquals(7_200, SpeechChunks.padFrames(4_800, 12_000))
+        assertEquals(0, SpeechChunks.padFrames(12_000, 12_000))
+        assertEquals(0, SpeechChunks.padFrames(90_000, 12_000))
+        assertEquals(0, SpeechChunks.padFrames(0, 12_000))
+    }
+
     @Test fun shortText() {
         assertEquals(listOf("Vale."), SpeechChunks.split("Vale."))
         assertEquals(emptyList<String>(), SpeechChunks.split("  "))

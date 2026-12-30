@@ -208,6 +208,8 @@ object VoiceAssistant {
     private const val MAPS_AFTER_MS = 1_200L
     /** Cola del altavoz tras el último audio (latencia de salida de la radio). */
     private const val TAIL_MS = 120L
+    /** Sin avanzar la pista de su voz este tiempo, se da por atascada (con Bluetooth tarda algo en arrancar). */
+    private const val TRACK_STUCK_MS = 3_000L
     /** Reintentos de Google en un mismo turno (fallos al abrirse, o ruido sin palabras). */
     private const val GOOGLE_RETRIES = 2
 
@@ -1586,11 +1588,13 @@ object VoiceAssistant {
                 val started = System.currentTimeMillis()
                 // 1.0.115: si tarda, dice algo corto («Mmm, déjame pensar») y el panel sigue a la vista. 1.0.120: más
                 // tarde (2,6 s) y nunca mientras sigues hablando: antes te pisaba si encadenabas otra frase.
+                var fillerId: String? = null
                 val filler = launch {
                     delay(THINK_FILLER_MS)
                     if (seq == hushSeq && mine == thinkingId && quietListening() && settings().assistantSpeaks) {
                         stopThinkListen()
                         say(Personality.recent.choose(Talk.THINKING) ?: Talk.THINKING.first(), plain = true)
+                        fillerId = replyId
                         _state.update { it.copy(thinking = true) }
                     }
                 }
@@ -1607,12 +1611,15 @@ object VoiceAssistant {
                 // Si está diciendo algo (el «mmm» o un radar), la respuesta espera: antes se tiraba. Y si estás
                 // hablando (añades algo), también: lo tuyo llegará y se contestará todo junto.
                 var w = 0L
-                while (seq == hushSeq && mine == thinkingId && w < ANNOUNCE_WAIT_MS &&
+                // 1.0.144: al «mmm» se le espera poco. Si se atasca (pasó con «Mmm…»), la respuesta le pasa por encima.
+                fun fillerStuck() = _state.value.phase == AssistantPhase.ANSWERING && fillerId == replyId && System.currentTimeMillis() - speechStartedAt > FILLER_MAX_MS
+                while (seq == hushSeq && mine == thinkingId && w < ANNOUNCE_WAIT_MS && !fillerStuck() &&
                     (_state.value.phase == AssistantPhase.ANSWERING || (_state.value.phase == AssistantPhase.LISTENING && !quietListening()))) { delay(80); w += 80 }
                 if (seq != hushSeq || mine != thinkingId) return@launch
                 // Nadie habla: se cierra la escucha de mientras pensaba y contesta.
                 if (_state.value.phase == AssistantPhase.LISTENING) stopThinkListen()
-                if (!idle()) { logState("charla descartada (ocupado: ${_state.value.phase})"); return@launch }
+                if (fillerStuck()) logState("«${_state.value.reply}» no terminaba: contesto igual")
+                else if (!idle()) { logState("charla descartada (ocupado: ${_state.value.phase})"); return@launch }
                 chatInFlight = null
                 if (answer == null && (question != null || command is Command.Unknown || command == Command.Chat("chat.answer"))) { sayNoAnswer(said, command); return@launch }
                 val at = System.currentTimeMillis()
@@ -1708,6 +1715,8 @@ object VoiceAssistant {
         ))
     }
     private const val THINK_FILLER_MS = 2_600L
+    /** Lo más que se espera a que acabe esa frase corta cuando la respuesta ya está. */
+    private const val FILLER_MAX_MS = 6_000L
     /** Frases seguidas: lo que dices mientras piensa la anterior se junta con ella. */
     private const val JOIN_MS = 15_000L
     /** Pausa que deja Google antes de dar la frase por acabada, en plena charla. */
@@ -4123,11 +4132,22 @@ object VoiceAssistant {
         }
     }
 
-    /** Espera a que el AudioTrack haya sonado [frames] muestras (o se pare). */
+    /**
+     * Espera a que el AudioTrack haya sonado [frames] muestras (o se pare). La pista no empieza hasta tener su búfer lleno
+     * (~0,5 s): una frase más corta («Mmm…») no sonaba nunca y se quedaba en pantalla un minuto. Se rellena con silencio.
+     */
     private suspend fun waitPlayed(track: AudioTrack, frames: Long) {
+        val pad = SpeechChunks.padFrames(frames, runCatching { track.bufferSizeInFrames }.getOrDefault(0))
+        if (pad > 0) withContext(Dispatchers.IO) { runCatching { track.write(ShortArray(pad), 0, pad) } }
         var w = 0L
-        while (w < 60_000L && player === track &&
-            runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames }.getOrDefault(false)) {
+        var head = -1L
+        var movedAt = 0L
+        while (w < 60_000L && player === track && runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false)) {
+            val h = runCatching { track.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(frames)
+            if (h >= frames) break
+            if (h != head) { head = h; movedAt = w }
+            // Por si la pista se queda parada por otra cosa: no se espera a un audio que no avanza.
+            if (w - movedAt >= TRACK_STUCK_MS) { logState("la voz no avanza ($h de $frames muestras): la doy por dicha"); break }
             delay(40); w += 40
         }
         // Lo que aún está en el altavoz (la cabeza de lectura va por delante de lo que se oye).
