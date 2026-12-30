@@ -15,7 +15,7 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 - Velocidad y rpm en barras laterales: el marco es una imagen fija y solo se anima el relleno, que cambia de color con la velocidad (cobre → cobre rosado → rojo por encima de 140 km/h).
 - Marcha estimada, combustible, autonomía estable y consejo de cambio de marcha.
 - Panel central deslizable: vídeo de Athoox ↔ coche en 3/4 con marcadores (autonomía, mantenimiento) ↔ mapa.
-- Barrido de agujas e intro en vídeo con sonido al arrancar, seguidos de un resumen hablado.
+- Barrido de agujas e intro en vídeo con sonido al arrancar (se salta tocando la pantalla o con OK o Atrás), seguidos de un resumen hablado.
 - Dos diseños: «Cuadro y tarjetas» o «Pantalla completa». **Mini cockpit** flotante encima de Maps u otras apps.
 
 **Asistente de voz «Athoox»**
@@ -26,6 +26,7 @@ La estética se inspira en los cuadros digitales e iDrive, pero sin marcas, logo
 - Voz local del sistema por defecto; opcionalmente Google Cloud TTS con tope mensual.
 - Aprende de cada conductor («recuerda que…», lo que cuentas charlando, «cuando diga X, pon Y») y se puede ver y borrar en Ajustes › Asistente. Lo de los acompañantes va aparte y se olvida al bajarse. Lo aprendido se envía a Gemini con cada charla.
 - «Cállate» lo silencia 30 minutos; los avisos de seguridad siguen sonando.
+- Botón del pánico: «¡silencio, Athoox!» (o «Silencio» en su burbuja) lo calla del todo, también los radares, que quedan solo en pantalla. No se acaba solo: «despierta, Athoox» o «ya puedes volver, Athoox».
 
 **Conducción y navegación**
 - Datos de viaje (también la cota más alta y más baja: «¿cuál ha sido la cota más alta del viaje?»), resumen al aparcar (con QR para compartir la ubicación), rendimiento (fuerzas G, potencia estimada), ritmo y lectura de la carretera (pendiente, viento).

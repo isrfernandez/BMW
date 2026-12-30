@@ -184,6 +184,9 @@ internal object SharedLoop {
     /** Por dónde va ese vídeo, en ms; null si no está. */
     fun position(@RawRes id: Int): Long? = entries[id]?.player?.currentPosition
 
+    /** Volumen de ese vídeo, 0..1 (la intro, al saltarla, se va apagando). */
+    fun volume(@RawRes id: Int, v: Float) { entries[id]?.player?.volume = v }
+
     /** Vuelve al principio sin tocar si corre o no. */
     fun rewind(@RawRes id: Int) { entries[id]?.player?.seekTo(0) }
 

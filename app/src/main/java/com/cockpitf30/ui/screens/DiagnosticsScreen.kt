@@ -391,7 +391,7 @@ private fun buildReport(
     }
     appendLine("Curvas y pendientes: ${com.cockpitf30.nav.RoadAhead.status()}")
     appendLine("Desactivados: " + com.cockpitf30.nav.AlertCategory.entries.filter { !st.alertOn(it) }.joinToString { it.label }.ifEmpty { "ninguno" } +
-        " · en silencio: ${if (com.cockpitf30.assistant.Silence.active()) "sí" else "no"} · copiloto: ${if (st.copilotEnabled) "cada ${st.copilotMinutes} min" else "apagado"}")
+        " · en silencio: ${if (com.cockpitf30.assistant.Silence.total.value) "total" else if (com.cockpitf30.assistant.Silence.active()) "sí" else "no"} · copiloto: ${if (st.copilotEnabled) "cada ${st.copilotMinutes} min" else "apagado"}")
     com.cockpitf30.nav.AlertLog.recent().forEach { appendLine(it) }
     appendLine()
     appendLine("== Sensores")

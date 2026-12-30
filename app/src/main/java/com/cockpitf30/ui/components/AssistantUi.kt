@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +39,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,7 +89,7 @@ private fun rememberNow(): Long {
 }
 
 /** Texto de estado de la tarjeta del Inicio. */
-fun assistantStatus(s: AssistantState, now: Long): String = if (s.pondering) "Pensando…" else when (s.phase) {
+fun assistantStatus(s: AssistantState, now: Long): String = if (com.cockpitf30.assistant.Silence.total.value && s.phase != AssistantPhase.OFF) "Di «despierta, Athoox»" else if (s.pondering) "Pensando…" else when (s.phase) {
     AssistantPhase.OFF -> "Desactivado · toca para activarlo"
     AssistantPhase.NO_PERMISSION -> "Toca para permitir el micrófono"
     AssistantPhase.DOWNLOADING -> "Descargando la voz (${VoiceModel.SIZE_MB} MB)… ${((s.progress ?: 0f) * 100).toInt()} %"
@@ -172,12 +176,13 @@ fun AssistantCardBody() {
     val s by VoiceAssistant.state.collectAsStateWithLifecycle()
     val now = rememberNow()
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Text("ASISTENTE DE VOZ", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
+        val total by com.cockpitf30.assistant.Silence.total.collectAsStateWithLifecycle()
+        Text(if (total) "EN SILENCIO" else "ASISTENTE DE VOZ", style = MaterialTheme.typography.labelMedium, color = if (total) Cockpit.Copper else Cockpit.TextDim)
         Box(Modifier.weight(1f))
         Text("Athoox", style = MaterialTheme.typography.headlineSmall)
         // En silencio («desconecta»): se ve hasta cuándo, salvo mientras escucha o habla.
         val silentUntil by com.cockpitf30.assistant.Silence.until.collectAsStateWithLifecycle()
-        val silent = !s.active && silentUntil > now
+        val silent = !total && !s.active && silentUntil > now
         Text(
             if (silent) "En silencio hasta las " + java.time.Instant.ofEpochMilli(silentUntil).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
                 .let { "%d:%02d".format(it.hour, it.minute) } + " · solo avisos" else assistantStatus(s, now),
@@ -224,6 +229,27 @@ fun BoxScope.AssistantOverlay() {
                     if (s.pondering) Text("Pensando…", style = MaterialTheme.typography.headlineSmall) else SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
                 }
             }
+            if (!VoiceAssistant.demoHold) HushButton()
         }
     }
+}
+
+/**
+ * Botón del pánico: «Silencio» lo calla del todo, igual que decir «¡silencio, Athoox!»; ya callado, «Despertar». Solo con el
+ * dedo: si cogiera el foco del iDrive, se metería en medio cada vez que habla.
+ */
+@Composable
+private fun HushButton() {
+    val ctx = LocalContext.current
+    val total by com.cockpitf30.assistant.Silence.total.collectAsStateWithLifecycle()
+    val tint = if (total) Cockpit.BlueLight else Cockpit.Copper
+    Box(
+        Modifier.height(56.dp).glassPanel(28.dp, tint, smoke = 0.5f)
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (com.cockpitf30.assistant.Silence.total.value) VoiceAssistant.awaken(ctx, "botón") else VoiceAssistant.panic(ctx, "botón")
+                }
+            }.padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(if (total) "Despertar" else "Silencio", style = MaterialTheme.typography.titleMedium, color = tint) }
 }

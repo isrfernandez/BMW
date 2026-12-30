@@ -2,6 +2,7 @@ package com.cockpitf30.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -102,6 +103,12 @@ object Startup {
     val replay = kotlinx.coroutines.flow.MutableStateFlow(0)
     /** Se está viendo otra vez la presentación: el cuadro le cede el vídeo. */
     val replaying = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Hay una presentación en pantalla que se puede saltar (con la imagen ya corriendo, no en el negro de antes ni en el de después). */
+    val skippable = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Saltar la presentación (tocar la pantalla, OK o Atrás del iDrive). false si no hay ninguna que saltar. */
+    fun skip(): Boolean = skippable.compareAndSet(true, false)
 }
 
 /**
@@ -131,7 +138,7 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
     // 1.0.84: en el estilo iDrive Lux la presentación es el vídeo del rótulo ATHOOX de Israel.
     val lux = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE }
-    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro (18 s) trae su propia música,
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro (16,6 s) trae su propia música,
     // así que no suena el logo; se ve entera una sola vez y la app carga detrás mientras tanto.
     val advanced = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED }
     val enabled = remember { com.cockpitf30.system.AppSettings(ctx).startSound }
@@ -182,30 +189,51 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         // Arranca el vídeo y se retira el velo a la vez que el sonido (su subida acompaña el fundido).
         playing = true
         withFrameNanos { }
-        veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
-        var rolled = 0L // lo que lleva de intro desde el fundido
-        if (advanced && cold) {
-            // ¿Corre la imagen, o solo la música? Si no ha salido casi ningún fotograma, vuelve a empezar (una vez).
-            delay(PICTURE_CHECK_MS)
-            val seen = SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)
-            if (seen != null && seen.first < PICTURE_MIN_FRAMES) {
-                com.cockpitf30.assistant.VoiceAssistant.note("intro: la imagen no corría (${seen.first} fotogramas, ${seen.second} perdidos): empieza otra vez")
-                veil.snapTo(1f)
-                playing = false
-                SharedLoop.rewind(com.cockpitf30.R.raw.athoox_intro_adv)
-                delay(PICTURE_REST_MS)
-                playing = true
-                veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
-            } else rolled = PICTURE_CHECK_MS
+        val from = System.currentTimeMillis()
+        var late = 0L
+        Startup.skippable.value = true
+        val show = launch {
+            veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            var rolled = 0L // lo que lleva de intro desde el fundido
+            if (advanced && cold) {
+                // ¿Corre la imagen, o solo la música? Si no ha salido casi ningún fotograma, vuelve a empezar (una vez).
+                delay(PICTURE_CHECK_MS)
+                val seen = SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)
+                if (seen != null && seen.first < PICTURE_MIN_FRAMES) {
+                    com.cockpitf30.assistant.VoiceAssistant.note("intro: la imagen no corría (${seen.first} fotogramas, ${seen.second} perdidos): empieza otra vez")
+                    veil.snapTo(1f)
+                    playing = false
+                    SharedLoop.rewind(com.cockpitf30.R.raw.athoox_intro_adv)
+                    delay(PICTURE_REST_MS)
+                    playing = true
+                    veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+                } else rolled = PICTURE_CHECK_MS
+            }
+            // iDrive Lux: el vídeo con el rótulo dura lo que el sonido del logo (5,65 s, se apaga hacia
+            // 5,5 s): el negro final llega con el último eco.
+            delay(when { advanced -> ADV_HOLD_MS - rolled; lux -> LUX_HOLD_MS; else -> HOLD_MS })
+            // Lo que manda es el vídeo, no el reloj: si va retrasado, se le deja terminar (1.0.141).
+            late = if (advanced) IntroEnd.await(ADV_INTRO_MS - LUX_FADE_OUT_MS, { SharedLoop.position(com.cockpitf30.R.raw.athoox_intro_adv) }) { delay(it) } else 0L
         }
-        // iDrive Lux: el vídeo con el rótulo dura lo que el sonido del logo (5,65 s, se apaga hacia
-        // 5,5 s): el negro final llega con el último eco.
-        delay(when { advanced -> ADV_HOLD_MS - rolled; lux -> LUX_HOLD_MS; else -> HOLD_MS })
-        // Lo que manda es el vídeo, no el reloj: si va retrasado, se le deja terminar (1.0.141).
-        val late = if (advanced) IntroEnd.await(ADV_INTRO_MS - LUX_FADE_OUT_MS, { SharedLoop.position(com.cockpitf30.R.raw.athoox_intro_adv) }) { delay(it) } else 0L
+        // 1.0.142: se puede saltar. Quien la salta apaga [Startup.skippable] antes de tiempo.
+        val watch = launch { Startup.skippable.first { !it }; show.cancel() }
+        show.join()
+        watch.cancel()
+        val skipped = !Startup.skip()
+        if (skipped) {
+            com.cockpitf30.assistant.VoiceAssistant.note("intro: saltada a los ${"%.1f".format((System.currentTimeMillis() - from) / 1000f)} s")
+            // La música se va con la imagen, sin cortarse de golpe.
+            val dark = veil.value
+            veil.animateTo(1f, androidx.compose.animation.core.tween(SKIP_FADE_MS, easing = androidx.compose.animation.core.LinearEasing)) {
+                val left = if (dark >= 1f) 0f else ((1f - value) / (1f - dark)).coerceIn(0f, 1f)
+                if (advanced) SharedLoop.volume(com.cockpitf30.R.raw.athoox_intro_adv, if (enabled) left else 0f)
+                runCatching { sound?.setVolume(left, left) }
+            }
+            runCatching { sound?.pause() }
+        }
         // Si la app aún no ha terminado de cargar, el vídeo sigue en bucle (como mucho hasta maxMs).
         while (!Startup.ready.value && System.currentTimeMillis() - started < maxMs) delay(50)
-        if (advanced && !replay) SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)?.let { (shownFrames, lost) ->
+        if (advanced && !replay && !skipped) SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)?.let { (shownFrames, lost) ->
             com.cockpitf30.assistant.VoiceAssistant.note("intro: $shownFrames fotogramas a la vista, $lost perdidos" + if (late >= 200) "; el vídeo iba $late ms tarde" else "")
         }
         veil.animateTo(1f, androidx.compose.animation.core.tween(if (lux || advanced) LUX_FADE_OUT_MS else FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
@@ -224,7 +252,8 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         runCatching { sound?.release() }
     }
     if (gone == 1) return
-    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Startup.skippable.value = false } }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onPress = { Startup.skip() }) }) {
         if (!handedOver) {
             LoopVideo(
                 when { lux -> com.cockpitf30.R.raw.athoox_intro_lux; advanced -> com.cockpitf30.R.raw.athoox_intro_adv; else -> com.cockpitf30.R.raw.athos_intro },
@@ -234,6 +263,12 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
                 once = advanced, volume = if (advanced && enabled) 1f else 0f,
                 modifier = Modifier.fillMaxSize(),
                 onFirstFrame = { firstFrame.complete(Unit) },
+            )
+            // Sin foco en ninguna parte (recién encendida la radio o tras tocar la pantalla), Android se queda la primera
+            // pulsación del mando solo para colocarlo, y el OK no saltaba la intro: esta vista invisible lo tiene mientras tanto.
+            androidx.compose.ui.viewinterop.AndroidView(
+                { c -> android.view.View(c).apply { isFocusable = true; isFocusableInTouchMode = true; post { if (isInTouchMode) requestFocus() } } },
+                Modifier.size(1.dp),
             )
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = veil.value }.background(Color.Black))
@@ -279,9 +314,11 @@ private const val LUX_HOLD_MS = 4_100L
 private const val LUX_FADE_OUT_MS = 600
 // res/raw/athoox_intro_adv.mp4 (1.0.132): la luz descubre el emblema en 3D (azul cepillado, cobre), el núcleo
 // despierta, una onda deforma el espacio sobre un grave que crece y la energía recorre la A y se va por el horizonte. Se genera con tools/intro (make.py y sound.py). 1920×720 a
-// 30 fps (H.264 Main sin B, una imagen clave por segundo) con su música en AAC; 18 s (12,6 hasta
-// la 1.0.140), la música se aleja y se apaga con la imagen. Fundido de entrada + espera + fundido de salida = lo que dura.
-private const val ADV_INTRO_MS = 18_000L
+// 30 fps (H.264 Main sin B, una imagen clave por segundo) con su música en AAC; 16,6 s (12,6 hasta
+// la 1.0.140, 18 en la 1.0.141), la música se aleja y se apaga con la imagen. Fundido de entrada + espera + fundido de salida = lo que dura.
+private const val ADV_INTRO_MS = 16_600L
+/** Al saltarla, lo que tardan en irse la imagen y la música. */
+private const val SKIP_FADE_MS = 350
 private const val ADV_HOLD_MS = ADV_INTRO_MS - FADE_IN_MS - LUX_FADE_OUT_MS
 /** Cuándo empieza a cargarse el modelo de voz durante la intro Avanzado (ya arrancada y fluida). */
 private const val ADV_PRELOAD_DELAY_MS = 2_500L

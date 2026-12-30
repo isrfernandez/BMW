@@ -10,7 +10,7 @@ import numpy as np, moderngl
 from PIL import Image, ImageDraw, ImageFilter
 FF, OUT = sys.argv[1:3]; HERE = os.path.dirname(os.path.abspath(__file__))
 W, H, FPS, DUR, NS = 1920, 720, 30, 14.5, 48
-T0, C1 = -3.5, -.05   # El reloj es el de la primera versión, de 12,6 s: lo añadido al principio (1.0.141) va antes de cero; de 4,45 a 10,35 s es la misma.
+T0, C1 = -2.1, -.05   # El reloj es el de la primera versión, de 12,6 s: lo añadido al principio va antes de cero (3,5 s en la 1.0.141; 2,1 desde la 1.0.142); de 4,45 a 10,35 s es la misma.
 LOOP = "--loop" in sys.argv; T = 10.
 if LOOP: DUR, NS = T, 32
 def ss(a, b, x): u = np.clip((x - a) / (b - a), 0, 1); return float(u * u * (3 - 2 * u))
@@ -95,7 +95,7 @@ def put(p, **k):
 
 # ---- Guion ----
 CUTS = [(T0, C1), (C1, 4.45), (4.45, 99)]
-def slow(t): return (t - T0) * 2.55 / (C1 - T0)   # el primer plano, el mismo recorrido con más calma
+def slow(t): return 2.55 - (C1 - t)   # el primer plano, a su velocidad de siempre, pero ya empezado: medio segundo menos de negro
 BEATS = ((4.85, .55), (5.45, .75), (5.95, .95)); HIT = 6.50; END = 9.30
 def shot(t): return next((i for i, (a, b) in enumerate(CUTS) if a <= t < b), -1)
 def breath(t): ph = (t - END) / 2.4; return (.5 + .5 * np.cos(2 * np.pi * ph + .35 * np.sin(2 * np.pi * ph))) * ss(7.4, 9.0, t)
@@ -126,7 +126,7 @@ def lights(t):
     """(centro, semieje largo, semieje corto, color). Cada foco es una tira de luz de estudio que se desliza."""
     L = []; k = shot(t); e, tg, _, _ = camera(t); WH, CU, RB, BL = np.array([1., .95, .9]), np.array([1., .50, .24]), np.array([1., .03, .07]), np.array([.10, .38, 1.])
     if k == 0:
-        t = slow(t); u = ss(.25, 2.5, t); i = ss(.25, .8, t) * (1 - ss(2.25, 2.55, t))
+        t = slow(t); u = ss(.25, 2.5, t); i = ss(.5, 1.0, t) * (1 - ss(2.25, 2.55, t))
         L += [aim(0, -1, e, (-7 + 13 * u, 1.5 - 3 * u), (3.2, 1.5), WH * 2.6 * i), aim(0, -1, e, (4 - 6 * u, 6.5), (9, 1.6), BL * .9 * i), aim(0, -1, e, (0, -7.), (9, .5), RB * 1.6 * i), aim(1, -1, e, (6 - 11 * u, 0), (3.0, 1.0), WH * 1.15 * i), aim(3, -1, e, (-9 + 16 * u, 0), (3., 1.), CU * 1.5 * i)]
     elif k == 1:
         s = t - C1; u = ss(-.05, 1.85, s); i = ss(.03, .45, s) * (1 - ss(4.1, 4.45, t)); u2 = ss(1.5, 4.5, s); b = 1 - .55 * ss(1.4, 2.6, s)

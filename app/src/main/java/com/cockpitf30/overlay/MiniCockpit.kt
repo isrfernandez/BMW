@@ -23,6 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -328,7 +329,9 @@ internal fun MiniCockpitBar(
                 else Stat("--", "", "SIN RADARES")
                 NearestFuel()
             }
-            MicOrb(voice) { VoiceAssistant.tap(ctx) }
+            MicOrb(voice, onHold = {
+                if (com.cockpitf30.assistant.Silence.total.value) VoiceAssistant.awaken(ctx, "botón") else VoiceAssistant.panic(ctx, "botón")
+            }) { VoiceAssistant.tap(ctx) }
             if (!compact) AppButton { MainActivity.show(ctx) }
         }
         // Aviso turístico: la barra se despliega con la foto y el resumen del sitio.
@@ -510,12 +513,14 @@ private fun RadarChip(distance: String, limit: Int?) {
     }
 }
 
-/** Orbe del asistente: tenue esperando «Hola Athos», late al escuchar, cobre al responder. */
+/** Orbe del asistente: tenue esperando «Hola Athos», late al escuchar, cobre al responder. Mantenerlo pulsado: botón del pánico. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MicOrb(s: AssistantState, onTap: () -> Unit) {
+private fun MicOrb(s: AssistantState, onHold: () -> Unit, onTap: () -> Unit) {
     val listening = s.phase == AssistantPhase.LISTENING
     val answering = s.phase == AssistantPhase.ANSWERING
-    val off = s.phase == AssistantPhase.PAUSED || s.phase == AssistantPhase.OFF || s.phase == AssistantPhase.NO_PERMISSION
+    val total by com.cockpitf30.assistant.Silence.total.collectAsState()
+    val off = total || s.phase == AssistantPhase.PAUSED || s.phase == AssistantPhase.OFF || s.phase == AssistantPhase.NO_PERMISSION
     val pulse by rememberInfiniteTransition(label = "orb").animateFloat(
         0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "orbPulse",
     )
@@ -527,7 +532,7 @@ private fun MicOrb(s: AssistantState, onTap: () -> Unit) {
     }
     val level = s.level
     Box(
-        Modifier.size(62.dp).clickable(remember { MutableInteractionSource() }, null, onClick = onTap),
+        Modifier.size(62.dp).combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = onHold, onClick = onTap),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(62.dp)) {

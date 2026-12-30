@@ -2,7 +2,7 @@
 import sys
 import numpy as np, scipy.io.wavfile as wf
 from scipy.signal import butter, sosfilt, fftconvolve
-SR = 48000; T0, DUR = -3.5, 14.5; N0 = int(12.6 * SR); PRE = int(-T0 * SR); N = int((DUR - T0) * SR); t = (np.arange(N) - PRE) / SR; rng = np.random.default_rng(8); rn2 = np.random.default_rng(21)
+SR = 48000; T0, DUR = -3.5, 14.5; INI = -2.1; N0 = int(12.6 * SR); PRE = int(-T0 * SR); N = int((DUR - T0) * SR); t = (np.arange(N) - PRE) / SR; rng = np.random.default_rng(8); rn2 = np.random.default_rng(21)
 def largo(a, b): b[PRE:PRE + N0] = a; return b   # el ruido de la intro original en su sitio y ruido nuevo solo en lo añadido
 BEATS = ((4.85, .55), (5.45, .75), (5.95, .95)); HIT, END = 6.50, 9.30
 S = lambda a, b, x=t: (lambda u: u * u * (3 - 2 * u))(np.clip((x - a) / (b - a), 0, 1))
@@ -17,16 +17,16 @@ def saw(f, cut, q=9):   # sierra de banda limitada con corte móvil
 noise = largo(rng.standard_normal((N0, 2)), rn2.standard_normal((N, 2))); low, mid, air = (rms(fil(noise, b, "band")) for b in ([70, 300], [500, 2400], [3500, 11000]))
 dry, wet = np.zeros((N, 2)), np.zeros((N, 2))
 # Sala en silencio: un grave que apenas se nota y crece hasta el corte previo a la revelación.
-g = S(T0, T0 + 1.9) * (.35 + .65 * S(3, 6.2)) * (1 - S(6.4, 7.4)); d1 = saw(36.7, 90 + 260 * S(3.8, 6.3)) + saw(36.95, 90 + 260 * S(3.8, 6.3)); dry += pan(d1 * g * .085, 0) + low * (g * .010)[:, None]
+g = S(INI, INI + 1.4) * (.35 + .65 * S(3, 6.2)) * (1 - S(6.4, 7.4)); d1 = saw(36.7, 90 + 260 * S(3.8, 6.3)) + saw(36.95, 90 + 260 * S(3.8, 6.3)); dry += pan(d1 * g * .085, 0) + low * (g * .010)[:, None]
 # El foco recorre cada pieza: roce de metal y aire que cruza de lado, con un hilo tonal que sube.
-for a, b, p0, p1, f0, f1 in ((-3.1, -.18, -.9, .5, 392, 587), (0., 2.05, .9, -.3, 440, 659), (1.75, 4.35, -.4, .5, 493.9, 740)):
+for a, b, p0, p1, f0, f1 in ((INI + .1, -.18, -.9, .5, 392, 587), (0., 2.05, .9, -.3, 440, 659), (1.75, 4.35, -.4, .5, 493.9, 740)):
     u = np.clip((t - a) / (b - a), 0, 1); e = np.sin(np.pi * u) ** 1.4; p = p0 + (p1 - p0) * u; f = f0 * (f1 / f0) ** S(0, 1, u)
     x = np.sin(ph(f)) * .5 + np.sin(ph(f * 1.5)) * .22 + np.sin(ph(f * 2.004)) * .16; wet += pan(x * e * .035, p) + (pan(air[:, 0], p) * .014 + pan(mid[:, 0], p) * .012) * e[:, None]
 # Precisión electrónica: relés cortos, muy bajos, en semicorcheas sueltas.
 for k, c in enumerate(np.arange(.6, 6.2, .15)):
     if rng.random() < .55: d = np.maximum(t - c, 0); f = rng.choice([1760, 2349, 3520, 4699]); wet += pan(np.sin(2 * np.pi * f * d + 2.5 * np.sin(2 * np.pi * f * 1.41 * d) * np.exp(-d * 200)) * np.exp(-d * 150) * (d > 0) * .030 * (.4 + .6 * S(1, 6, c)), rng.uniform(-1, 1))
 for c in np.arange(-2.9, .55, .15):
-    if rn2.random() < .5: d = np.maximum(t - c, 0); f = rn2.choice([1760, 2349, 3520, 4699]); wet += pan(np.sin(2 * np.pi * f * d + 2.5 * np.sin(2 * np.pi * f * 1.41 * d) * np.exp(-d * 200)) * np.exp(-d * 150) * (t > c) * .012, rn2.uniform(-1, 1))
+    if rn2.random() < .5: d = np.maximum(t - c, 0); f = rn2.choice([1760, 2349, 3520, 4699]); wet += (c > INI + .3) * pan(np.sin(2 * np.pi * f * d + 2.5 * np.sin(2 * np.pi * f * 1.41 * d) * np.exp(-d * 200)) * np.exp(-d * 150) * (t > c) * .012, rn2.uniform(-1, 1))
 # El ADN: cuatro notas de cristal muy bajas, cuando la luz enciende cada tramo de la hélice.
 for c, f, p in ((1.95, 880, -.3), (2.55, 1174.7, .1), (3.10, 1318.5, .35), (3.65, 1760, .0)):
     d = np.maximum(t - c, 0); wet += pan((np.sin(2 * np.pi * f * d) + .25 * np.sin(2 * np.pi * f * 2.76 * d) * np.exp(-d * 9)) * np.exp(-d * 3.4) * (1 - np.exp(-d * 300)) * (t > c) * .013, p)
@@ -107,6 +107,6 @@ x += pan((np.sin(ph(f)) + .20 * np.sin(ph(2 * f)) + .07 * np.sin(ph(3 * f))) * e
 d = np.maximum(t - 11.75, 0); far = (np.sin(ph(36.7 + 6 * np.exp(-d * 1.6))) + .5 * np.sin(ph(55.)) * .8 + .22 * np.sin(ph(73.4))) * S(11.6, 12.7) * (1 - S(12.9, 14.45)); tr = fil(low, 160, "low") * (S(11.6, 12.6) * (1 - S(12.8, 14.4)))[:, None]
 irl = rn2.standard_normal((int(2.4 * SR), 2)) * np.exp(-np.arange(int(2.4 * SR)) / SR * 1.9)[:, None]; irl = fil(irl, 170, "low"); irl /= np.sqrt((irl ** 2).sum(0)); eco = np.stack([fftconvolve(pan(far, 0)[:, c] + tr[:, c] * .25, irl[:, c])[:N] for c in (0, 1)], 1); eco /= np.abs(eco).max()
 x += (pan(far, 0) * .07 + tr * .022 + eco * .17) * (1 - S(13.2, 14.48))[:, None]
-x *= (S(T0, T0 + .15) * (1 - S(13.3, 14.48)))[:, None]
+x *= (S(INI, INI + .15) * (1 - S(13.3, 14.48)))[:, None]; x = x[int(round((INI - T0) * SR)):]; t = t[-len(x):]   # se compone desde -3,5 s y se entrega desde INI: así lo demás no cambia
 pk = np.abs(x).max(1); assert pk.max() < .95, (pk.max(), t[pk.argmax()])
 wf.write(sys.argv[1], SR, (x * 32767).astype(np.int16))

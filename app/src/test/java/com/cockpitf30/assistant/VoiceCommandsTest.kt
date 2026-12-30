@@ -34,7 +34,11 @@ class VoiceCommandsTest {
     @Test
     fun wakeGrammarPhrasesAreAccepted() {
         Regex("\"([^\"]+)\"").findAll(VoiceCommands.WAKE_GRAMMAR).map { it.groupValues[1] }.filter { it != "[unk]" }.forEach {
-            assertEquals(it, "", VoiceCommands.afterWakeWord(it))
+            // Desde la 1.0.142 van en la misma lista las del botón del pánico («silencio, Athoox»), que no son para llamarlo.
+            if (it.startsWith("silencio")) {
+                assertNull(it, VoiceCommands.afterWakeWord(it))
+                assertEquals(it, it != "silencio", VoiceCommands.hushes(it))
+            } else assertEquals(it, "", VoiceCommands.afterWakeWord(it))
         }
     }
 
