@@ -181,6 +181,9 @@ internal object SharedLoop {
     /** Fotogramas (pintados, perdidos) desde que se preparó ese vídeo; null si no está. */
     fun frames(@RawRes id: Int): Pair<Int, Int>? = entries[id]?.player?.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount to it.droppedBufferCount }
 
+    /** Por dónde va ese vídeo, en ms; null si no está. */
+    fun position(@RawRes id: Int): Long? = entries[id]?.player?.currentPosition
+
     /** Vuelve al principio sin tocar si corre o no. */
     fun rewind(@RawRes id: Int) { entries[id]?.player?.seekTo(0) }
 

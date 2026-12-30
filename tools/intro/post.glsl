@@ -1,5 +1,5 @@
 #version 330
-in vec2 q; out vec4 o; uniform sampler2D acc, b0, b1, b2, b3, word; uniform float n, t, off, sweep, glow, flash, wt, sheen;
+in vec2 q; out vec4 o; uniform sampler2D acc, b0, b1, b2, b3, word; uniform vec2 hz; uniform float n, t, off, sweep, glow, flash, wt, sheen;
 float hs(vec2 p){ p=fract(p*vec2(.1031,.1137)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*7.13); }
 float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
 vec3 aces(vec3 x){ return clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.); }
@@ -47,6 +47,8 @@ void main(){
   vec2 bu=vec2(s.x/1920.,1.-s.y/720.); c+=(texture(b0,bu).rgb*.30+texture(b1,bu).rgb*.28+texture(b2,bu).rgb*.24+texture(b3,bu).rgb*.20)/n;
   c*=1.+flash; c*=1.-.32*pow(length(q*vec2(.62,.78)),2.6);
   vec2 k=(px-CORE)/360.; float f=1.-smoothstep(0.,1.,off*1.75-.75*exp(-dot(k,k)*1.6)); c*=f*f;
+  // Lo último que se ve: la energía se aleja por la línea del suelo.
+  if(hz.y>.001){ float d=hz.x-abs(px.x-960.), y=px.y-480.; c+=hz.y*(vec3(.10,.42,1.)*(d>0.?exp(-d/120.):exp(-d*d/40.))*(exp(-abs(y)*.95)*.75+exp(-y*y/160.)*.035)+vec3(.55,.80,1.)*exp(-(d*d+y*y*3.)/14.)*.9); }
   c=aces(c*1.05); c=pow(c,vec3(1./2.2)); c=max(c-.012,0.)/.988;
   c+=(hs(px+fract(t)*97.)+hs(px.yx+fract(t*1.7)*53.)-1.)*.0075*smoothstep(0.,.05,max(c.r,max(c.g,c.b)));
   o=vec4(c,1.);

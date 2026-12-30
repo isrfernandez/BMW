@@ -111,7 +111,7 @@ object PhoneLink {
         val ctx = context.applicationContext
         scope.launch {
             // Al encender hay cosas más urgentes que la agenda.
-            withTimeoutOrNull(30_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } }
+            withTimeoutOrNull(40_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } }
             val phone = MutableStateFlow(parse(RadioCarData.values.value).phone)
             launch { RadioCarData.values.collect { phone.value = parse(it).phone } }
             combine(phone, refresh) { p, r -> p to r }.distinctUntilChanged().collectLatest { (p, r) ->

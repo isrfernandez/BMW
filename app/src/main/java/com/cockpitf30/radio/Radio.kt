@@ -142,7 +142,7 @@ object Radio {
         val s = settings()
         if (!s.radioAutoPlay || !s.radioOn || _state.value.playing) return
         val last = RadioLogic.autoPlaySource(s.radioLastPlayed, s.radioSource, _state.value.station != null) ?: return
-        kotlinx.coroutines.withTimeoutOrNull(60_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } } // 1.0.101: la intro Avanzado dura 12,6 s y lleva música
+        kotlinx.coroutines.withTimeoutOrNull(60_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } } // 1.0.101: la intro Avanzado dura 18 s y lleva música
         // Después del barrido de agujas y del saludo: arrancar la emisora a la vez daba tirones y retrasaba la voz.
         delay(3_500)
         kotlinx.coroutines.withTimeoutOrNull(45_000) {

@@ -1,6 +1,7 @@
-"""Intro «Avanzado» de Athoox: el emblema modelado en 3D y descubierto por la luz. 1920x720, 30 fps, 12,6 s.
+"""Intro «Avanzado» de Athoox: el emblema modelado en 3D y descubierto por la luz. 1920x720, 30 fps, 18 s.
 
 Uso: python make.py <ffmpeg> <salida.mp4> [--still t1,t2,... hoja.png]
+     python make.py <ffmpeg> <salida.mp4> --part 0,270     solo esos fotogramas, para hacerlo por partes en paralelo
      python make.py <ffmpeg> <salida.mkv> --loop   el emblema en bucle del cuadro (10 s, 30 fps, 960x432 sin pérdidas)
 Necesita numpy, pillow y moderngl.
 """
@@ -8,7 +9,8 @@ import subprocess, sys, os
 import numpy as np, moderngl
 from PIL import Image, ImageDraw, ImageFilter
 FF, OUT = sys.argv[1:3]; HERE = os.path.dirname(os.path.abspath(__file__))
-W, H, FPS, DUR, NS = 1920, 720, 30, 12.6, 48
+W, H, FPS, DUR, NS = 1920, 720, 30, 14.5, 48
+T0, C1 = -3.5, -.05   # El reloj es el de la primera versión, de 12,6 s: lo añadido al principio (1.0.141) va antes de cero; de 4,45 a 10,35 s es la misma.
 LOOP = "--loop" in sys.argv; T = 10.
 if LOOP: DUR, NS = T, 32
 def ss(a, b, x): u = np.clip((x - a) / (b - a), 0, 1); return float(u * u * (3 - 2 * u))
@@ -92,7 +94,8 @@ def put(p, **k):
         if a in p: p[a].value = tuple(b) if isinstance(b, (np.ndarray, list)) else b
 
 # ---- Guion ----
-CUTS = [(0, 2.55), (2.55, 4.45), (4.45, 99)]
+CUTS = [(T0, C1), (C1, 4.45), (4.45, 99)]
+def slow(t): return (t - T0) * 2.55 / (C1 - T0)   # el primer plano, el mismo recorrido con más calma
 BEATS = ((4.85, .55), (5.45, .75), (5.95, .95)); HIT = 6.50; END = 9.30
 def shot(t): return next((i for i, (a, b) in enumerate(CUTS) if a <= t < b), -1)
 def breath(t): ph = (t - END) / 2.4; return (.5 + .5 * np.cos(2 * np.pi * ph + .35 * np.sin(2 * np.pi * ph))) * ss(7.4, 9.0, t)
@@ -102,14 +105,17 @@ def core(t):
 def camera(t):
     k = shot(t)
     if k == 0:
-        u = t / 2.6; tg = np.array([-4.3 + 2.7 * u, 3.3 + 3.3 * u, .7]); e = tg + [-3.4 + .9 * u, -.9, 6.2]; return e, tg, 2.5, .13
+        u = slow(t) / 2.6; tg = np.array([-4.3 + 2.7 * u, 3.3 + 3.3 * u, .7]); e = tg + [-3.4 + .9 * u, -.9, 6.2]; return e, tg, 2.5, .13
     if k == 1:
-        u = (t - 2.55) / 1.9; tg = np.array([3.55 - .75 * u, 1.05 + 1.0 * u, .85]); e = tg + [2.7 - 1.2 * u, 1.3 - .5 * u, 6.0]; return e, tg, 2.2, .13
+        # Empieza como siempre y, sin cortar, se acerca al cristal de la pata y sube por la hélice.
+        s = t - C1; u = s / 1.9; w = sm5((s - .7) / 3.6); g = np.array([3.55 - .75 * u, 1.05 + 1.0 * u, .85]); o = np.array([2.7 - 1.2 * u, 1.3 - .5 * u, 6.0]); v = s / 4.5
+        g = g * (1 - w) + np.array([3.55 - 1.15 * v, 2.35 + 1.25 * v, .8]) * w; o = o * (1 - w) + np.array([1.5 - .9 * v, .55 - .5 * v, 3.75]) * w; return g + o, g, 2.2, .13 - .085 * w
     # Del núcleo al emblema entero en un solo movimiento: la cámara retrocede sin cortes mientras el núcleo estalla de luz.
     u = min((t - 4.45) / 1.95, 1.6); tg = np.array([0, 3.95, .4]); o = np.array([1.6 - 1.2 * u, -.5 + .3 * u, 11.2 - 1.1 * u])
-    w = pull(t); d2 = 34.4 + 1.6 * np.exp(-max(t - 7, 0) * .7) - .12 * breath(t); y = d2 / 3 / 4.62
+    w = pull(t); d2 = 34.4 + 1.6 * np.exp(-max(t - 7, 0) * .7) - .12 * breath(t) + 2.6 * ss(12.0, 14.6, t); y = d2 / 3 / 4.62
     d1 = np.linalg.norm(o); d = np.exp((1 - w) * np.log(d1) + w * np.log(d2)); dr = nrm(o / d1 * (1 - w) + np.array([0, 0, 1.]) * w); g = tg * (1 - w) + np.array([0, y, 0]) * w
     return g + dr * d, g, float(np.exp((1 - w) * np.log(2.45) + w * np.log(4.62))), .10 * (1 - w) + .02 * w
+def sm5(x): x = float(np.clip(x, 0, 1)); return x ** 3 * (x * (6 * x - 15) + 10)
 def pull(t): x = float(np.clip((t - 5.95) / 2.15, 0, 1)); return x ** 3 * (x * (6 * x - 15) + 10)
 def aim(f, sx, eye, off, half, col, dist=14.):
     """Tira de luz colocada justo donde la cara f la refleja hacia la cámara; off la desplaza a lo largo y a lo ancho de la cara."""
@@ -120,11 +126,13 @@ def lights(t):
     """(centro, semieje largo, semieje corto, color). Cada foco es una tira de luz de estudio que se desliza."""
     L = []; k = shot(t); e, tg, _, _ = camera(t); WH, CU, RB, BL = np.array([1., .95, .9]), np.array([1., .50, .24]), np.array([1., .03, .07]), np.array([.10, .38, 1.])
     if k == 0:
-        u = ss(.25, 2.5, t); i = ss(.25, .8, t) * (1 - ss(2.25, 2.55, t))
+        t = slow(t); u = ss(.25, 2.5, t); i = ss(.25, .8, t) * (1 - ss(2.25, 2.55, t))
         L += [aim(0, -1, e, (-7 + 13 * u, 1.5 - 3 * u), (3.2, 1.5), WH * 2.6 * i), aim(0, -1, e, (4 - 6 * u, 6.5), (9, 1.6), BL * .9 * i), aim(0, -1, e, (0, -7.), (9, .5), RB * 1.6 * i), aim(1, -1, e, (6 - 11 * u, 0), (3.0, 1.0), WH * 1.15 * i), aim(3, -1, e, (-9 + 16 * u, 0), (3., 1.), CU * 1.5 * i)]
     elif k == 1:
-        u = ss(2.5, 4.4, t); i = ss(2.58, 3.0, t) * (1 - ss(4.1, 4.45, t))
-        L += [aim(3, 1, e, (9 - 17 * u, 0), (3.2, 1.1), WH * 1.5 * i), aim(4, 1, e, (-8 + 14 * u, 0), (3., 1.2), (WH * .6 + CU * .6) * 1.6 * i), aim(0, 1, e, (8 - 12 * u, 0), (4.5, 1.8), (WH * .7 + BL * .5) * 1.8 * i), aim(5, 1, e, (3 - 6 * u, 0), (2.5, .9), RB * 2.6 * i), aim(2, 1, e, (10 - 18 * u, 1.), (2.2, 3.), WH * 1.5 * i), aim(0, 1, e, (0, 6.), (9, .5), RB * 1.2 * i)]
+        s = t - C1; u = ss(-.05, 1.85, s); i = ss(.03, .45, s) * (1 - ss(4.1, 4.45, t)); u2 = ss(1.5, 4.5, s); b = 1 - .55 * ss(1.4, 2.6, s)
+        # Segunda pasada, más lenta y pegada: la luz vuelve por el cristal y enseña el ADN dentro de cada célula.
+        L += [aim(2, 1, e, (-9 + 15 * u2, .4), (2.4, 3.), WH * 1.35 * i * ss(1.5, 2.3, s)), aim(3, 1, e, (-8 + 13 * u2, 0), (3., 1.), CU * 1.3 * i * ss(1.6, 2.4, s))]; i0, i = i, i * b
+        L += [aim(3, 1, e, (9 - 17 * u, 0), (3.2, 1.1), WH * 1.5 * i), aim(4, 1, e, (-8 + 14 * u, 0), (3., 1.2), (WH * .6 + CU * .6) * 1.6 * i), aim(0, 1, e, (8 - 12 * u, 0), (4.5, 1.8), (WH * .7 + BL * .5) * 1.8 * i), aim(5, 1, e, (3 - 6 * u, 0), (2.5, .9), RB * 2.6 * i), aim(2, 1, e, (10 - 18 * u, 1.), (2.2, 3.), WH * 1.5 * i0), aim(0, 1, e, (0, 6.), (9, .5), RB * 1.2 * i)]
     elif k == 2:
         c = core(t) * .5; z = 1 - ss(HIT - .1, HIT + 1.1, t); L2 = [aim(0, -1, e, (5, 3.2), (5, .9), BL * .5 * (.3 + c)), aim(0, 1, e, (5, 3.2), (5, .9), RB * .5 * (.3 + c)), aim(1, -1, e, (0, 1.6), (3, .5), CU * .8 * (.3 + c)), aim(1, 1, e, (0, 1.6), (3, .5), CU * .8 * (.3 + c))]
         L += [(*l[:3], l[3] * z) for l in L2 if z > .001]
@@ -163,6 +171,31 @@ def rays(t, en):
             j0 = 24 + int(r.integers(0, 12)); B2 = (E_ + (D_ - E_) * np.clip(q + r.choice([-1, 1]) * r.uniform(.07, .16), 0, 1)) * [sd, 1, 1]; add(path(P[j0], B2, i % 12 + 12, .09), lit * 1.6 * (1 - .5 * s[:, None]), .004); dot(B2, lit * 3.0, .030); cont.append((B2, np.array([.16, .42, 1.]) * lit * .3))
     return np.vstack(out).astype("f4"), cont
 
+# Última energía: con la respiración final, dos hilos salen del núcleo, recorren el borde de la A por dentro (cobre) y por fuera
+# (azul), se juntan en los pies y se van por el horizonte mientras todo se apaga.
+G0, G1, GF = 11.40, 13.00, 12.95
+def poly(p, n=170):
+    p = np.asarray(p, float); d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; q = np.linspace(0, d[-1], n); return np.stack([np.interp(q, d, p[:, k]) for k in range(3)], 1)
+EDGE = [(poly([(0, 5.1, .35), (0, 6.22, 1.08), (3.50, .56, 1.08), (6.9, .03, .22)]), np.array([1., .46, .20])), (poly([(0, 5.1, .35), (0, 6.3, 1.08), (0, 8.02, 1.12), (0, 8.92, .38), (6.9, .03, .20)]), np.array([.10, .42, 1.]))]
+def trace(t):
+    out, cont = [], []; lv = ss(G0, G0 + .25, t) * (1 - ss(G1 + .05, G1 + .55, t))
+    if lv < .004 or LOOP: return np.zeros((0, 10), "f4"), cont
+    x = (t - G0) / (G1 - G0); h = float(np.clip(x, 0, 1)) ** 1.35 * 1.0; u = np.linspace(0, 1, 170)
+    for j, (P0, c0) in enumerate(EDGE):
+        for sd in (-1, 1):
+            for m, (am, li, wd) in enumerate(((.045, 1., .0052), (.10, .30, .0036))):
+                w = sum(np.sin(u[:, None] * (21 * 1.8 ** k) * FRQ[j * 4 + m * 2 + (sd > 0), k] + PH[j * 4 + m * 2 + (sd > 0), k] + t * (5 + 4 * k)) / 1.7 ** k for k in range(4))
+                P = (P0 + w * [1, 1, .15] * am * np.minimum(1, np.minimum(u, 1 - u) * 14)[:, None]) * [sd, 1, 1]
+                r = h - u; I = np.where(r > 0, np.exp(-np.maximum(r, 0) / .20), 0) * np.clip(r / .012, 0, 1) * lv * li * (.85 + .15 * np.sin(t * 23 + j * 2 + sd))
+                hot = np.exp(-np.maximum(r, 0) / .03)[:, None]; col = c0 * (1 - .55 * hot) + np.array([.75, .88, 1.]) * .55 * hot + .06
+                k_ = I[:-1] > .004; out.append(np.hstack([P[:-1], P[1:], (col * I[:, None] * 4.6)[:-1], np.full((len(P) - 1, 1), wd)])[k_])
+                if m == 0:
+                    q = np.array([np.interp(h, u, P[:, k]) for k in range(3)]); bl_ = lv * (1 - ss(.96, 1., h))
+                    out.append(np.array([[*q, *q, *(np.array([.55, .80, 1.]) * bl_ * 2.4), -.026], [*q, *q, *(c0 * bl_ * .30), -.12]])); cont.append((q, c0 * lv * .42)); q2 = np.array([np.interp(max(h - .09, 0), u, P[:, k]) for k in range(3)]); cont.append((q2, c0 * lv * .16))
+    return np.vstack(out).astype("f4"), cont
+def horizon(t):   # los dos destellos que se alejan por la línea del suelo: distancia al centro en px y brillo
+    x = float(np.clip((t - GF) / 1.25, 0, 1)); return 333 + 760 * (1 - (1 - x) ** 1.8), .42 * ss(GF - .10, GF + .10, t) * (1 - ss(GF + .05, GF + 1.05, t))
+
 if LOOP:   # Emblema en reposo: sin cámara ni golpes, solo respira. Todo se repite exactamente cada T segundos.
     CUTS = [(-9, -8), (-8, -7), (-7, 99)]; lights0, lap = lights, lambda a, b, t: ss(a, b, t % T)
     def breath(t): return .5 - .5 * np.cos(4 * np.pi * t / T)
@@ -181,10 +214,10 @@ hal = lambda i, b: (lambda f: f(f, i))(lambda f, n: 0 if n == 0 else (n % b) / b
 def frame(t):
     fa.use(); fa.clear(); k = shot(min(t, DUR)); n = 0
     if k >= 0:
-        cr = core(t); en = cr * (.62 if LOOP else .8 * ss(4.75, 5.0, t)); R, cont = rays(t, en); 
+        cr = core(t); en = cr * (.62 if LOOP else .8 * ss(4.75, 5.0, t)); R, cont = rays(t, en); R2, c2 = trace(t); R = np.vstack([R, R2]); cont = cont + c2
         if len(R): rb.write(R.tobytes())
         cont = sorted(cont, key=lambda c: -c[1].sum())[:9]; cp = [tuple(piv + [0, 0, .5])] + [tuple(c[0] + [0, 0, .25]) for c in cont]; cc = [tuple(np.array([.05, .30, 1.]) * cr * 2.0)] + [tuple(c[1]) for c in cont]
-        cp += [(0., 0., 0.)] * (10 - len(cp)); cc += [(0., 0., 0.)] * (10 - len(cc)); put(pm, Cp=cp, Cc=cc, core=cr, hexl=min(cr, 1.6) , gen=.52 + .20 * breath(t) if LOOP else .16 if k == 1 else 0. if k == 0 else min(.10 + core(t) * .55, .85) if t < HIT else .50 + .22 * breath(t) + .35 * float(np.exp(-(t - HIT) * 1.5)), amb=.010 if LOOP else .004 + .006 * ss(HIT, HIT + 1, t), piv=piv)
+        cp += [(0., 0., 0.)] * (10 - len(cp)); cc += [(0., 0., 0.)] * (10 - len(cc)); put(pm, Cp=cp, Cc=cc, core=cr, hexl=min(cr, 1.6) , gen=.52 + .20 * breath(t) if LOOP else .16 + .20 * ss(1.0, 3.2, t - C1) if k == 1 else 0. if k == 0 else min(.10 + core(t) * .55, .85) if t < HIT else .50 + .22 * breath(t) + .35 * float(np.exp(-(t - HIT) * 1.5)), amb=.010 if LOOP else .004 + .006 * ss(HIT, HIT + 1, t), piv=piv)
         a = .42 * np.sin(2 * np.pi * t / T if LOOP else (t - 6) * .62); c_, s_ = np.cos(a), np.sin(a); pm["rot"].write(np.array([c_, 0, -s_, 0, 1, 0, s_, 0, c_], "f4").tobytes())
         for i in range(NS):
             ts = t + (hal(i + 1, 5) - .5) * .5 / FPS; ts = min(max(ts, CUTS[k][0]), CUTS[k][1] - 1e-4); e, tg, foc, ap = camera(ts); fw = nrm(tg - e); rg = nrm(np.cross(fw, [0, 1, 0])); up = np.cross(rg, fw)
@@ -203,7 +236,7 @@ def frame(t):
         src = tb
     fl.use(); acc.use(0); [b[1][0].use(i + 1) for i, b in enumerate(bl)]; tw.use(5); br = breath(t)
     if LOOP: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, off=0., wt=-9., sheen=0., sweep=0., glow=.55 + .25 * br, flash=0.); vp.render()
-    else: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, fade=1., off=float(np.clip((t - 10.35) / 2.15, 0, 1)), wt=t - END, sheen=float(300 + 1500 * ss(HIT + 1.2, HIT + 2.7, t) if t < END - .2 else 1700 - 1500 * ss(END, END + 1.3, t)), sweep=ss(7.55, 8.9, t) if t > 7.55 else 0., wfade=1., bloom=1., glow=ss(HIT + 1.0, HIT + 2.4, t) * (.8 + .5 * br), flash=float(.10 * ss(HIT - .3, HIT + .2, t) * np.exp(-max(t - HIT - .2, 0) * 3) + .24 * ss(END - .03, END + .02, t) * np.exp(-max(t - END, 0) * 4))); vp.render()
+    else: put(pp, acc=0, b0=1, b1=2, b2=3, b3=4, word=5, n=float(n), t=t, fade=1., off=float(np.clip((t - 12.05) / 2.3, 0, 1)), hz=horizon(t), wt=t - END, sheen=float(300 + 1500 * ss(HIT + 1.2, HIT + 2.7, t) if t < END - .2 else 1700 - 1500 * ss(END, END + 1.3, t)), sweep=ss(7.55, 8.9, t) if t > 7.55 else 0., wfade=1., bloom=1., glow=ss(HIT + 1.0, HIT + 2.4, t) * (.8 + .5 * br), flash=float(.10 * ss(HIT - .3, HIT + .2, t) * np.exp(-max(t - HIT - .2, 0) * 3) + .24 * ss(END - .03, END + .02, t) * np.exp(-max(t - END, 0) * 4))); vp.render()
     return np.frombuffer(fl.read(components=3, alignment=1), np.uint8).reshape(H, W, 3)[::-1]
 if "--still" in sys.argv:
     i = sys.argv.index("--still"); ts = [float(x) for x in sys.argv[i + 1].split(",")]; ims = [Image.fromarray(frame(x)) for x in ts]
@@ -216,5 +249,6 @@ if LOOP:   # Solo el centro del cuadro, a un píxel por píxel en la radio (960 
     for i in range(int(T * 30)): enc.stdin.write((frame(i / 30) * mask + .5).astype(np.uint8).tobytes())
     enc.stdin.close(); enc.wait(); sys.exit()
 enc = subprocess.Popen([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-pix_fmt", "yuv444p", OUT], stdin=subprocess.PIPE)
-for i in range(int(round(DUR * FPS))): enc.stdin.write(frame(i / FPS).tobytes())
+A0, A1 = (int(x) for x in sys.argv[sys.argv.index("--part") + 1].split(",")) if "--part" in sys.argv else (0, int(round((DUR - T0) * FPS)))   # trozos, para hacerlo en paralelo
+for i in range(A0, A1): enc.stdin.write(frame((i + round(T0 * FPS)) / FPS).tobytes())
 enc.stdin.close(); enc.wait()

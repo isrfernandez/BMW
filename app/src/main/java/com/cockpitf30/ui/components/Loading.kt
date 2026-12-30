@@ -131,7 +131,7 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
     val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
     // 1.0.84: en el estilo iDrive Lux la presentación es el vídeo del rótulo ATHOOX de Israel.
     val lux = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.IDRIVE }
-    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro (12,6 s) trae su propia música,
+    // 1.0.101: estilo Athoox con vídeos «Avanzado»: la intro (18 s) trae su propia música,
     // así que no suena el logo; se ve entera una sola vez y la app carga detrás mientras tanto.
     val advanced = remember { com.cockpitf30.ui.theme.DriveModes.videoScene == com.cockpitf30.ui.theme.VideoScene.ADVANCED }
     val enabled = remember { com.cockpitf30.system.AppSettings(ctx).startSound }
@@ -201,10 +201,12 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         // iDrive Lux: el vídeo con el rótulo dura lo que el sonido del logo (5,65 s, se apaga hacia
         // 5,5 s): el negro final llega con el último eco.
         delay(when { advanced -> ADV_HOLD_MS - rolled; lux -> LUX_HOLD_MS; else -> HOLD_MS })
+        // Lo que manda es el vídeo, no el reloj: si va retrasado, se le deja terminar (1.0.141).
+        val late = if (advanced) IntroEnd.await(ADV_INTRO_MS - LUX_FADE_OUT_MS, { SharedLoop.position(com.cockpitf30.R.raw.athoox_intro_adv) }) { delay(it) } else 0L
         // Si la app aún no ha terminado de cargar, el vídeo sigue en bucle (como mucho hasta maxMs).
         while (!Startup.ready.value && System.currentTimeMillis() - started < maxMs) delay(50)
         if (advanced && !replay) SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)?.let { (shownFrames, lost) ->
-            com.cockpitf30.assistant.VoiceAssistant.note("intro: $shownFrames fotogramas a la vista, $lost perdidos")
+            com.cockpitf30.assistant.VoiceAssistant.note("intro: $shownFrames fotogramas a la vista, $lost perdidos" + if (late >= 200) "; el vídeo iba $late ms tarde" else "")
         }
         veil.animateTo(1f, androidx.compose.animation.core.tween(if (lux || advanced) LUX_FADE_OUT_MS else FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
         // En negro: el vídeo pasa al cuadro y, cuando ya se ve allí, el negro se funde al Inicio.
@@ -276,10 +278,10 @@ private const val FADE_OUT_MS = 500
 private const val LUX_HOLD_MS = 4_100L
 private const val LUX_FADE_OUT_MS = 600
 // res/raw/athoox_intro_adv.mp4 (1.0.132): la luz descubre el emblema en 3D (azul cepillado, cobre), el núcleo
-// despierta y una onda deforma el espacio sobre un grave que crece. Se genera con tools/intro (make.py y sound.py). 1920×720 a
-// 30 fps (H.264 Main sin B, una imagen clave por segundo) con su música en AAC; 12,6 s, la música se
-// apaga en el último medio segundo. Fundido de entrada + espera + fundido de salida = lo que dura.
-private const val ADV_INTRO_MS = 12_600L
+// despierta, una onda deforma el espacio sobre un grave que crece y la energía recorre la A y se va por el horizonte. Se genera con tools/intro (make.py y sound.py). 1920×720 a
+// 30 fps (H.264 Main sin B, una imagen clave por segundo) con su música en AAC; 18 s (12,6 hasta
+// la 1.0.140), la música se aleja y se apaga con la imagen. Fundido de entrada + espera + fundido de salida = lo que dura.
+private const val ADV_INTRO_MS = 18_000L
 private const val ADV_HOLD_MS = ADV_INTRO_MS - FADE_IN_MS - LUX_FADE_OUT_MS
 /** Cuándo empieza a cargarse el modelo de voz durante la intro Avanzado (ya arrancada y fluida). */
 private const val ADV_PRELOAD_DELAY_MS = 2_500L
