@@ -92,7 +92,7 @@ fun assistantStatus(s: AssistantState, now: Long): String = if (s.pondering) "Pe
     AssistantPhase.NO_MODEL -> "Sin voz sin conexión" + (s.error?.let { " ($it)" } ?: "") + " · toca para hablar"
     AssistantPhase.LOADING -> "Preparando el reconocimiento…"
     AssistantPhase.LISTENING -> s.heard?.let { "«$it»" } ?: s.lingeringReply(now) ?: if (s.paused) "En pausa · di «sigue»" else if (s.micOpening) "Un momento…" else if (s.followUp) "Sigo escuchando…" else "Te escucho…"
-    AssistantPhase.ANSWERING -> s.reply ?: ""
+    AssistantPhase.ANSWERING -> if (s.aboutToSpeak) "Un momento…" else s.reply ?: ""
     AssistantPhase.WAITING, AssistantPhase.PAUSED ->
         s.reply?.takeIf { now - s.replyAt < REPLY_VISIBLE_MS || now < s.replyUntil } ?: "Di «Hola Athoox» o toca aquí"
 }
@@ -190,7 +190,7 @@ fun BoxScope.AssistantOverlay() {
     // Al terminar de hablar no se quita de golpe: se deja unos segundos para acabar de leerla.
     val lingering = rememberLingering(s) && !s.reply.isNullOrBlank()
     AnimatedVisibility(
-        s.active || s.speaking || (lingering && s.phase != AssistantPhase.PAUSED),
+        !s.aboutToSpeak && (s.active || s.speaking || (lingering && s.phase != AssistantPhase.PAUSED)),
         Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
         enter = fadeIn() + slideInVertically { it / 2 },
         exit = fadeOut() + slideOutVertically { it / 2 },

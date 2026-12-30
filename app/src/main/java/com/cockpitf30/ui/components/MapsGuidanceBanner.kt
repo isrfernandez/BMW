@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,7 +44,7 @@ fun MapsGuidanceBanner(modifier: Modifier = Modifier) {
     AnimatedVisibility(g != null, modifier, enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
         val last = remember { arrayOfNulls<MapsGuidance>(1) }
         val shown = g?.also { last[0] = it } ?: last[0] ?: return@AnimatedVisibility
-        MapsGuidanceRow(shown, Modifier.clickable { openMaps(ctx) })
+        MapsGuidanceRow(shown, Modifier.focusProperties { canFocus = false }.clickable { openMaps(ctx) })
     }
 }
 

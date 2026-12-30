@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,7 +85,7 @@ fun RouteAlertPopup(modifier: Modifier = Modifier) {
         alert?.let { last[0] = it }
         // 1.0.121: entera dentro de la pantalla, sin bajar hasta los botones de abajo (en la radio son 480 dp de alto).
         val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - POPUP_TOP_DP - POPUP_BOTTOM_DP).coerceAtLeast(240)
-        last[0]?.let { RouteAlertCard(it, Modifier.clickable { RouteAlerts.hide() }, maxH) }
+        last[0]?.let { RouteAlertCard(it, Modifier.focusProperties { canFocus = false }.clickable { RouteAlerts.hide() }, maxH) }
     }
 }
 

@@ -26,7 +26,7 @@ class AppEntry(val key: String, val label: String, val pkg: String, val activity
  * interfaz: de ahí el tirón. Se vuelve a leer sola cuando se instala o desinstala algo.
  */
 object AppCatalog {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.cockpitf30.system.CrashLog.guard("lista de apps"))
     private val lock = Mutex()
     private val _apps = MutableStateFlow<Map<String, AppEntry>?>(null)
     val apps: StateFlow<Map<String, AppEntry>?> = _apps.asStateFlow()

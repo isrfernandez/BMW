@@ -18,9 +18,12 @@ import java.time.LocalDateTime
 /** Dispara el saludo al arrancar con lo que se sepa en ese momento. */
 object StartupBriefing {
     /** Espera máxima a que lleguen el tiempo y los radares. */
-    private const val WAIT_MS = 25_000L
+    private const val WAIT_MS = 12_000L
     private const val ROUTE_CAMERA_KM = 0.4
     private const val NEAR_KM = 5.0
+
+    /** El saludo ya se ha dicho o no toca: lo que espera detrás (la radio) puede empezar. */
+    val over = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     /** ¿Toca briefing al arrancar? (activado y no dicho hace poco) */
     fun due(ctx: Context): Boolean = skipReason(ctx) == null
@@ -42,7 +45,7 @@ object StartupBriefing {
     /** Al arrancar: solo si está activado y no se dijo hace poco. */
     suspend fun maybeRun(ctx: Context) {
         val now = System.currentTimeMillis()
-        skipReason(ctx)?.let { VoiceAssistant.note("Briefing omitido: $it"); return }
+        skipReason(ctx)?.let { VoiceAssistant.note("Briefing omitido: $it"); over.value = true; return }
         // Mientras se prepara, los avisos en ruta (turismo…) esperan: el briefing va primero.
         com.cockpitf30.nav.RouteAlerts.holdUntil = now + WAIT_MS + 5_000
         withTimeoutOrNull(WAIT_MS) {
@@ -58,7 +61,7 @@ object StartupBriefing {
         val text = Briefing.text(input(ctx))
         VoiceAssistant.note("Briefing: se dice")
         // Solo cuenta como dicho si de verdad se ha dicho (antes, si se descartaba, callaba 45 min).
-        VoiceAssistant.announce(text) { s.lastBriefingAt = System.currentTimeMillis() }
+        VoiceAssistant.announce(text) { s.lastBriefingAt = System.currentTimeMillis(); over.value = true }
         // Y después, mientras lo dice (unos 75 ms por letra), tampoco.
         com.cockpitf30.nav.RouteAlerts.holdUntil = System.currentTimeMillis() + 2_000 + text.length * 80L
     }

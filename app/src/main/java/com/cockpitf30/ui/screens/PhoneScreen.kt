@@ -4,9 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import com.cockpitf30.system.Contact
+import com.cockpitf30.system.BookStatus
+import com.cockpitf30.system.CallStage
 import com.cockpitf30.system.Contacts
+import com.cockpitf30.system.PhoneBt
+import com.cockpitf30.system.PhoneLink
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -88,16 +92,23 @@ private val CallGreen = Color(0xFF1DB954)
 fun PhoneScreen() {
     val context = LocalContext.current
     var number by remember { mutableStateOf("") }
-    var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
+    // Con un móvil conectado por Bluetooth, su agenda y sus llamadas; sin móvil, la SIM y los contactos de la radio.
+    val agenda by PhoneLink.agenda.collectAsStateWithLifecycle()
+    val contacts = agenda.contacts
+    val phone = agenda.phone
+    var bt by remember { mutableStateOf(PhoneBt()) }
+    LaunchedEffect(Unit) { while (true) { bt = withContext(Dispatchers.IO) { PhoneLink.now(context) }; delay(1_000) } }
     var hasContacts by remember { mutableStateOf(granted(context, Manifest.permission.READ_CONTACTS)) }
 
     val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasContacts = it }
-    val callPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { call(context, number) }
-    LaunchedEffect(hasContacts) { contacts = loadContacts(context) }
+    val callPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Contacts.call(context, number) }
+    LaunchedEffect(hasContacts) { if (hasContacts && phone == null && contacts.isEmpty()) PhoneLink.reload() }
 
     fun dial() {
         if (number.isBlank()) return
-        if (granted(context, Manifest.permission.CALL_PHONE)) call(context, number) else callPermission.launch(Manifest.permission.CALL_PHONE)
+        // El permiso de llamar solo hace falta con la SIM de la radio; el móvil llama por su cuenta.
+        if (phone != null || granted(context, Manifest.permission.CALL_PHONE)) Contacts.call(context, number, contacts.firstOrNull { it.number == number }?.name)
+        else callPermission.launch(Manifest.permission.CALL_PHONE)
     }
 
     // Llamada por voz propia: lo dicho se busca en los contactos.
@@ -122,7 +133,7 @@ fun PhoneScreen() {
     }
     fun listen() {
         voiceMessage = null
-        if (!hasContacts) {
+        if (!hasContacts && phone == null) {
             contactsPermission.launch(Manifest.permission.READ_CONTACTS)
             return
         }
@@ -190,14 +201,21 @@ fun PhoneScreen() {
             }
             // Llamar y contactos
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FocusTile(onClick = ::dial, modifier = Modifier.fillMaxWidth().height(100.dp)) {
+                if (bt.call != CallStage.NONE) CallBar(bt, onAnswer = { PhoneLink.answer(context) }, onHangUp = { PhoneLink.hangUp(context) })
+                else FocusTile(onClick = ::dial, modifier = Modifier.fillMaxWidth().height(100.dp)) {
                     Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(64.dp)) {
                             Canvas(Modifier.fillMaxSize()) { drawCircle(CallGreen) }
                             Icon(Icons.Filled.Call, null, Modifier.align(Alignment.Center).size(36.dp), tint = Color.White)
                         }
                         Spacer(Modifier.width(20.dp))
-                        Text("Llamar", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 36.sp))
+                        Column {
+                            Text("Llamar", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 34.sp))
+                            Text(
+                                if (phone != null) "con ${phone.label}" else "con la SIM de la radio",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp), color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -207,16 +225,35 @@ fun PhoneScreen() {
                     VoiceButton("Llamar por voz", Modifier.weight(1f), ::listen)
                 }
                 voiceMessage?.let { Text(it, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp), color = Cockpit.Alert) }
-                Text(
-                    if (candidates != null) "¿A QUIÉN LLAMO?" else "CONTACTOS",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 18.sp), color = Cockpit.BlueLight,
-                )
-                if (!hasContacts) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when {
+                            candidates != null -> "¿A QUIÉN LLAMO?"
+                            phone != null -> "CONTACTOS DE ${phone.label.uppercase()}"
+                            else -> "CONTACTOS DE LA RADIO"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 18.sp), color = Cockpit.BlueLight,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    if (phone != null && candidates == null) {
+                        if (agenda.status == BookStatus.LOADING) Text(if (contacts.isEmpty()) "Pidiéndolos al móvil…" else "Descargando · ${contacts.size}", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp), color = Cockpit.TextDim)
+                        else FocusTile(onClick = { PhoneLink.reload() }, modifier = Modifier.height(52.dp)) {
+                            Text("Actualizar", Modifier.align(Alignment.Center).padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp))
+                        }
+                    }
+                }
+                if (phone != null) {
+                    if (contacts.isEmpty()) Text(
+                        if (agenda.status == BookStatus.LOADING) "Si el móvil pregunta si la radio puede ver tus contactos, di que sí."
+                        else "El móvil no ha dado sus contactos. En sus ajustes de Bluetooth, permite a la radio «Contactos e historial de llamadas» y pulsa Actualizar.",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp), color = Cockpit.TextDim,
+                    )
+                } else if (!hasContacts) {
                     FocusTile(onClick = { contactsPermission.launch(Manifest.permission.READ_CONTACTS) }, modifier = Modifier.fillMaxWidth().height(96.dp)) {
                         Text("Permitir acceso a los contactos", Modifier.align(Alignment.Center), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 30.sp))
                     }
                 } else if (contacts.isEmpty()) {
-                    Text("No hay contactos en este dispositivo", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp), color = Cockpit.TextDim)
+                    Text("La radio no tiene contactos. Conecta tu móvil por Bluetooth para usar los suyos.", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp), color = Cockpit.TextDim)
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(candidates ?: contacts, key = { it.name + it.number }) { contact ->
@@ -240,16 +277,33 @@ fun PhoneScreen() {
 private fun granted(context: Context, permission: String) =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-/** Llama directamente si hay permiso; si no, abre el marcador del sistema con el número puesto. */
-private fun call(context: Context, number: String) {
-    if (number.isBlank()) return
-    val uri = Uri.parse("tel:" + Uri.encode(number))
-    val action = if (granted(context, Manifest.permission.CALL_PHONE)) Intent.ACTION_CALL else Intent.ACTION_DIAL
-    launch(context, Intent(action, uri))
+/** La llamada del móvil en marcha: con quién y los botones de contestar y colgar, en el sitio de «Llamar». */
+@Composable
+private fun CallBar(bt: PhoneBt, onAnswer: () -> Unit, onHangUp: () -> Unit) {
+    val ringing = bt.call == CallStage.RINGING
+    Row(Modifier.fillMaxWidth().height(100.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                when (bt.call) { CallStage.RINGING -> "Te llama"; CallStage.DIALING -> "Llamando a"; else -> "En llamada con" },
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp), color = Cockpit.TextDim,
+            )
+            Text(bt.with ?: "Número oculto", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 32.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (ringing) CallButton("Contestar", CallGreen, onAnswer)
+        CallButton(if (ringing) "Rechazar" else "Colgar", Cockpit.Alert, onHangUp)
+    }
 }
 
-/** Contactos de Android o, si no hay, la agenda Bluetooth de la radio. */
-private suspend fun loadContacts(context: Context): List<Contact> = withContext(Dispatchers.IO) { Contacts.load(context) }
+@Composable
+private fun CallButton(label: String, color: Color, onClick: () -> Unit) {
+    FocusTile(onClick = onClick, modifier = Modifier.fillMaxHeight()) {
+        Row(Modifier.align(Alignment.Center).padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Canvas(Modifier.size(18.dp)) { drawCircle(color) }
+            Spacer(Modifier.width(14.dp))
+            Text(label, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp))
+        }
+    }
+}
 
 /** Botón con micrófono para la voz. */
 @Composable

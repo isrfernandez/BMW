@@ -34,9 +34,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -72,6 +71,16 @@ fun AthosStripe(modifier: Modifier = Modifier, segment: Dp = 28.dp) {
     )
 }
 
+/** Un sitio donde se para el mando (ver [FocusOrder]), dado de alta mientras está en pantalla. */
+@Composable
+internal fun rememberKnobStop(): FocusOrder.Entry {
+    val e = remember { FocusOrder.Entry() }
+    e.owner = androidx.compose.ui.platform.LocalView.current as? androidx.compose.ui.node.RootForTest
+    e.menu = LocalKnobMenu.current
+    DisposableEffect(e) { FocusOrder.add(e); onDispose { FocusOrder.remove(e) } }
+    return e
+}
+
 /**
  * Elemento enfocable con el resaltado azul del iDrive. Es la base de toda la navegación
  * con ruleta: cada cosa que se pueda pulsar debe ir dentro de uno.
@@ -89,8 +98,16 @@ fun FocusTile(
 ) {
     var focused by remember { mutableStateOf(false) }
     // Orden de la ruleta (ver FocusOrder).
-    val order = remember { FocusOrder.Entry() }
-    DisposableEffect(order) { FocusOrder.add(order); onDispose { FocusOrder.remove(order) } }
+    val order = rememberKnobStop()
+    // Con el foco del mando se pide sitio también para lo de alrededor: así el siguiente de una lista ya está pintado.
+    val around = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    LaunchedEffect(focused) {
+        if (focused && size.height > 0) runCatching {
+            val w = size.width.toFloat(); val h = size.height.toFloat()
+            around.bringIntoView(androidx.compose.ui.geometry.Rect(-w * 0.4f, -h * 0.8f, w * 1.4f, h * 1.8f))
+        }
+    }
     val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "scale")
     val border by animateColorAsState(
         when {
@@ -136,15 +153,10 @@ fun FocusTile(
                     drawRoundRect(border, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(12.dp.toPx() - w / 2), style = Stroke(w))
                 }
             }
-            .onGloballyPositioned { c ->
-                val root = c.findRootCoordinates()
-                val p = c.positionInRoot()
-                order.rect = androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + c.size.width, p.y + c.size.height)
-                order.rootWidth = root.size.width.toFloat()
-                order.root = root
-            }
-            .focusRequester(order.requester)
-            .onFocusChanged { focused = it.isFocused; order.focused = it.isFocused }
+            .onSizeChanged { size = it }
+            .bringIntoViewRequester(around)
+            .knobStop(order)
+            .onFocusChanged { focused = it.isFocused }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         content(focused)

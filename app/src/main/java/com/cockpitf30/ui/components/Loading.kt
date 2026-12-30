@@ -140,26 +140,39 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         if (replay) { Startup.replaying.value = true; Startup.clusterVideo.value = false }
         // La intro larga da tiempo de sobra: el modelo de voz se carga ya, detrás, y el asistente
         // escucha nada más acabar (antes esperaba al final de la presentación para no dar tirones).
-        if (advanced && !replay) com.cockpitf30.assistant.VoiceAssistant.preloadModel(delayMs = ADV_PRELOAD_DELAY_MS)
+        val cold = !replay && com.cockpitf30.system.BootScreen.recent()
+        if (advanced && !replay && !cold) com.cockpitf30.assistant.VoiceAssistant.preloadModel(delayMs = ADV_PRELOAD_DELAY_MS)
         // El sonido se prepara fuera del hilo principal mientras el vídeo prepara su primer fotograma.
         val sound = if (!enabled || advanced) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { logoPlayer(ctx) }.onFailure { com.cockpitf30.assistant.VoiceAssistant.note("sonido de inicio: no se pudo preparar (${it.javaClass.simpleName}: ${it.message})") }.getOrNull()
         }
         sound?.setOnErrorListener { _, what, extra -> com.cockpitf30.assistant.VoiceAssistant.note("sonido de inicio: error $what/$extra"); true }
-        kotlinx.coroutines.withTimeoutOrNull(FIRST_FRAME_MAX_MS) { firstFrame.await() }
+        // Recién encendida la radio va muy cargada y el primer fotograma tarda bastante más: sin esperarlo, la música
+        // echaba a andar y el vídeo iba perdiendo todas las imágenes por detrás.
+        kotlinx.coroutines.withTimeoutOrNull(if (cold) FIRST_FRAME_COLD_MS else FIRST_FRAME_MAX_MS) { firstFrame.await() }
+        // Con la espera de la pantalla por delante, el modelo de voz se carga ya: no hay nada que pueda dar tirones.
+        if (advanced && cold) com.cockpitf30.assistant.VoiceAssistant.preloadModel(delayMs = if (com.cockpitf30.system.BootScreen.covering()) 0 else ADV_PRELOAD_DELAY_MS)
         // Al encender, la radio a veces tarda en enseñar la app (su propia pantalla de arranque va
         // encima): el sonido sonaba sin imagen. Ahora sonido y vídeo esperan a que la ventana de la
         // app esté de verdad delante (con el foco) y la pantalla encendida; como mucho [SCREEN_WAIT_MAX_MS].
+        // 1.0.139: el logotipo de encendido de la radio tapa la app aunque esta ya tenga el foco: se espera también a que
+        // se vaya (ver [BootScreen]).
         val waitFrom = System.currentTimeMillis()
-        val shown = kotlinx.coroutines.withTimeoutOrNull(SCREEN_WAIT_MAX_MS) {
+        val waitMax = if (cold) SCREEN_WAIT_COLD_MS else SCREEN_WAIT_MAX_MS
+        val shown = kotlinx.coroutines.withTimeoutOrNull(waitMax) {
             androidx.compose.runtime.snapshotFlow { windowInfo.isWindowFocused }.first { it }
             while (!displayOn(ctx)) delay(100)
+            if (com.cockpitf30.system.BootScreen.covering()) {
+                while (com.cockpitf30.system.BootScreen.covering()) delay(100)
+                delay(BOOT_LOGO_FADE_MS)
+            }
             true
         } != null
         val waited = System.currentTimeMillis() - waitFrom
         if (waited > 150 || !shown) com.cockpitf30.assistant.VoiceAssistant.note(
-            if (shown) "inicio: la radio enseñó la app tras $waited ms" else "inicio: la app no llegó a tener el foco en ${SCREEN_WAIT_MAX_MS / 1000} s (sigo)",
+            if (shown) "inicio: la radio enseñó la app tras $waited ms" else "inicio: la radio no enseñó la app en ${waitMax / 1000} s (sigo)",
         )
+        if (cold) com.cockpitf30.assistant.VoiceAssistant.note("inicio en frío: radio ${com.cockpitf30.system.BootScreen.describe()}")
         runCatching { sound?.start() }.onFailure { com.cockpitf30.assistant.VoiceAssistant.note("sonido de inicio: no arranca (${it.message})") }
         com.cockpitf30.assistant.VoiceAssistant.note(
             if (!enabled) "sonido de inicio: desactivado en Ajustes"
@@ -170,11 +183,29 @@ fun StartupSplash(maxMs: Long = 9_000, replay: Boolean = false) {
         playing = true
         withFrameNanos { }
         veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        var rolled = 0L // lo que lleva de intro desde el fundido
+        if (advanced && cold) {
+            // ¿Corre la imagen, o solo la música? Si no ha salido casi ningún fotograma, vuelve a empezar (una vez).
+            delay(PICTURE_CHECK_MS)
+            val seen = SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)
+            if (seen != null && seen.first < PICTURE_MIN_FRAMES) {
+                com.cockpitf30.assistant.VoiceAssistant.note("intro: la imagen no corría (${seen.first} fotogramas, ${seen.second} perdidos): empieza otra vez")
+                veil.snapTo(1f)
+                playing = false
+                SharedLoop.rewind(com.cockpitf30.R.raw.athoox_intro_adv)
+                delay(PICTURE_REST_MS)
+                playing = true
+                veil.animateTo(0f, androidx.compose.animation.core.tween(FADE_IN_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            } else rolled = PICTURE_CHECK_MS
+        }
         // iDrive Lux: el vídeo con el rótulo dura lo que el sonido del logo (5,65 s, se apaga hacia
         // 5,5 s): el negro final llega con el último eco.
-        delay(when { advanced -> ADV_HOLD_MS; lux -> LUX_HOLD_MS; else -> HOLD_MS })
+        delay(when { advanced -> ADV_HOLD_MS - rolled; lux -> LUX_HOLD_MS; else -> HOLD_MS })
         // Si la app aún no ha terminado de cargar, el vídeo sigue en bucle (como mucho hasta maxMs).
         while (!Startup.ready.value && System.currentTimeMillis() - started < maxMs) delay(50)
+        if (advanced && !replay) SharedLoop.frames(com.cockpitf30.R.raw.athoox_intro_adv)?.let { (shownFrames, lost) ->
+            com.cockpitf30.assistant.VoiceAssistant.note("intro: $shownFrames fotogramas a la vista, $lost perdidos")
+        }
         veil.animateTo(1f, androidx.compose.animation.core.tween(if (lux || advanced) LUX_FADE_OUT_MS else FADE_OUT_MS, easing = androidx.compose.animation.core.LinearEasing))
         // En negro: el vídeo pasa al cuadro y, cuando ya se ve allí, el negro se funde al Inicio.
         handedOver = true
@@ -254,6 +285,15 @@ private const val ADV_HOLD_MS = ADV_INTRO_MS - FADE_IN_MS - LUX_FADE_OUT_MS
 private const val ADV_PRELOAD_DELAY_MS = 2_500L
 private const val FIRST_FRAME_MAX_MS = 2_000L
 private const val SCREEN_WAIT_MAX_MS = 8_000L
+/** Recién encendida la radio: lo que se espera al primer fotograma y a que se vaya su logotipo. */
+private const val FIRST_FRAME_COLD_MS = 10_000L
+private const val SCREEN_WAIT_COLD_MS = 25_000L
+/** El logotipo de la radio se funde un momento después de avisar de que acaba. */
+private const val BOOT_LOGO_FADE_MS = 700L
+/** Cuándo se mira si la imagen de la intro corre, y cuántos fotogramas tendría que llevar como poco (van 30 por segundo). */
+private const val PICTURE_CHECK_MS = 700L
+private const val PICTURE_MIN_FRAMES = 10
+private const val PICTURE_REST_MS = 1_500L
 private const val HANDOVER_MAX_MS = 800L
 private const val REVEAL_MS = 1_100
 

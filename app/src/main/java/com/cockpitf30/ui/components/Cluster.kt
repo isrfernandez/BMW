@@ -252,6 +252,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
             page.animateTo(-1f, tween(900, easing = FastOutSlowInEasing))
         }
     }
+    val knob = rememberKnobStop()
     // Modo demo: enseña cada vista del centro (sin el sonido de la vista Athos).
     val demoPage = DemoTour.clusterPage
     LaunchedEffect(demoPage) {
@@ -303,6 +304,7 @@ fun ClusterStrip(state: VehicleState, status: SourceStatus, modifier: Modifier =
                 }
             }
             // Ruleta: el panel es un elemento más; OK alterna entre coche y mapa.
+            .knobStop(knob)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 // OK pasa a la siguiente: Athos → coche → mapa → Athos.

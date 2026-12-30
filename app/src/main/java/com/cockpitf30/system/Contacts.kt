@@ -12,29 +12,37 @@ import androidx.core.content.ContextCompat
 data class Contact(val name: String, val number: String)
 
 /**
- * Agenda para llamar: los contactos de Android y, si están vacíos, la agenda que el Bluetooth de
- * la radio descarga del móvil (proveedores carbt y ecar de la radio, con columnas sin documentar:
- * se busca la que parezca nombre y la que parezca número).
+ * Contactos y llamadas. La agenda de la propia radio son los contactos de Android (los de su SIM); la del móvil conectado
+ * la lleva [PhoneLink], que es quien decide cuál toca.
  */
 object Contacts {
-    private val RADIO_BOOKS = listOf("content://carbt/phonebook", "content://com.android.ecar.provider.contacts/phonebook")
-
     fun canRead(context: Context) = granted(context, Manifest.permission.READ_CONTACTS)
     fun canCall(context: Context) = granted(context, Manifest.permission.CALL_PHONE)
 
-    /** Lee la agenda (hilo de fondo: puede tardar con muchos contactos). */
-    fun load(context: Context): List<Contact> {
-        val android = if (canRead(context)) runCatching { androidContacts(context) }.getOrDefault(emptyList()) else emptyList()
-        if (android.isNotEmpty()) return android
-        return RADIO_BOOKS.firstNotNullOfOrNull { uri -> runCatching { radioBook(context, uri) }.getOrNull()?.takeIf { it.isNotEmpty() } }.orEmpty()
-    }
+    /** Los de la propia radio (hilo de fondo: puede tardar con muchos contactos). */
+    fun own(context: Context): List<Contact> =
+        if (canRead(context)) runCatching { androidContacts(context) }.getOrDefault(emptyList()) else emptyList()
 
-    /** Llama directamente si hay permiso; si no, abre el marcador con el número puesto. */
-    fun call(context: Context, number: String) {
+    /**
+     * Llama con el móvil conectado por Bluetooth; sin móvil, con la SIM de la radio (o abre el marcador si falta el permiso).
+     * Si hay móvil y la radio no acepta la orden, se dice: nunca se llama con la otra SIM sin avisar.
+     */
+    fun call(context: Context, number: String, name: String? = null) {
         if (number.isBlank()) return
-        val uri = Uri.parse("tel:" + Uri.encode(number))
-        val action = if (canCall(context)) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        runCatching { context.startActivity(Intent(action, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        val ctx = context.applicationContext
+        Thread({
+            val phone = PhoneLink.now(ctx).phone
+            when {
+                phone == null -> {
+                    val uri = Uri.parse("tel:" + Uri.encode(number))
+                    val action = if (canCall(ctx)) Intent.ACTION_CALL else Intent.ACTION_DIAL
+                    runCatching { ctx.startActivity(Intent(action, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                !PhoneLink.dial(ctx, number, name) -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(ctx, "La radio no ha podido llamar con ${phone.label}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "llamar").start()
     }
 
     private fun androidContacts(context: Context): List<Contact> =
@@ -47,8 +55,9 @@ object Contacts {
                 .distinctBy { it.name + it.number.filter(Char::isDigit) }
         } ?: emptyList()
 
-    private fun radioBook(context: Context, uri: String): List<Contact> =
-        context.contentResolver.query(Uri.parse(uri), null, null, null, null)?.use { c ->
+    /** Agenda descargada de un móvil; las columnas de la radio son _name y _phone. */
+    internal fun fromBook(context: Context, uri: Uri): List<Contact> =
+        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
             val cols = c.columnNames.map { it.lowercase() }
             val nameCol = cols.indexOfFirst { "name" in it }.takeIf { it >= 0 } ?: return@use emptyList()
             val numCol = cols.indexOfFirst { "num" in it || "phone" in it || "tel" in it }.takeIf { it >= 0 } ?: return@use emptyList()

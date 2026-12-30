@@ -142,7 +142,7 @@ object EngineSound {
         app = context.applicationContext
         reload()
         // Sin caja CAN (modo demo, tablet), las rpm salen del estado del coche.
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + com.cockpitf30.system.CrashLog.guard("sonido del motor")).launch {
             VehicleRepository.state.collect { st ->
                 val now = System.currentTimeMillis()
                 if (now - lastCan < 1000) return@collect

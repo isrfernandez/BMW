@@ -68,7 +68,7 @@ object Radio {
     val state: StateFlow<RadioState> = _state.asStateFlow()
 
     private lateinit var app: Context
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + com.cockpitf30.system.CrashLog.guard("radio"))
     private var player: ExoPlayer? = null
     private var focus: AudioFocusRequest? = null
     private var started = false
@@ -133,18 +133,23 @@ object Radio {
     }
 
     /**
-     * Al arrancar vuelve a poner la última emisora que sonó (FM o Internet), si así está en Ajustes.
-     * Espera a que acabe la pantalla de inicio (tiene sonido) y no pisa otra música que ya suene
-     * (Bluetooth, Spotify…). Internet se reintenta unas veces: al encender la radio los datos
+     * Al arrancar sigue con la emisora que sonaba al apagar, si así está en Ajustes. Hasta la 1.0.138 ponía la última
+     * que se hubiera oído alguna vez, aunque se hubiera parado: aparecía sola. Es lo último que se carga: después de la
+     * intro y del saludo. No pisa otra música que ya suene (Bluetooth, Spotify…). Internet se reintenta unas veces: al encender la radio los datos
      * móviles tardan en llegar.
      */
     private suspend fun autoPlay() {
         val s = settings()
-        if (!s.radioAutoPlay || _state.value.playing) return
+        if (!s.radioAutoPlay || !s.radioOn || _state.value.playing) return
         val last = RadioLogic.autoPlaySource(s.radioLastPlayed, s.radioSource, _state.value.station != null) ?: return
-        kotlinx.coroutines.withTimeoutOrNull(30_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } } // 1.0.101: la intro Avanzado dura 12,6 s y lleva música
-        // Después del barrido de agujas: arrancar la emisora a la vez daba tirones en la vista Athos.
+        kotlinx.coroutines.withTimeoutOrNull(60_000) { com.cockpitf30.ui.components.Startup.splashDone.first { it } } // 1.0.101: la intro Avanzado dura 12,6 s y lleva música
+        // Después del barrido de agujas y del saludo: arrancar la emisora a la vez daba tirones y retrasaba la voz.
         delay(3_500)
+        kotlinx.coroutines.withTimeoutOrNull(45_000) {
+            com.cockpitf30.assistant.StartupBriefing.over.first { it }
+            com.cockpitf30.assistant.VoiceAssistant.state.first { !it.speaking && it.phase != com.cockpitf30.assistant.AssistantPhase.ANSWERING }
+        }
+        delay(1_500)
         if (_state.value.playing) return
         val am = app.getSystemService(AudioManager::class.java)
         if (am?.isMusicActive == true) {
@@ -178,6 +183,12 @@ object Radio {
     }
 
     fun stop() {
+        settings().radioOn = false
+        silence()
+    }
+
+    /** Deja de sonar sin apuntar que la ha parado el conductor. */
+    private fun silence() {
         player?.let { it.stop(); it.clearMediaItems() }
         abandonFocus()
         focusDucked = false
@@ -219,6 +230,7 @@ object Radio {
         settings().radioLastStation = RadioLogic.favoritesToJson(listOf(station))
         settings().radioSource = RadioSource.INTERNET.name
         settings().radioLastPlayed = RadioSource.INTERNET.name
+        settings().radioOn = true
         _state.update { it.copy(source = RadioSource.INTERNET, station = station, playing = true, buffering = true, nowPlaying = null, error = null) }
         scope.launch(Dispatchers.IO) { RadioBrowser.click(station.id) }
         // El servicio mantiene viva la reproducción con la app de fondo (Maps delante).
@@ -325,7 +337,12 @@ object Radio {
                 }
                 // Otra app de música (Spotify…) se queda el audio: la radio por Internet se para.
                 // (La FM no tiene foco: de eso se encarga el servicio del coche.)
-                AudioManager.AUDIOFOCUS_LOSS -> if (_state.value.playing && _state.value.source == RadioSource.INTERNET) stop()
+                AudioManager.AUDIOFOCUS_LOSS -> if (_state.value.playing && _state.value.source == RadioSource.INTERNET) {
+                    silence()
+                    // Al quitar el contacto la radio también se queda el audio, y entonces sí toca seguir al volver. Si un
+                    // minuto después la app sigue viva y la emisora parada, es que se puso otra música.
+                    scope.launch { delay(60_000); if (!_state.value.playing) settings().radioOn = false }
+                }
             }
         }
     }

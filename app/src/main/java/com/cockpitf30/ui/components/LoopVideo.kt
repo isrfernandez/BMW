@@ -178,6 +178,12 @@ internal object SharedLoop {
         e.update()
     }
 
+    /** Fotogramas (pintados, perdidos) desde que se preparó ese vídeo; null si no está. */
+    fun frames(@RawRes id: Int): Pair<Int, Int>? = entries[id]?.player?.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount to it.droppedBufferCount }
+
+    /** Vuelve al principio sin tocar si corre o no. */
+    fun rewind(@RawRes id: Int) { entries[id]?.player?.seekTo(0) }
+
     private const val IDLE_RELEASE_MS = 20_000L
     /** Fotogramas perdidos por segundo a partir de los cuales 60 fps se ve peor que 30. */
     private const val BAD_DROPS = 8f

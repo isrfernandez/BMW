@@ -187,7 +187,7 @@ fun DiagnosticsScreen() {
                     val c = crash
                     if (c == null) Info("Ninguno guardado", Cockpit.TextDim)
                     else {
-                        c.lineSequence().take(12).forEach { Mono(it) }
+                        c.lineSequence().take(24).forEach { Mono(it) }
                         ChipRow(listOf("Borrar"), -1) { com.cockpitf30.system.CrashLog.clear(context); crash = null }
                     }
                 }
@@ -364,6 +364,13 @@ private fun buildReport(
     appendLine("Athoox ${installedVersion(context)} · informe de diagnóstico · ${java.time.LocalDateTime.now()}")
     appendLine("Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · ${android.os.Build.DISPLAY}")
     appendLine("Pantalla ${dm.widthPixels}x${dm.heightPixels} ${dm.densityDpi} dpi")
+    appendLine("Radio ${com.cockpitf30.system.BootScreen.describe()}")
+    appendLine()
+    appendLine("== Cierres inesperados")
+    appendLine(com.cockpitf30.system.CrashLog.last(context) ?: "ninguno guardado")
+    appendLine()
+    appendLine("== Teléfono")
+    appendLine(com.cockpitf30.system.PhoneLink.describe(context))
     appendLine()
     appendLine("== GPS")
     com.cockpitf30.nav.RouteTracker.state.value.let { r ->

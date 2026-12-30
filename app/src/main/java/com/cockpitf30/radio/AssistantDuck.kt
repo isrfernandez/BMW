@@ -33,7 +33,7 @@ object AssistantDuck {
             .setOnAudioFocusChangeListener { }
             .build()
         request = req
-        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + com.cockpitf30.system.CrashLog.guard("volumen con el asistente")).launch {
             VoiceAssistant.state.map { it.phase == AssistantPhase.LISTENING || it.phase == AssistantPhase.ANSWERING || it.thinking }
                 .distinctUntilChanged()
                 .collect { active ->

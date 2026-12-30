@@ -47,6 +47,19 @@ class ConnectivityTest {
     }
 
     @Test
+    fun `lista de emparejados tal como la da la radio del coche`() {
+        val l = Connectivity.devices(arrayOf("2|9812E0E7E3A6|Xiaomi 15T Pro", "4|001DA505080A|OBDII", "1|D893D40D60DE|Xiaomi 15T Pro", "3|A44BD5B3736D|Redmi Note 8 Pro"))
+        assertEquals(listOf("Xiaomi 15T Pro", "OBDII", "Xiaomi 15T Pro", "Redmi Note 8 Pro"), l.map { it.name })
+        assertEquals("D893D40D60DE", l[2].addr)
+    }
+
+    @Test
+    fun `aparato encontrado al buscar y marca de parada`() {
+        assertEquals(listOf(BtDev("Pixel", "A44BD5B3736D")), Connectivity.devices(arrayOf("A44BD5B3736D", "Pixel")))
+        assertEquals(0, Connectivity.devices(arrayOf("stop", "stop")).size)
+    }
+
+    @Test
     fun `vacio o nulo no da aparatos`() {
         assertEquals(0, Connectivity.devices(null).size)
         assertEquals(0, Connectivity.devices("").size)

@@ -63,7 +63,7 @@ object RouteTracker {
 
     private var started = false
     private val listener = com.cockpitf30.system.locationListener { onLocation(it) }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + com.cockpitf30.system.CrashLog.guard("ruta"))
     private var watchdog: Job? = null
     private var lastKnownNanos = 0L
     /** Última posición del GPS de verdad (reloj de arranque); 0 = ninguna desde que arrancó la app. */

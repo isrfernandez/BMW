@@ -14,6 +14,7 @@ class CockpitApp : Application() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         com.cockpitf30.nav.MapTiles.init(this)
         com.cockpitf30.radio.Radio.init(this)
+        com.cockpitf30.system.PhoneLink.start(this)
         com.cockpitf30.radio.AssistantDuck.start(this)
         com.cockpitf30.radio.NavDuck.start(this)
         com.cockpitf30.drive.EngineSound.start(this)

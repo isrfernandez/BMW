@@ -87,14 +87,14 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
 class MainActivity : ComponentActivity() {
-    private val navActions = MutableSharedFlow<NavAction>(extraBufferCapacity = 16)
+    private val navActions = MutableSharedFlow<NavAction>(extraBufferCapacity = 64)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hideSystemBars()
         // Fluidez: en depuración se mide desde el arranque; en la versión de uso, solo si se pide en Diagnóstico.
         com.cockpitf30.system.FrameStats.install(this)
-        IDriveInput.learned = AppSettings(this).knobKeys
+        IDriveInput.learned = IDriveInput.clean(AppSettings(this).knobKeys)
         com.cockpitf30.ui.theme.DriveModes.load(this)
         com.cockpitf30.ui.components.DemoTour.recover(this)
         VehicleService.start(this)
@@ -191,7 +191,8 @@ class MainActivity : ComponentActivity() {
         }
         // Flechas, TAB, etc.: movemos el foco nosotros (con plan B si no hay nada en esa dirección).
         IDriveInput.navActionFor(event.keyCode, event.isShiftPressed)?.let { action ->
-            if (event.action == KeyEvent.ACTION_DOWN) navActions.tryEmit(action)
+            IDriveInput.arrows.resolve(action, event.action == KeyEvent.ACTION_DOWN, event.repeatCount, taught = raw.keyCode != event.keyCode)
+                ?.let(navActions::tryEmit)
             return true
         }
         val action = IDriveInput.fromKey(event) ?: return super.dispatchKeyEvent(event)
@@ -304,14 +305,26 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
                 step(dir)
                 return@collect
             }
-            // Abajo en el último elemento de la barra lateral (o en una fila sin nada debajo)
-            // sigue al siguiente elemento en orden, como el giro de la ruleta.
-            // Girar la ruleta: en orden de lectura (barra lateral, luego filas), no en el del código.
-            if (direction == null && com.cockpitf30.ui.components.FocusOrder.step(dir)) return@collect
-            val moved = direction?.let { d -> focusManager.moveFocus(d) } ?: false
-            if (!moved && !focusManager.moveFocus(if (dir > 0) FocusDirection.Next else FocusDirection.Previous)) {
-                // Nada se movió: probablemente el foco se perdió al cambiar de pantalla. Lo recolocamos.
-                DefaultFocus.request()
+            val order = com.cockpitf30.ui.components.FocusOrder
+            when (order.move(it, android.os.SystemClock.uptimeMillis())) {
+                com.cockpitf30.ui.components.FocusOrder.Result.MOVED, com.cockpitf30.ui.components.FocusOrder.Result.STOP -> Unit
+                // El último que se ve de la pantalla: si es una lista con más, Compose pinta el siguiente y va a él. Si lo que
+                // hace es saltar al menú o volver a empezar, se deja donde estaba.
+                com.cockpitf30.ui.components.FocusOrder.Result.EDGE -> {
+                    val from = order.current ?: return@collect
+                    val other = order.fallback
+                    focusManager.moveFocus(direction ?: if (dir > 0) FocusDirection.Next else FocusDirection.Previous)
+                    // Un fotograma para que la fila recién pintada tenga ya su sitio.
+                    androidx.compose.runtime.withFrameNanos { }
+                    val to = order.current
+                    val wrapped = to != null && direction == null && to.rect.height > 0f && com.cockpitf30.ui.components.FocusOrder.wraps(from.rect, to.rect, dir)
+                    if (to == null || order.inSidebar(to) != order.inSidebar(from) || wrapped || !order.kept(to)) order.go(other ?: from)
+                }
+                // El foco se perdió (al cambiar de pantalla, o está en un campo de texto).
+                com.cockpitf30.ui.components.FocusOrder.Result.LOST -> {
+                    val moved = focusManager.moveFocus(direction ?: if (dir > 0) FocusDirection.Next else FocusDirection.Previous)
+                    if (!moved) DefaultFocus.request()
+                }
             }
         }
     }
@@ -403,7 +416,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
     // Briefing al arrancar: saludo con tiempo, autonomía, radares y mantenimiento.
     LaunchedEffect(Unit) {
         // Los avisos en ruta esperan al briefing (antes salía antes la información turística).
-        if (com.cockpitf30.assistant.StartupBriefing.due(ctx)) com.cockpitf30.nav.RouteAlerts.holdUntil = System.currentTimeMillis() + 45_000
+        if (com.cockpitf30.assistant.StartupBriefing.due(ctx)) com.cockpitf30.nav.RouteAlerts.holdUntil = System.currentTimeMillis() + 75_000
         com.cockpitf30.ui.components.Startup.splashDone.first { it }
         // Resumen del viaje que terminó con la radio apagada (si lo hay).
         launch { repeat(3) { delay(3_000); com.cockpitf30.vehicle.trip.TripComputer.showPendingSummary() } }
@@ -483,7 +496,7 @@ private fun CockpitRoot(navActions: SharedFlow<NavAction>) {
                 ),
             ),
     ) {
-        Sidebar(sideItems)
+        androidx.compose.runtime.CompositionLocalProvider(com.cockpitf30.ui.components.LocalKnobMenu provides true) { Sidebar(sideItems) }
         Box(Modifier.weight(1f).fillMaxHeight()) {
         AnimatedContent(
             screen,

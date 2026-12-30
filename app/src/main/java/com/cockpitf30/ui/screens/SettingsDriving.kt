@@ -185,7 +185,7 @@ internal fun RadioSettings(onOpen: (Screen) -> Unit) {
         StepperRow("Volumen de la radio", "Independiente del volumen general.", "${radio.volume} %",
             onMinus = { Radio.changeVolume(-5) }, onPlus = { Radio.changeVolume(5) })
         var autoPlay by remember { mutableStateOf(settings.radioAutoPlay) }
-        ToggleRow("Poner la última emisora al arrancar", "Vuelve a sonar la última que escuchaste, salvo que ya suene otra música.", autoPlay) {
+        ToggleRow("Seguir con la radio al arrancar", "Solo si sonaba al apagar el coche, y después del saludo. Si la paraste, no se pone sola.", autoPlay) {
             autoPlay = it; settings.radioAutoPlay = it
         }
         var duck by remember { mutableStateOf(settings.radioDuckAssistant) }
