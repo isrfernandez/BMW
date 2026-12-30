@@ -58,6 +58,10 @@ object DriveCoach {
     private val road = RoadWatch()
     private val coverage = CoverageWatch()
     private val rhythmSaid = HashSet<Rhythm>()
+    /** El ritmo que acaba de cambiar y aún no se ha dicho. */
+    private var rhythmToSay: Rhythm? = null
+    /** Solo se comenta el ritmo circulando. */
+    private const val RHYTHM_MIN_KMH = 15f
     private val ahead = AheadWatch()
     /** Lo que espera hueco: hasta [MAX_WAITING], para que un aviso no se pierda porque ya hubiera otro esperando. */
     private val waiting = ArrayList<RouteAlert>()
@@ -112,7 +116,7 @@ object DriveCoach {
         val active = TripComputer.state.value.current != null
         if (active != tripActive) {
             tripActive = active
-            if (!active) { meter.reset(); coast.reset(); road.reset(); rhythmSaid.clear(); ahead.reset() }
+            if (!active) { meter.reset(); coast.reset(); road.reset(); rhythmSaid.clear(); rhythmToSay = null; ahead.reset() }
         }
 
         // ── Ritmo ──
@@ -120,13 +124,19 @@ object DriveCoach {
         val weekend = t.dayOfWeek == DayOfWeek.SATURDAY || t.dayOfWeek == DayOfWeek.SUNDAY
         val gear = car.gear ?: GearEstimator.estimate(car.speedKmh, car.rpm)
         val changed = meter.feed(now, speed, tel.longG, gear, weekend, t.hour)
-        if (changed != null && changed !in rhythmSaid && (active || demo) && st.assistantEnabled && st.copilotEnabled) {
-            rhythmSaid += changed
-            queue(RouteAlert(
-                id = "rhythm.${changed.name}.$now", category = AlertCategory.ROAD,
-                title = "Ritmo: ${changed.label}", subtitle = rhythmHint(changed),
-                speech = DriveLines.rhythm(changed, humor(st.assistantHumor)),
-            ))
+        if (changed != null) rhythmToSay = changed
+        // Parado o ya aparcado se calla: al llegar a casa decía «esto es ciudad» con el motor apagado. Se dice al volver a andar.
+        val parked = !demo && com.cockpitf30.vehicle.isParked(com.cockpitf30.vehicle.source.RadioCarData.values.value, car.speedKmh)
+        rhythmToSay?.takeIf { demo || !parked && (speed ?: 0f) >= RHYTHM_MIN_KMH }?.let { r ->
+            rhythmToSay = null
+            if (r !in rhythmSaid && (active || demo) && st.assistantEnabled && st.copilotEnabled) {
+                rhythmSaid += r
+                queue(RouteAlert(
+                    id = "rhythm.${r.name}.$now", category = AlertCategory.ROAD,
+                    title = "Ritmo: ${r.label}", subtitle = rhythmHint(r),
+                    speech = DriveLines.rhythm(r, humor(st.assistantHumor)),
+                ))
+            }
         }
 
         // ── Carretera ──
@@ -235,6 +245,7 @@ object DriveCoach {
 
         // Lo que está esperando a que el asistente quede libre (como mucho 30 s).
         // Lo de la carretera por delante solo vale unos segundos: luego ya no está delante.
+        if (parked) waiting.removeAll { !it.id.startsWith("cover.") }
         waiting.removeAll { p ->
             (now - p.at > (if (p.id.startsWith("ahead.")) 8_000L else 30_000L)).also { if (it) com.cockpitf30.nav.AlertLog.add("no dicho, sin hueco: ${p.title}") }
         }

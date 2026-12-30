@@ -49,6 +49,18 @@ object PhoneKey {
         return connected(ctx).any { p -> p.id?.let { hash(it) } == k }
     }
 
+    /** ¿Es la llave el móvil que la radio dice tener conectado? null si no hay llave o no hay móvil. Rápido, para Ajustes y Diagnóstico. */
+    fun recognised(ctx: Context): Boolean? {
+        val k = prefs(ctx).getString(KEY, null) ?: return null
+        val p = PhoneLink.now(ctx).phone ?: return null
+        return SeenPhone(p.name, p.address, "").id?.let { hash(it) } == k
+    }
+
+    /** Para el informe: sin nombres ni direcciones. */
+    fun describe(ctx: Context): String = if (registered(ctx) == null) "sin registrar" else when (recognised(ctx)) {
+        true -> "registrado, y es el que está conectado"; false -> "registrado, pero el conectado es otro"; null -> "registrado, sin móvil conectado"
+    }
+
     /** Móviles conectados ahora mismo. */
     @SuppressLint("MissingPermission")
     suspend fun connected(ctx: Context): List<SeenPhone> {

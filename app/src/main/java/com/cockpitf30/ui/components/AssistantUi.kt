@@ -33,8 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,8 +129,8 @@ fun VoiceWave(theme: CardTheme, s: AssistantState, modifier: Modifier = Modifier
     Canvas(modifier.graphicsLayer()) {
         val t = (clock.longValue % lap) * (2 * PI).toFloat() / lap
         val colors = listOf(theme.to, theme.from, Color.White)
+        waveMesh.clear()
         for (k in 0 until 3) {
-            val path = Path()
             val mid = size.height / 2
             val steps = 60
             for (i in 0..steps) {
@@ -139,12 +139,19 @@ fun VoiceWave(theme: CardTheme, s: AssistantState, modifier: Modifier = Modifier
                 // Envolvente: más alta en el centro, nula en los extremos.
                 val env = sin(PI * u).toFloat()
                 val y = mid + env * amp * size.height * 0.42f * sin(u * 9f + t * (1f + k * 0.35f) + k * 1.7f)
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                wavePts[2 * i] = x; wavePts[2 * i + 1] = y
             }
-            drawPath(path, colors[k].copy(alpha = 0.55f - k * 0.12f), style = Stroke(width = (2.6f - k * 0.6f).dp.toPx(), cap = StrokeCap.Round))
+            val half = (2.6f - k * 0.6f).dp.toPx() / 2
+            val color = colors[k]
+            waveMesh.line(wavePts, steps + 1, floatArrayOf(half + 0.6f, (half - 0.6f).coerceAtLeast(0.1f)), intArrayOf(color.copy(alpha = 0f).toArgb(), color.copy(alpha = 0.55f - k * 0.12f).toArgb()))
         }
+        if (GlowMesh.ok) waveMesh.draw(this)
     }
 }
+
+/** Las tres ondas de una vez ([GlowMesh]); se dibuja siempre en el mismo hilo, así que sirve para todas. */
+private val waveMesh = GlowMesh()
+private val wavePts = FloatArray(2 * 61)
 
 private fun DrawScope.microphone(theme: CardTheme, hot: Boolean) {
     val w = size.width

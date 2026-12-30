@@ -64,6 +64,8 @@ object RouteAlerts {
     /** No repetir el mismo punto en este tiempo. */
     private const val REPEAT_MS = 2 * 3_600_000L
     private const val VISIBLE_MS = 20_000L
+    /** Dos peligros iguales a menos de esto son el mismo. */
+    private const val SAME_PLACE_M = 200.0
 
     private val _current = MutableStateFlow<RouteAlert?>(null)
     /** El último aviso, para la ventanita (se oculta sola al cabo de unos segundos). */
@@ -84,7 +86,13 @@ object RouteAlerts {
         val said = HashMap<String, Long>()
         val lastByCat = HashMap<AlertCategory, Long>()
         var fuelRange: Int? = null
-        fun mark(a: RouteAlert, now: Long) { said[a.id] = now; lastByCat[a.category] = now }
+        /** Peligros ya dichos, con su sitio: una vía doble son dos pasos a nivel en OSM, a unos metros uno de otro. */
+        private val dangers = ArrayList<Pair<Poi, Long>>()
+        fun mark(a: RouteAlert, now: Long) {
+            said[a.id] = now; lastByCat[a.category] = now
+            if (a.category == AlertCategory.SAFETY) a.poi?.let { dangers += it to now }
+        }
+        fun saidHere(p: Poi, now: Long) = dangers.any { (o, at) -> o.kind == p.kind && now - at < REPEAT_MS && RouteTracker.distance(o.point, p.point) < SAME_PLACE_M }
         fun recent(id: String, now: Long) = said[id]?.let { now - it < REPEAT_MS } ?: false
         fun since(c: AlertCategory, now: Long) = lastByCat[c]?.let { now - it } ?: Long.MAX_VALUE
         val byKey = HashMap<String, Long>()
@@ -136,7 +144,10 @@ object RouteAlerts {
         if (on.isEmpty()) { pending = null; return }
         if (now < holdUntil) return
         val demo = VehicleRepository.status.value.sourceName == "Demo"
+        // Aparcado no hay nada que avisar «en ruta».
+        if (!demo && com.cockpitf30.vehicle.isParked(com.cockpitf30.vehicle.source.RadioCarData.values.value, VehicleRepository.state.value.speedKmh)) { pending = null; return }
         val near = RoutePois.state.value.near
+        val here = { v: PoiView -> demo || onMyRoad(v, pos, bearing) }
 
         // Se adelanta la descarga del resumen de Wikipedia del próximo sitio turístico.
         if (AlertCategory.TOURISM in on && prefetch?.isActive != true) {
@@ -145,7 +156,7 @@ object RouteAlerts {
         }
 
         // Un peligro no espera detrás de un aviso de turismo que no encuentra hueco.
-        if (AlertCategory.SAFETY in on) choose(near, setOf(AlertCategory.SAFETY), null, now, false, memory)?.let { v ->
+        if (AlertCategory.SAFETY in on) choose(near, setOf(AlertCategory.SAFETY), null, now, false, memory, here)?.let { v ->
             val a = build(v, null, null)
             if (send(a, now)) { memory.mark(a, now); return }
         }
@@ -156,7 +167,7 @@ object RouteAlerts {
         }
 
         val movingMs = TripComputer.state.value.current?.movingMillis
-        val pick = choose(near, on, movingMs, now, demo, memory)
+        val pick = choose(near, on, movingMs, now, demo, memory, here)
         val food = if (pick == null && AlertCategory.FOOD in on) foodPick(scope, pos, bearing, movingMs, now, demo) else null
         val alert = when {
             pick != null -> {
@@ -178,6 +189,16 @@ object RouteAlerts {
             memory.mark(alert, now)
             if (!send(alert, now)) pending = alert
         }
+    }
+
+    private val otherRoad = HashSet<String>()
+
+    /** Un paso a nivel que se sabe que está en otra carretera (bajo el puente, en la calle de al lado) no es para nosotros. */
+    private fun onMyRoad(v: PoiView, pos: GeoPoint, bearing: Float): Boolean {
+        val node = v.poi.id.removePrefix("n").toLongOrNull() ?: return true
+        if (RoadAhead.onMyRoad(node, v.meters, pos, bearing) != false) return true
+        if (otherRoad.add(v.poi.id)) AlertLog.add("paso a nivel en otra carretera: no se avisa")
+        return false
     }
 
     private val wind = WindAlerts()
@@ -211,6 +232,7 @@ object RouteAlerts {
         val v = FoodLodging.choose(
             near, FoodLodging.mealTime(), FoodLodging.nightTime(), movingMs, now,
             memory.sinceKey("food.eat", now), memory.sinceKey("food.stay", now), { memory.recent("stay.$it", now) }, demo,
+            homeM = if (demo) null else HomeArrival.home.value?.let { RouteTracker.distance(pos, GeoPoint(it.lat, it.lon)) },
         ) ?: return null
         memory.markKey(if (v.stay.kind == StayKind.EAT || v.stay.kind == StayKind.DRINK) "food.eat" else "food.stay", now)
         return FoodLodging.alert(v)
@@ -231,11 +253,12 @@ object RouteAlerts {
     }
 
     /** El punto del que toca avisar ahora, o null. Lo urgente (seguridad) primero. */
-    fun choose(near: List<PoiView>, on: Set<AlertCategory>, movingMs: Long?, now: Long, demo: Boolean, mem: Memory): PoiView? {
+    fun choose(near: List<PoiView>, on: Set<AlertCategory>, movingMs: Long?, now: Long, demo: Boolean, mem: Memory, onMyRoad: (PoiView) -> Boolean = { true }): PoiView? {
         fun fresh(v: PoiView) = v.poi.category in on && !mem.recent(v.poi.id, now)
         near.firstOrNull { v ->
             fresh(v) && v.poi.category == AlertCategory.SAFETY && abs(v.relBearing) < 30 &&
-                v.meters < (if (v.poi.kind == "level_crossing") CROSSING_M else SAFETY_M)
+                v.meters < (if (v.poi.kind == "level_crossing") CROSSING_M else SAFETY_M) &&
+                !mem.saidHere(v.poi, now) && (v.poi.kind != "level_crossing" || onMyRoad(v))
         }?.let { return it }
         if ((movingMs ?: 0) >= REST_AFTER_MS || demo) {
             if (mem.since(AlertCategory.REST, now) >= (if (demo) REST_GAP_MS / 4 else REST_GAP_MS)) {

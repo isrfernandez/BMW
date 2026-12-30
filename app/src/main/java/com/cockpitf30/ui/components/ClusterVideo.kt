@@ -11,8 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -30,11 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import com.cockpitf30.R
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -321,14 +317,14 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long, ligh
     val rot = (-PI / 2 + 0.12 * sin(now / 2600.0)).toFloat()
     val vx = FloatArray(3) { c.x + shellR * cos(rot + it * 2f * PI.toFloat() / 3f) }
     val vy = FloatArray(3) { c.y + shellR * sin(rot + it * 2f * PI.toFloat() / 3f) }
-    val shell = Path().apply { moveTo(vx[0], vy[0]); lineTo(vx[1], vy[1]); lineTo(vx[2], vy[2]); close() }
-    plasmaStroke(shell, 12.dp.toPx(), 4.dp.toPx(), 1.dp.toPx(), 0.05f * a, 0.11f * a, 0.18f * a, blend)
+    if (!GlowMesh.ok) return
+    energy.clear()
+    for (i in 0..2) { boltPts[2 * i] = vx[i]; boltPts[2 * i + 1] = vy[i] }
+    plasma(boltPts, 3, 12.dp.toPx(), 4.dp.toPx(), 1.dp.toPx(), 0.05f * a, 0.11f * a, 0.18f * a, closed = true)
 
     val n = 3 + (a * 5).toInt()
     val flick = now / 70
-    val pts = FloatArray(2 * 17)
-    val bolt = Path()
-    val fork = Path()
+    val pts = boltPts
     for (k in 0 until n) {
         // Ángulo que se desliza despacio, distinto para cada rayo.
         val ang = k * 2f * PI.toFloat() / n + 0.9f * sin(now / 1700f * (0.6f + 0.13f * k) + k * 1.7f)
@@ -340,10 +336,8 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long, ligh
         val rnd = java.util.Random(flick * 31 + k)
         // Rayo principal: desplazamiento del punto medio en 4 niveles (17 puntos).
         jagged(pts, 16, sx, sy, ex, ey, len * 0.16f, rnd)
-        bolt.reset(); bolt.moveTo(pts[0], pts[1])
-        for (i in 1..16) bolt.lineTo(pts[2 * i], pts[2 * i + 1])
         val w = 0.7f + 0.5f * a
-        plasmaStroke(bolt, 11.dp.toPx() * w, 4.5.dp.toPx() * w, 1.5.dp.toPx(), 0.10f * a, 0.32f * a, 0.9f * a, blend)
+        plasma(pts, 17, 11.dp.toPx() * w, 4.5.dp.toPx() * w, 1.5.dp.toPx(), 0.10f * a, 0.32f * a, 0.9f * a)
         // Bifurcaciones: de un punto del rayo salen ramas más cortas y finas, alguna con su ramita.
         val forks = 1 + (a * 2.5f * rnd.nextFloat()).toInt()
         repeat(forks) {
@@ -353,20 +347,22 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long, ligh
             val fa = ang + turn
             val fl = len * (1f - i0 / 16f) * (0.45f + 0.4f * rnd.nextFloat())
             val fx = bx + cos(fa) * fl; val fy = by + sin(fa) * fl
-            jagged(pts, 8, bx, by, fx, fy, fl * 0.2f, rnd)
-            fork.reset(); fork.moveTo(pts[0], pts[1])
-            for (i in 1..8) fork.lineTo(pts[2 * i], pts[2 * i + 1])
+            val branch = forkPts
+            jagged(branch, 8, bx, by, fx, fy, fl * 0.2f, rnd)
+            fun light(p: FloatArray, n: Int) = plasma(p, n, 6.dp.toPx() * w, 2.5.dp.toPx() * w, 1.dp.toPx(), 0.07f * a, 0.2f * a, 0.65f * a, end = 0.3f)
+            light(branch, 9)
             if (a > 0.45f && rnd.nextFloat() < 0.6f) {
                 // Ramita de la rama.
                 val j = 3 + rnd.nextInt(3)
-                val tx = pts[2 * j]; val ty = pts[2 * j + 1]
+                val tx = branch[2 * j]; val ty = branch[2 * j + 1]
                 val ta = fa - turn * 0.9f
                 val tl = fl * 0.4f
-                fork.moveTo(tx, ty)
-                fork.lineTo(tx + cos(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f, ty + sin(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f)
-                fork.lineTo(tx + cos(ta) * tl, ty + sin(ta) * tl)
+                branch[0] = tx; branch[1] = ty
+                branch[2] = tx + cos(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f
+                branch[3] = ty + sin(ta) * tl * 0.5f + (rnd.nextFloat() - 0.5f) * tl * 0.2f
+                branch[4] = tx + cos(ta) * tl; branch[5] = ty + sin(ta) * tl
+                light(branch, 3)
             }
-            plasmaStroke(fork, 6.dp.toPx() * w, 2.5.dp.toPx() * w, 1.dp.toPx(), 0.07f * a, 0.2f * a, 0.65f * a, blend)
         }
         // Punto de contacto en la carcasa: chispa blanca con un toque de cobre.
         val flare = 9.dp.toPx() * (0.6f + 0.8f * a)
@@ -378,17 +374,27 @@ internal fun DrawScope.drawEnergy(c: Offset, r: Float, a: Float, now: Long, ligh
             flare, Offset(ex, ey), blendMode = blend,
         )
     }
+    energy.draw(this, blend)
 }
+
+private val energy = GlowMesh()
+private val boltPts = FloatArray(2 * 17)
+private val forkPts = FloatArray(2 * 9)
+private val plasmaHalf = FloatArray(4)
+private val plasmaArgb = IntArray(4)
 
 private val PlasmaBlue = Color(0xFF59B8FF)
 private val PlasmaInner = Color(0xFFBFE6FF)
 private val PlasmaContact = Color(0xFFF2BC96)
 
-/** Halo en tres pasadas (ancha y tenue, media, núcleo casi blanco), todas aditivas. */
-private fun DrawScope.plasmaStroke(p: Path, wide: Float, mid: Float, thin: Float, aWide: Float, aMid: Float, aThin: Float, blend: BlendMode = BlendMode.Plus) {
-    drawPath(p, PlasmaBlue.copy(alpha = aWide.coerceIn(0f, 1f)), style = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
-    drawPath(p, PlasmaBlue.copy(alpha = aMid.coerceIn(0f, 1f)), style = Stroke(mid, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
-    drawPath(p, PlasmaInner.copy(alpha = aThin.coerceIn(0f, 1f)), style = Stroke(thin, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = blend)
+/** Un rayo: halo ancho y tenue, otro medio y el núcleo casi blanco, del borde al centro. Se pinta con los demás en [energy]. */
+private fun plasma(p: FloatArray, n: Int, wide: Float, mid: Float, thin: Float, aWide: Float, aMid: Float, aThin: Float, closed: Boolean = false, end: Float = 1f) {
+    val h = plasmaHalf; val c = plasmaArgb
+    h[0] = wide / 2; c[0] = GlowMesh.sum(PlasmaBlue, 0f, PlasmaBlue, 0.0001f) and 0xFFFFFF
+    h[1] = mid / 2; c[1] = GlowMesh.sum(PlasmaBlue, aWide, PlasmaBlue, 0.3f * aMid)
+    h[2] = thin; c[2] = GlowMesh.sum(PlasmaBlue, aWide + aMid, PlasmaInner, 0.15f * aThin)
+    h[3] = thin * 0.35f; c[3] = GlowMesh.sum(PlasmaBlue, aWide + aMid, PlasmaInner, aThin)
+    energy.line(p, n, h, c, closed, end)
 }
 
 /**

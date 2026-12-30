@@ -339,6 +339,18 @@ object VoiceCommands {
      * [solo] = false: solo con «hola» (activación por resultados parciales, más propensa a errores).
      */
     fun afterWakeWord(text: String, solo: Boolean = false): String? {
+        wake(text)?.let { return it.second }
+        if (!solo) return null
+        val words = normalize(text).split(' ').filter { it.isNotEmpty() && it != "unk" }
+        val n = (2 downTo 1).firstOrNull { n -> n <= words.size && words.take(n).joinToString("") in SOLO_FORMS } ?: return null
+        return words.drop(n).joinToString(" ")
+    }
+
+    /** Con qué palabra ha salido escrito el nombre tras el saludo («atos», «patos»…); null si no lo han llamado. */
+    fun wakeName(text: String): String? = wake(text)?.first
+
+    /** El nombre tal como ha salido y lo que viene detrás. */
+    private fun wake(text: String): Pair<String, String>? {
         val words = normalize(text).split(' ').filter { it.isNotEmpty() && it != "unk" }
         for (i in words.indices) {
             if (words[i] !in HELLO) continue
@@ -346,11 +358,9 @@ object VoiceCommands {
             val n = (2 downTo 1).firstOrNull { n ->
                 i + n <= words.lastIndex && words.subList(i + 1, i + 1 + n).joinToString("") in NAME_FORMS
             } ?: continue
-            return words.drop(i + 1 + n).joinToString(" ")
+            return words.subList(i + 1, i + 1 + n).joinToString("") to words.drop(i + 1 + n).joinToString(" ")
         }
-        if (!solo || words.isEmpty()) return null
-        val n = (2 downTo 1).firstOrNull { n -> n <= words.size && words.take(n).joinToString("") in SOLO_FORMS } ?: return null
-        return words.drop(n).joinToString(" ")
+        return null
     }
 
     /** ¿Se activa con «hola» delante? (si no, ha sido solo el nombre y se pide algo más de confianza). */

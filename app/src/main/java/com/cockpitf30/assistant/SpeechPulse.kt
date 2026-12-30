@@ -55,7 +55,8 @@ object SpeechPulse {
         if (t != null) {
             val head = runCatching { t.playbackHeadPosition }.getOrDefault(0)
             val idx = head / (rate * WINDOW_MS / 1000).coerceAtLeast(1)
-            synchronized(env) { if (idx in env.indices) return env[idx] }
+            // Contenido: el cristal acompaña a cada sílaba sin deslumbrar (el brillo que ya llevaba en la radio, pero vivo).
+            synchronized(env) { if (idx in env.indices) return 0.04f + 0.11f * env[idx] }
         }
         val dt = (now - wordAt).coerceAtLeast(0)
         // Aún no ha empezado a sonar (o el motor no avisa por palabras): un latido suave.

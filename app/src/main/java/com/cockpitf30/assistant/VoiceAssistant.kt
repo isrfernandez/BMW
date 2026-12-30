@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -174,6 +175,9 @@ object VoiceAssistant {
     private const val VOICE_OVER_REF_GRACE_MS = 500L
     /** Bloques de 100 ms que se guardan para no perder el principio de lo que dices al cortarla. */
     private const val PREROLL_BLOCKS = 6
+    /** Lo que se repasa con el reconocedor libre cuando el nombre ha salido dudoso ([WakeGate]): justo la llamada, o también lo que siguió. */
+    private const val CHECK_BLOCKS = 22
+    private const val CHECK_LONG_BLOCKS = 40
     /** Lo que oye en la escucha seguida y empezó antes de esto tras callarse puede ser su propio eco. */
     private const val ECHO_WINDOW_MS = 1_500L
     /** Lo que escucha tras callarse por una voz encima; si nadie dice nada, sigue. */
@@ -589,6 +593,22 @@ object VoiceAssistant {
         val voiceOver = settings().assistantVoiceOver
         /** Lo último que oyó (bloques de 100 ms), para no perder el principio al cortarla. */
         val preroll = ArrayDeque<ShortArray>()
+        val gate = WakeGate()
+        /** Un nombre dudoso se repasa con el reconocedor libre antes de darse por llamado. */
+        fun calledMe(name: String, trailing: Boolean): Boolean {
+            if (settings().wakeSensitivity >= 2 || !WakeGate.doubtful(name)) return true
+            val t0 = System.currentTimeMillis()
+            val said = StringBuilder()
+            freeRec.reset()
+            for (b in preroll.toList().takeLast(if (trailing) CHECK_LONG_BLOCKS else CHECK_BLOCKS)) {
+                if (freeRec.acceptWaveForm(b, b.size)) said.append(JSONObject(freeRec.result).optString("text")).append(' ')
+            }
+            said.append(JSONObject(freeRec.finalResult).optString("text"))
+            freeRec.reset()
+            val heard = said.toString().trim()
+            val now = System.currentTimeMillis()
+            return gate.accept(heard, now).also { ok -> logState("«$name» repasado en ${now - t0} ms: sonaba «${heard.takeLast(50)}» → " + if (ok) "me llamas" else "no es a mí") }
+        }
         try {
             audio.startRecording()
             // Justo después de usar el reconocedor de Google el micrófono puede seguir ocupado unos
@@ -613,7 +633,7 @@ object VoiceAssistant {
                 }
                 badReads = 0
                 val now = System.currentTimeMillis()
-                if (n == buf.size) { preroll.addLast(buf.copyOf()); while (preroll.size > PREROLL_BLOCKS + 1) preroll.removeFirst() }
+                if (n == buf.size) { preroll.addLast(buf.copyOf()); while (preroll.size > CHECK_LONG_BLOCKS) preroll.removeFirst() }
                 // Ceros exactos durante mucho rato (sin estar callado) = el micrófono se ha quedado mudo.
                 var allZero = true
                 for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
@@ -724,7 +744,7 @@ object VoiceAssistant {
                     val said = seed
                     seed = null
                     if (!said.isNullOrBlank()) { utterance.append(said); utteranceAt = now }
-                    else for (b in preroll.toList().dropLast(1)) if (cmdRec.acceptWaveForm(b, b.size)) {
+                    else for (b in preroll.toList().takeLast(PREROLL_BLOCKS + 1).dropLast(1)) if (cmdRec.acceptWaveForm(b, b.size)) {
                         val t = JSONObject(cmdRec.result).optString("text").replace("[unk]", "").trim()
                         if (t.isNotBlank()) { if (utterance.isNotEmpty()) utterance.append(' '); utterance.append(t); utteranceAt = now }
                     }
@@ -746,8 +766,11 @@ object VoiceAssistant {
                         } else if (wakeAccepted(json, clean, settings().wakeSensitivity)) {
                             // ¿Ha seguido hablando tras «Hola Athoox» sin esperar al pitido? (palabras [unk] detrás del nombre)
                             val trailing = text.substringAfterLast(clean.substringAfterLast(' '), "")
-                            spokeAfterWake = trailing.split(' ').count { it == "[unk]" } >= 2
-                            withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
+                            val more = trailing.split(' ').count { it == "[unk]" } >= 2
+                            if (calledMe(clean, more)) {
+                                spokeAfterWake = more
+                                withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
+                            }
                         }
                     }
                 } else {
@@ -766,11 +789,11 @@ object VoiceAssistant {
                         // «Hola Athoox» y se ha callado: no se espera al fin de frase de Vosk (medio
                         // segundo o más de silencio); se cierra ya la frase y se mira su confianza.
                         val json = JSONObject(rec.finalResult)
-                            val clean = json.optString("text").replace("[unk]", "").trim()
+                        val clean = json.optString("text").replace("[unk]", "").trim()
                         lastPartial = ""
                         speaking = false
-                        if (clean.isNotBlank() && wakeAccepted(json, clean, settings().wakeSensitivity)) {
-                            logState("«$clean» aceptado sin esperar al fin de frase")
+                        if (clean.isNotBlank() && wakeAccepted(json, clean, settings().wakeSensitivity) && calledMe(clean, false)) {
+                            logState("«$clean» aceptado sin esperar al fin de frase (${_state.value.lastText?.substringAfterLast('(')}")
                             withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
                         }
                     }
@@ -3320,12 +3343,13 @@ object VoiceAssistant {
         tts?.let { runCatching { it.shutdown() } }
         tts = null
         ttsReady = false
-        val engines = runCatching { TextToSpeech(app, null).let { t -> t.engines.also { t.shutdown() } } }.getOrNull().orEmpty()
+        // Se pregunta al sistema qué motores hay; antes se abría uno solo para que lo dijera.
+        val engines = runCatching { app.packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0).mapNotNull { it.serviceInfo?.packageName } }.getOrNull().orEmpty()
         // Sin ningún motor, TextToSpeech no llama nunca al init o falla: se avisa en Diagnóstico.
         _tts.value = if (engines.isEmpty()) TtsStatus.NO_ENGINE else TtsStatus.STARTING
         if (engines.isEmpty()) Log.w(TAG, "No hay motor de voz")
         // Si está el de Google, ese (voces naturales); si no, el que tenga la radio por defecto.
-        val engine = engines.firstOrNull { it.name == GOOGLE_TTS }?.name
+        val engine = engines.firstOrNull { it == GOOGLE_TTS }
         val listener = TextToSpeech.OnInitListener { status ->
             val t = tts ?: return@OnInitListener
             ttsEngine = runCatching { t.defaultEngine }.getOrNull()
@@ -3334,10 +3358,6 @@ object VoiceAssistant {
                 return@OnInitListener
             }
             if (engine != null) ttsEngine = engine
-            val r = t.setLanguage(Locale("es", "ES"))
-            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-            _tts.value = if (ttsReady) TtsStatus.READY else TtsStatus.NO_SPANISH
-            applyVoice()
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     ttsLastError = null
@@ -3365,7 +3385,7 @@ object VoiceAssistant {
                     ttsLastError = "error $errorCode al hablar"
                     // La voz con Internet ha fallado (red lenta o caída): 10 min con la del coche.
                     if (errorCode == TextToSpeech.ERROR_NETWORK || errorCode == TextToSpeech.ERROR_NETWORK_TIMEOUT ||
-                        runCatching { tts?.voice?.isNetworkConnectionRequired == true }.getOrDefault(false)) {
+                        voices.current?.isNetworkConnectionRequired == true) {
                         netVoiceOffUntil = System.currentTimeMillis() + 10 * 60_000L
                         val i = chunkIndex(utteranceId)
                         // Los trozos que iban detrás también fallan: ya se están diciendo con la otra voz.
@@ -3403,6 +3423,17 @@ object VoiceAssistant {
                     }
                 }
             })
+            // Idioma y voces, fuera del hilo de la pantalla: en la radio la dejaba parada de 2 a 4 s al arrancar (1.0.140).
+            scope.launch {
+                val ok = withContext(voiceThread) {
+                    val r = runCatching { t.setLanguage(Locale("es", "ES")) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                    applyVoiceNow(t, settings().assistantVoiceName, reload = true)
+                    r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                }
+                if (tts !== t) return@launch
+                ttsReady = ok
+                _tts.value = if (ok) TtsStatus.READY else TtsStatus.NO_SPANISH
+            }
         }
         tts = if (engine != null) TextToSpeech(app, listener, engine) else TextToSpeech(app, listener)
     }
@@ -3461,39 +3492,62 @@ object VoiceAssistant {
     @Volatile private var ambient = 0.02f
     @Volatile private var robotBroken = false
 
-    /** Voces en español del motor de la radio (para elegir en Diagnóstico). */
-    fun spanishVoices(): List<String> = runCatching {
-        tts?.voices.orEmpty()
-            .filter { it.locale.language == "es" && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
-            .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.locale.country != "ES" }, { it.name }))
-            .map { it.name }
-    }.getOrDefault(emptyList())
+    /**
+     * Las voces en español del motor y la que está puesta, apuntadas aquí.
+     *
+     * Preguntárselo a Android (`tts.voice`, `tts.voices`) parece gratis y no lo es: cada vez el motor manda la lista entera, con
+     * cientos de voces en todos los idiomas. Hasta la 1.0.139 se pedía varias veces por frase y en el hilo de la pantalla: el
+     * informe del 29-dic daba tirones en la mitad de los fotogramas al hablar y casi ninguno callada.
+     */
+    private class VoiceList(val spanish: List<android.speech.tts.Voice> = emptyList(), val default: android.speech.tts.Voice? = null, val current: android.speech.tts.Voice? = null)
+    @Volatile private var voices = VoiceList()
+    /** Un solo hilo para hablar con el motor de voces: las peticiones van en orden y la pantalla no espera. */
+    private val voiceThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "voces").apply { isDaemon = true } }.asCoroutineDispatcher()
+
+    /** Voces en español del motor de la radio (para elegir en Ajustes). */
+    fun spanishVoices(): List<String> = voices.spanish
+        .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.locale.country != "ES" }, { it.name })).map { it.name }
 
     /** Voz actual del motor. */
-    fun currentVoice(): String? = runCatching { tts?.voice?.name }.getOrNull()
+    fun currentVoice(): String? = voices.current?.name
 
-    /** Elegir voz (null = automática) y aplicar tono y velocidad según el estilo. */
+    /** Elegir voz (null = automática) y aplicar tono y velocidad según el estilo. Con la lista ya apuntada es inmediato. */
     fun applyVoice(name: String? = settings().assistantVoiceName) {
         val t = tts ?: return
+        if (voices.spanish.isEmpty()) scope.launch(voiceThread) { applyVoiceNow(t, name) } else applyVoiceNow(t, name)
+    }
+
+    /** [reload]: volver a pedir la lista (se acaba de arrancar el motor o se está eligiendo voz); fuera del hilo de la pantalla. */
+    private fun applyVoiceNow(t: TextToSpeech, name: String?, reload: Boolean = false) = synchronized(voiceThread) {
         runCatching {
             val robot = settings().assistantRobotVoice
-            val voices = t.voices.orEmpty().filter { it.locale.language == "es" && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+            if (reload || voices.spanish.isEmpty()) voices = VoiceList(
+                t.voices.orEmpty().filter { it.locale.language == "es" && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) },
+                runCatching { t.defaultVoice }.getOrNull(),
+            )
+            val known = voices
+            val voices = known.spanish
             // Sin elegir: una voz masculina local si el motor la marca así (TARS es grave), si no la de siempre.
             val chosen = voices.firstOrNull { it.name == name } ?: if (robot) maleVoice(voices) else null
             // Con Internet (y sin voz de robot, que pasa por archivo), la versión de red: más natural y
             // con entonación de pregunta. Sin cobertura, la local. La elegida a mano «de red» se respeta.
             val online = !robot && settings().assistantNetVoice && online() && System.currentTimeMillis() > netVoiceOffUntil
             voiceOnline = online
-            val base = chosen ?: runCatching { t.defaultVoice }.getOrNull()?.takeIf { it.locale.language == "es" }
+            val base = chosen ?: known.default?.takeIf { it.locale.language == "es" }
             val pick = if (online) networkTwin(voices, base) ?: chosen
                 else if (chosen?.isNetworkConnectionRequired == true && !online()) voices.firstOrNull { !it.isNetworkConnectionRequired && it.name.substringBeforeLast('-') == chosen.name.substringBeforeLast('-') } ?: chosen
                 else chosen
-            if (pick != null) t.voice = pick else t.setLanguage(Locale("es", "ES"))
+            // Si ya es la puesta, nada: cambiarla también le cuesta al motor repasar la lista entera.
+            if (known.current == null || pick?.name != known.current.name) {
+                if (pick != null) t.voice = pick else t.setLanguage(Locale("es", "ES"))
+                this.voices = VoiceList(known.spanish, known.default, pick ?: runCatching { t.voice }.getOrNull())
+            }
             val st = settings().assistantRobotStrength
             // Encima del estilo, los ajustes de velocidad y tono del conductor.
             t.setPitch((if (robot) st.pitch else 1f) * settings().assistantPitch / 100f)
             t.setSpeechRate((if (robot) st.rate else 1f) * settings().assistantSpeechRate / 100f)
         }.onFailure { Log.w(TAG, "Voz", it) }
+        Unit
     }
 
     /**
@@ -3516,7 +3570,6 @@ object VoiceAssistant {
         val i = list.indexOf(currentVoice())
         val next = list[(i + 1) % list.size]
         settings().assistantVoiceName = next
-        applyVoice(next)
         testVoice(context)
         return next
     }
@@ -3559,15 +3612,21 @@ object VoiceAssistant {
     fun testNetVoice(context: Context) {
         app = context.applicationContext
         initTts()
-        applyVoice()
-        val net = runCatching { tts?.voice?.isNetworkConnectionRequired == true }.getOrDefault(false)
-        say(when {
-            net -> "Esta es la voz con Internet. ¿Te llevo a casa? ¿Pongo la radio?"
+        afterVoice { say(when {
+            voices.current?.isNetworkConnectionRequired == true -> "Esta es la voz con Internet. ¿Te llevo a casa? ¿Pongo la radio?"
             !settings().assistantNetVoice -> "Voz del coche, sin Internet. ¿Te llevo a casa?"
             settings().assistantRobotVoice -> "Con la voz de robot uso la voz del coche. ¿Te llevo a casa?"
             !online() -> "Ahora no hay Internet: uso la voz del coche. ¿Te llevo a casa?"
             else -> "Este motor de voz no tiene voz con Internet en español. ¿Te llevo a casa?"
-        })
+        }) }
+    }
+
+    /** Ajustes: aplica la voz recién elegida y, cuando ya está puesta, [then]. */
+    private fun afterVoice(then: () -> Unit) {
+        scope.launch {
+            withContext(voiceThread) { tts?.let { applyVoiceNow(it, settings().assistantVoiceName, reload = true) } }
+            then()
+        }
     }
 
     @Volatile private var cloudReply: String? = null
@@ -3581,7 +3640,7 @@ object VoiceAssistant {
     @Volatile private var netRetryId: String? = null
 
     private fun wantsCloud() = settings().assistantCloudVoice && settings().assistantCloudKey != null
-    private fun netSpeaking() = runCatching { tts?.voice?.isNetworkConnectionRequired == true }.getOrDefault(false) && online()
+    private fun netSpeaking() = voices.current?.isNetworkConnectionRequired == true && online()
 
     private fun voiceNotice(): String? {
         val st = settings()
@@ -3676,13 +3735,14 @@ object VoiceAssistant {
     fun testVoice(context: Context) {
         app = context.applicationContext
         initTts()
-        applyVoice()
-        say(
-            Personality.spice(
-                "Hola. Soy Athoox, el asistente del coche. Humor al ${humor()} por ciento.", humor(), null,
-                "Todo listo para el despegue.", "Prometo no abrir ninguna escotilla.",
-            ),
-        )
+        afterVoice {
+            say(
+                Personality.spice(
+                    "Hola. Soy Athoox, el asistente del coche. Humor al ${humor()} por ciento.", humor(), null,
+                    "Todo listo para el despegue.", "Prometo no abrir ninguna escotilla.",
+                ),
+            )
+        }
     }
 
     /**
@@ -3916,17 +3976,21 @@ object VoiceAssistant {
                     val queued = runCatching { written - (tr.playbackHeadPosition.toLong() and 0xffffffffL) }.getOrDefault(0L).coerceAtLeast(0L)
                     readChunk(i, System.currentTimeMillis() + queued * 1000 / rate, pcm.samples.size * 1000L / rate)
                 }
-                val out = gained(pcm.samples)
-                // Lo que va a sonar, antes de escribirlo (write espera a que haya hueco en la pista).
-                echoRef.ref(out, out.size, rate, System.currentTimeMillis())
-                val n = withContext(Dispatchers.IO) { runCatching { tr.write(out, 0, out.size) }.getOrDefault(-1) }
+                val hz = rate
+                val n = withContext(Dispatchers.IO) {
+                    val out = gained(pcm.samples)
+                    // Lo que va a sonar, antes de escribirlo (write espera a que haya hueco en la pista). También para el
+                    // brillo del cristal: hasta la 1.0.139 se le daba después y solo seguía a la voz en el último medio segundo.
+                    echoRef.ref(out, out.size, hz, System.currentTimeMillis())
+                    SpeechPulse.robotSamples(out)
+                    runCatching { tr.write(out, 0, out.size) }.getOrDefault(-1)
+                }
                 if (n < 0 || replyId != rid) return
-                SpeechPulse.robotSamples(out, n)
                 written += n
                 if (i < ids.lastIndex && (_state.value.reply?.length ?: 0) >= LONG_REPLY_CHARS) {
                     // Pausa entre frases (ver GAP_MS): silencio en la pista y se marca cuando empieza a sonar.
                     val gap = ShortArray(rate * GAP_MS / 1000)
-                    val g = withContext(Dispatchers.IO) { runCatching { tr.write(gap, 0, gap.size) }.getOrDefault(-1) }
+                    val g = withContext(Dispatchers.IO) { SpeechPulse.robotSamples(gap); runCatching { tr.write(gap, 0, gap.size) }.getOrDefault(-1) }
                     if (g < 0 || replyId != rid) return
                     val gapStartFrame = written
                     written += g
@@ -3998,7 +4062,7 @@ object VoiceAssistant {
     }
     private val robotPreloaded = java.util.concurrent.ConcurrentHashMap<String, Pcm>()
     private const val ROBOT_CACHE_CHARS = 40
-    private fun robotKey(chunk: String) = "${if (useCloud()) "cloud:" + settings().assistantCloudVoiceName else "local"}|${settings().assistantSpeechRate}|${settings().assistantPitch}|${settings().assistantRobotVoice && settings().assistantRobotStrength.filter}|${settings().assistantRobotStrength}|${runCatching { tts?.voice?.name }.getOrNull()}|$chunk"
+    private fun robotKey(chunk: String) = "${if (useCloud()) "cloud:" + settings().assistantCloudVoiceName else "local"}|${settings().assistantSpeechRate}|${settings().assistantPitch}|${settings().assistantRobotVoice && settings().assistantRobotStrength.filter}|${settings().assistantRobotStrength}|${currentVoice()}|$chunk"
 
     private fun robotFile(id: String) = java.io.File(app.cacheDir, "$id.wav")
 

@@ -71,4 +71,39 @@ class RoadAheadTest {
         // Despacio no hace falta avisar.
         assertNull(AheadWatch().tick(0, 45f, path, near, emptyList()))
     }
+
+    // ── Pasos a nivel: ¿en mi carretera? ──
+
+    /** Vía recta de [n] puntos cada 50 m; el nodo i-ésimo es [first] + i. */
+    private fun straight(id: Long, first: Long, n: Int, highway: String, at: (Double) -> GeoPoint) = RoadWay(id, LongArray(n) { first + it }, (0 until n).map { at(it * 50.0) }, 0, highway)
+
+    @Test fun crossingOnMyStreet() {
+        val street = straight(1, 100, 20, "residential") { pt(0.0, it) }
+        // El nodo 107 está a 350 m del principio; voy por el metro 50.
+        assertEquals(true, RoadAhead.onMyRoad(107, 300.0, pt(1.0, 50.0), 0f, listOf(street)))
+    }
+
+    @Test fun crossingUnderTheBridgeIsNotMine() {
+        val bridge = straight(1, 100, 40, "motorway") { pt(0.0, it) }
+        val dock = straight(2, 500, 20, "residential") { pt(-400 + it, 400.0) } // la calle del puerto, que cruza por debajo
+        val ways = listOf(bridge, dock)
+        assertEquals(false, RoadAhead.onMyRoad(507, 250.0, pt(1.0, 150.0), 0f, ways))
+        // El mismo paso a nivel, yendo por la calle del puerto, sí.
+        assertEquals(true, RoadAhead.onMyRoad(507, 250.0, pt(-300.0, 401.0), 90f, ways))
+    }
+
+    @Test fun crossingOnTheNextStreetIsNotMine() {
+        val mine = straight(1, 100, 20, "tertiary") { pt(0.0, it) }
+        val other = straight(2, 500, 20, "tertiary") { pt(60.0, it) }
+        assertEquals(false, RoadAhead.onMyRoad(508, 300.0, pt(0.0, 100.0), 0f, listOf(mine, other)))
+    }
+
+    @Test fun crossingUnknownWhenTheRoadEndsBefore() {
+        val short = straight(1, 100, 4, "residential") { pt(0.0, it) }
+        assertNull(RoadAhead.onMyRoad(900, 300.0, pt(0.0, 50.0), 0f, listOf(short)))
+        assertNull("sin carretera cargada", RoadAhead.onMyRoad(900, 300.0, pt(0.0, 50.0), 0f, emptyList()))
+        // Por una autovía no hay pasos a nivel, se vea o no lo que sigue.
+        val highway = straight(1, 100, 4, "motorway") { pt(0.0, it) }
+        assertEquals(false, RoadAhead.onMyRoad(900, 300.0, pt(0.0, 50.0), 0f, listOf(highway)))
+    }
 }

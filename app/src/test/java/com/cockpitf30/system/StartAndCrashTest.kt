@@ -1,5 +1,6 @@
 package com.cockpitf30.system
 
+import com.cockpitf30.vehicle.isParked
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,5 +54,24 @@ class StartAndCrashTest {
         assertTrue(out.lines().first().startsWith("12-29 11:02:03.102 pid: 3000"))
         assertTrue("SIGSEGV" in out && "libstagefright" in out && "r0" !in out)
         assertNull(CrashLog.pickNative(listOf("12-29 11:02:03.100 E/AndroidRuntime( 1): FATAL EXCEPTION: main")))
+    }
+
+    @Test
+    fun `aparcado es quieto y con el freno de mano o sin contacto`() {
+        val on = mapOf("can.acc" to "true", "can.handbrake" to "false")
+        assertFalse("en un semáforo", isParked(on, 0))
+        assertTrue(isParked(on + ("can.handbrake" to "true"), 0))
+        assertTrue(isParked(on + ("can.acc" to "false"), null))
+        assertFalse("en marcha con el freno sin soltar del todo", isParked(on + ("can.handbrake" to "true"), 12))
+        assertFalse("sin datos del coche", isParked(emptyMap(), null))
+        assertTrue("sin caja CAN, el servicio de la radio", isParked(mapOf("state.main.acc" to "0"), 0))
+    }
+
+    @Test
+    fun `los cierres de hace semanas ya no salen`() {
+        val now = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.ROOT).parse("29/12/2026 21:22")!!.time
+        assertFalse(CrashLog.recent("30/11/2026 11:54:17 · v1.0.29 · hilo main\njava.lang.AbstractMethodError", now))
+        assertTrue(CrashLog.recent("29/12/2026 19:03:49 · v1.0.139 · se cerró sin dejar error", now))
+        assertTrue("sin fecha, por si acaso, se enseña", CrashLog.recent("algo raro", now))
     }
 }
