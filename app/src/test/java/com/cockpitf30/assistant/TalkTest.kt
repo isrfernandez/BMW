@@ -109,6 +109,19 @@ class TalkTest {
         assertNull(Talk.lastQuestion("Sin preguntas."))
     }
 
+    // «Umm» tiraba la respuesta que ya venía y volvía a preguntar (1.0.145).
+    @Test fun unUmmNoEsUnaFrase() {
+        for (s in listOf("umm", "Um", "mmm", "eh", "ehh", "em", "hum", "hmm", "ah", "uf", "eh… umm")) {
+            assertTrue(s, Talk.isHesitation(s, false)); assertTrue(s, Talk.isHesitation(s, true))
+        }
+        // Mientras piensa, asentir tampoco es otra frase; con la pregunta en el aire, sí que contesta.
+        for (s in listOf("ajá", "vale", "sí", "ya", "a ver", "claro", "sí, claro", "bueno, eh")) {
+            assertTrue(s, Talk.isHesitation(s, true)); assertFalse(s, Talk.isHesitation(s, false))
+        }
+        for (s in listOf("no", "para", "vale ya", "ya vale", "vale vale", "cancela", "silencio", "ya está bien", "hola", "a Roma", "me encantó", "un helado", "", "eh para"))
+            assertFalse(s, Talk.isHesitation(s, true))
+    }
+
     @Test fun frasesSeguidasSeJuntan() {
         assertEquals("Fui a Roma, y a Florencia", Talk.join("Fui a Roma", "y a Florencia"))
         assertEquals("Fui a Roma. Me encantó", Talk.join("Fui a Roma", "Me encantó"))

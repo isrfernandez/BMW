@@ -47,6 +47,19 @@ internal object Talk {
         }
     }
 
+    private val SOUND = Regex("^(?:e+h*|e+m+|u+h*m*|m+h*m*|h+[aeu]?m+|a+h+|o+h+|b?uf+|pf+)$")
+    private val NODS = setOf("aja", "ya", "vale", "ok", "si", "claro", "bueno", "pues", "a", "ver")
+
+    /**
+     * «Umm», «eh…»: alguien pensando en alto (o un ruido), no una frase. En plena charla contaba como otra frase tuya: tiraba la
+     * respuesta que ya venía y volvía a preguntar. Mientras piensa ([thinking]) tampoco dicen nada «ajá», «vale» o «a ver».
+     */
+    fun isHesitation(text: String, thinking: Boolean): Boolean {
+        val t = VoiceCommands.normalize(text)
+        if (t.isBlank() || VoiceCommands.isStopWord(t) || VoiceCommands.stopKinds(t).isNotEmpty()) return false
+        return t.split(' ').all { SOUND.matches(it) || thinking && it in NODS }
+    }
+
     /** Dos frases seguidas, como una sola («Fui a Roma» + «y a Florencia» → «Fui a Roma, y a Florencia»). */
     fun join(before: String?, now: String): String {
         val b = before?.trim().orEmpty()

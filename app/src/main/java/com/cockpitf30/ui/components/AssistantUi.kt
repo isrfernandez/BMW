@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -208,16 +209,18 @@ fun BoxScope.AssistantOverlay() {
         exit = fadeOut() + slideOutVertically { it / 2 },
     ) {
         Row(
-            Modifier.width(820.dp).glassPanel(28.dp, CardTheme.ASSIST.to, smoke = 0.94f).padding(horizontal = 22.dp, vertical = 14.dp),
+            Modifier.width(1000.dp).glassPanel(28.dp, CardTheme.ASSIST.to, smoke = 0.94f).padding(horizontal = 22.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Box(Modifier.size(width = 150.dp, height = 64.dp)) { VoiceWave(CardTheme.ASSIST, s, Modifier.fillMaxSize()) }
+            // El mismo texto mientras habla y al ponerse a escuchar: con uno en cada sitio, al callar volvía a empezar desde arriba.
+            val subtitle = remember { movableContentOf<AssistantState> { SubtitleText(it, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall) } }
             Column(Modifier.weight(1f)) {
                 val heard = s.heard
                 val showReply = (lingering || s.speaking) && heard.isNullOrBlank()
                 if (s.phase == AssistantPhase.LISTENING && showReply) {
-                    SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
+                    subtitle(s)
                     Text(if (s.paused) "En pausa · di «sigue» para continuar" else if (s.micOpening) "Un momento…" else "Te escucho, habla ahora", style = MaterialTheme.typography.bodyMedium, color = if (s.paused || s.micOpening) Cockpit.TextDim else Cockpit.BlueLight)
                 } else if (s.phase == AssistantPhase.LISTENING) {
                     // 1.0.120: mientras piensa también escucha (por si añades algo): se ve «Pensando…».
@@ -226,7 +229,7 @@ fun BoxScope.AssistantOverlay() {
                     Text(if (pensando) "Si quieres añadir algo, sigue hablando" else if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else {
                     if (!heard.isNullOrBlank()) Text("«$heard»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (s.pondering) Text("Pensando…", style = MaterialTheme.typography.headlineSmall) else SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
+                    if (s.pondering) Text("Pensando…", style = MaterialTheme.typography.headlineSmall) else subtitle(s)
                 }
             }
             if (!VoiceAssistant.demoHold) HushButton()

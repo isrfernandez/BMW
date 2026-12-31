@@ -1322,6 +1322,7 @@ object VoiceAssistant {
                 }
                 // Conversación seguida: ha oído algo sin palabras (ruido, la cola de su voz) y queda tiempo.
                 if (followUp && lastPartial == null && error == SpeechRecognizer.ERROR_NO_MATCH && left() > 1_500 && attempt < GOOGLE_RETRIES) {
+                    heardBeganAt = 0L
                     again("sin palabras", fresh = false, ms = left(), cue = true)
                     return
                 }
@@ -1422,9 +1423,30 @@ object VoiceAssistant {
     /** Estamos contestando dentro de una conversación seguida: cambia el «no te he entendido» por charla. */
     @Volatile private var replyingInFollowUp = false
 
+    /** «Umm…» en plena charla: la conversación sigue como estaba (la respuesta que venga de camino, también). */
+    private fun keepThread(text: String, listen: Boolean) {
+        logState("seguida: «${text.take(20)}» no es una frase, sigue la charla")
+        // Ya está contestando: no se le quita la palabra.
+        if (_state.value.phase == AssistantPhase.ANSWERING) return
+        val rest = pausedText?.takeIf { autoResume }
+        autoResume = false
+        listenUntil = 0
+        followUp = false
+        heardBeganAt = 0L
+        _state.update { it.copy(heard = null, followUp = false, paused = false) }
+        if (rest != null) { pausedText = null; echoRef.falseAlarm(); say(rest); return }
+        val thinking = chatInFlight != null
+        if (listen && settings().assistantFollowUp && canListen() && (thinking || ignoredInFollowUp < 3)) {
+            if (!thinking) ignoredInFollowUp++
+            val ms = if (thinking) CHAT_WAIT_MS else maxOf(followMs(), ASKED_MS)
+            if (useGoogle()) listenWithGoogle(followUp = true, timeoutMs = ms, cue = !thinking) else listenFollowUp(ms, paused = false)
+        } else if (_state.value.phase == AssistantPhase.LISTENING) set(if (VoiceModel.isReady(app)) AssistantPhase.WAITING else AssistantPhase.NO_MODEL)
+    }
+
     private fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
         // Antes que nada: ni una pregunta a medias ni el juego se quedan con «¡silencio, Athoox!».
         if (VoiceCommands.hushes(text)) { panic(app, "«${text.take(30)}»"); return }
+        if (inFollowUp && !Quiz.playing && Talk.isHesitation(text, chatInFlight != null)) { keepThread(text, listen); return }
         val wasAuto = autoResume
         autoResume = false
         listenUntil = 0
@@ -1512,6 +1534,7 @@ object VoiceAssistant {
         lastActivityAt = now
         // 1.0.105: charla con Gemini (sigue el hilo), en vez de una frase hecha.
         if (ChatBrain.wants(command, words, inFollowUp) && chatWithGemini(text, command, now, listen, question)) return
+        chatInFlight = null
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
         val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
         var reply = perform(command, now)
@@ -1570,7 +1593,8 @@ object VoiceAssistant {
         val before = chatInFlight?.takeIf { now - it.second < JOIN_MS }
         val said = Talk.join(before?.first, text)
         if (before != null) logState("charla: junto «${before.first.take(25)}» + «${text.take(25)}»")
-        chatInFlight = said to now
+        val flight = said to now
+        chatInFlight = flight
         val who = speaker.current(passengers(now), now)
         val prompt = ChatBrain.prompt(said, conversation.recent(now), humor(), Personality.userName, passengers = passengers(),
             answering = question ?: chatQuestion.takeIf { before != null }, trip = tripContext(copilotSnapshot(now)),
@@ -1612,9 +1636,10 @@ object VoiceAssistant {
                 // hablando (añades algo), también: lo tuyo llegará y se contestará todo junto.
                 var w = 0L
                 // 1.0.144: al «mmm» se le espera poco. Si se atasca (pasó con «Mmm…»), la respuesta le pasa por encima.
-                fun fillerStuck() = _state.value.phase == AssistantPhase.ANSWERING && fillerId == replyId && System.currentTimeMillis() - speechStartedAt > FILLER_MAX_MS
+                fun fillerStuck() = _state.value.phase == AssistantPhase.ANSWERING && fillerId == replyId &&
+                    System.currentTimeMillis() - (if (voicedAt > 0L) voicedAt else speechStartedAt) > FILLER_MAX_MS
                 while (seq == hushSeq && mine == thinkingId && w < ANNOUNCE_WAIT_MS && !fillerStuck() &&
-                    (_state.value.phase == AssistantPhase.ANSWERING || (_state.value.phase == AssistantPhase.LISTENING && !quietListening()))) { delay(80); w += 80 }
+                    (_state.value.phase == AssistantPhase.ANSWERING || _state.value.phase == AssistantPhase.LOADING || (_state.value.phase == AssistantPhase.LISTENING && !quietListening()))) { delay(80); w += 80 }
                 if (seq != hushSeq || mine != thinkingId) return@launch
                 // Nadie habla: se cierra la escucha de mientras pensaba y contesta.
                 if (_state.value.phase == AssistantPhase.LISTENING) stopThinkListen()
@@ -1636,7 +1661,9 @@ object VoiceAssistant {
                     else -> maxOf(followMs(), ASKED_MS)
                 })
             } finally {
-                if (mine == thinkingId) { _state.update { it.copy(thinking = false) }; if (chatInFlight?.first == said) chatInFlight = null }
+                if (mine == thinkingId) _state.update { it.copy(thinking = false) }
+                // También si otra orden la dejó atrás: se quedaba «esperando respuesta» y cualquier ruido contaba como charla.
+                if (chatInFlight === flight) chatInFlight = null
             }
         }
         return true
@@ -1691,7 +1718,8 @@ object VoiceAssistant {
     private fun quietListening(): Boolean {
         val s = _state.value
         return s.phase == AssistantPhase.WAITING || s.phase == AssistantPhase.NO_MODEL ||
-            (s.phase == AssistantPhase.LISTENING && s.heard.isNullOrBlank() && heardBeganAt == 0L)
+            // Un ruido que no se convierte en palabras no es que sigas hablando: la respuesta esperaba hasta 9 s por él.
+            (s.phase == AssistantPhase.LISTENING && s.heard.isNullOrBlank() && (heardBeganAt == 0L || System.currentTimeMillis() - heardBeganAt > NOISE_MS))
     }
 
     /** Cierra la escucha de mientras pensaba (vuelve Vosk a la espera de «Athoox»). */
@@ -1715,6 +1743,8 @@ object VoiceAssistant {
         ))
     }
     private const val THINK_FILLER_MS = 2_600L
+    /** Empezó a oírse algo y en este tiempo no ha salido ni una palabra. */
+    private const val NOISE_MS = 2_500L
     /** Lo más que se espera a que acabe esa frase corta cuando la respuesta ya está. */
     private const val FILLER_MAX_MS = 6_000L
     /** Frases seguidas: lo que dices mientras piensa la anterior se junta con ella. */
@@ -3596,6 +3626,8 @@ object VoiceAssistant {
     @Volatile private var speechOffsets: List<Int> = emptyList()
     @Volatile private var lastChunkId: String? = null
     private var speechStartedAt = 0L
+    /** Desde cuándo suena de verdad; 0 si aún no. */
+    private var voicedAt = 0L
     private var speechEstimateMs = 0L
     /** Cómo acabó la última frase (Diagnóstico): para ver si se corta y por qué. */
     @Volatile var lastSpeechEnd: String? = null; private set
@@ -3885,7 +3917,7 @@ object VoiceAssistant {
      */
     @Volatile private var hushSeq = 0
 
-    private fun hush(why: String) { hushSeq++; _state.update { it.copy(thinking = false) }; logState("callado: $why") }
+    private fun hush(why: String) { hushSeq++; chatInFlight = null; _state.update { it.copy(thinking = false) }; logState("callado: $why") }
 
     /** Lo último que dijo (para no tomar su eco por una orden). */
     private var lastSaid = ""
@@ -3928,6 +3960,7 @@ object VoiceAssistant {
         val chunks = written.map { it.replace("Athoox", "Átox") }
         lastChunkId = "$replyId#${chunks.size - 1}"
         speechStartedAt = System.currentTimeMillis()
+        voicedAt = 0L
         speechEstimateMs = text.length * 75L
         val t = tts
         if (t != null && ttsReady && settings().assistantSpeaks && chunks.isNotEmpty()) {
@@ -4377,6 +4410,7 @@ object VoiceAssistant {
      */
     private fun markSpeechStarted() {
         val now = System.currentTimeMillis()
+        voicedAt = now
         if (!_state.value.voiced && now - speechStartedAt > 1_500) logState("la voz ha tardado ${now - speechStartedAt} ms en salir")
         _state.update { it.copy(replyUntil = maxOf(it.replyUntil, now + MIN_SHOWN_MS), voiced = true) }
     }

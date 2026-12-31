@@ -56,6 +56,7 @@ fun SubtitleText(s: AssistantState, modifier: Modifier = Modifier, style: TextSt
     key(text) {
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
         var y by remember { mutableFloatStateOf(0f) }
+        var placed by remember { mutableStateOf(false) }
         val state by rememberUpdatedState(s)
         val lh = if (style.lineHeight.isSp) style.lineHeight else style.fontSize * 1.3f
         val maxH = with(LocalDensity.current) { (lh * LINES).toDp() }
@@ -74,6 +75,9 @@ fun SubtitleText(s: AssistantState, modifier: Modifier = Modifier, style: TextSt
                     target = subtitleScroll(line + frac - 0.5f, l.lineCount) * (l.size.height.toFloat() / l.lineCount)
                     val dt = if (last == 0L) 0f else ((t - last) / 1e3f).coerceAtMost(0.1f)
                     last = t
+                    // Vuelve a la vista cuando ya ha callado: directo a su sitio, sin recorrerlo otra vez.
+                    if (!placed && !state.speaking) y = target
+                    placed = true
                     y += (target - y) * (1f - exp(-dt / SMOOTH_S))
                 }
                 // Ha callado y ya está en su sitio: ni un fotograma de más.
