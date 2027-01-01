@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +40,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,7 +90,7 @@ private fun rememberNow(): Long {
 }
 
 /** Texto de estado de la tarjeta del Inicio. */
-fun assistantStatus(s: AssistantState, now: Long): String = if (s.pondering) "Pensando…" else when (s.phase) {
+fun assistantStatus(s: AssistantState, now: Long): String = if (com.cockpitf30.assistant.Silence.total.value && s.phase != AssistantPhase.OFF) "Di «despierta, Athoox»" else if (s.pondering) "Pensando…" else when (s.phase) {
     AssistantPhase.OFF -> "Desactivado · toca para activarlo"
     AssistantPhase.NO_PERMISSION -> "Toca para permitir el micrófono"
     AssistantPhase.DOWNLOADING -> "Descargando la voz (${VoiceModel.SIZE_MB} MB)… ${((s.progress ?: 0f) * 100).toInt()} %"
@@ -172,12 +177,13 @@ fun AssistantCardBody() {
     val s by VoiceAssistant.state.collectAsStateWithLifecycle()
     val now = rememberNow()
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Text("ASISTENTE DE VOZ", style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim)
+        val total by com.cockpitf30.assistant.Silence.total.collectAsStateWithLifecycle()
+        Text(if (total) "EN SILENCIO" else "ASISTENTE DE VOZ", style = MaterialTheme.typography.labelMedium, color = if (total) Cockpit.Copper else Cockpit.TextDim)
         Box(Modifier.weight(1f))
         Text("Athoox", style = MaterialTheme.typography.headlineSmall)
         // En silencio («desconecta»): se ve hasta cuándo, salvo mientras escucha o habla.
         val silentUntil by com.cockpitf30.assistant.Silence.until.collectAsStateWithLifecycle()
-        val silent = !s.active && silentUntil > now
+        val silent = !total && !s.active && silentUntil > now
         Text(
             if (silent) "En silencio hasta las " + java.time.Instant.ofEpochMilli(silentUntil).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
                 .let { "%d:%02d".format(it.hour, it.minute) } + " · solo avisos" else assistantStatus(s, now),
@@ -203,16 +209,18 @@ fun BoxScope.AssistantOverlay() {
         exit = fadeOut() + slideOutVertically { it / 2 },
     ) {
         Row(
-            Modifier.width(820.dp).glassPanel(28.dp, CardTheme.ASSIST.to, smoke = 0.94f).padding(horizontal = 22.dp, vertical = 14.dp),
+            Modifier.width(1000.dp).glassPanel(28.dp, CardTheme.ASSIST.to, smoke = 0.94f).padding(horizontal = 22.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Box(Modifier.size(width = 150.dp, height = 64.dp)) { VoiceWave(CardTheme.ASSIST, s, Modifier.fillMaxSize()) }
+            // El mismo texto mientras habla y al ponerse a escuchar: con uno en cada sitio, al callar volvía a empezar desde arriba.
+            val subtitle = remember { movableContentOf<AssistantState> { SubtitleText(it, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall) } }
             Column(Modifier.weight(1f)) {
                 val heard = s.heard
                 val showReply = (lingering || s.speaking) && heard.isNullOrBlank()
                 if (s.phase == AssistantPhase.LISTENING && showReply) {
-                    SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
+                    subtitle(s)
                     Text(if (s.paused) "En pausa · di «sigue» para continuar" else if (s.micOpening) "Un momento…" else "Te escucho, habla ahora", style = MaterialTheme.typography.bodyMedium, color = if (s.paused || s.micOpening) Cockpit.TextDim else Cockpit.BlueLight)
                 } else if (s.phase == AssistantPhase.LISTENING) {
                     // 1.0.120: mientras piensa también escucha (por si añades algo): se ve «Pensando…».
@@ -221,9 +229,30 @@ fun BoxScope.AssistantOverlay() {
                     Text(if (pensando) "Si quieres añadir algo, sigue hablando" else if (s.engine == "Google") "Con el reconocedor de Google" else if (s.followUp) "Puedes seguir sin decir «Hola Athoox»" else "Di qué quieres: gasolineras, vehículo, tiempo…", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim)
                 } else {
                     if (!heard.isNullOrBlank()) Text("«$heard»", style = MaterialTheme.typography.bodyMedium, color = Cockpit.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (s.pondering) Text("Pensando…", style = MaterialTheme.typography.headlineSmall) else SubtitleText(s, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmall)
+                    if (s.pondering) Text("Pensando…", style = MaterialTheme.typography.headlineSmall) else subtitle(s)
                 }
             }
+            if (!VoiceAssistant.demoHold) HushButton()
         }
     }
+}
+
+/**
+ * Botón del pánico: «Silencio» lo calla del todo, igual que decir «¡silencio, Athoox!»; ya callado, «Despertar». Solo con el
+ * dedo: si cogiera el foco del iDrive, se metería en medio cada vez que habla.
+ */
+@Composable
+private fun HushButton() {
+    val ctx = LocalContext.current
+    val total by com.cockpitf30.assistant.Silence.total.collectAsStateWithLifecycle()
+    val tint = if (total) Cockpit.BlueLight else Cockpit.Copper
+    Box(
+        Modifier.height(56.dp).glassPanel(28.dp, tint, smoke = 0.5f)
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (com.cockpitf30.assistant.Silence.total.value) VoiceAssistant.awaken(ctx, "botón") else VoiceAssistant.panic(ctx, "botón")
+                }
+            }.padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(if (total) "Despertar" else "Silencio", style = MaterialTheme.typography.titleMedium, color = tint) }
 }

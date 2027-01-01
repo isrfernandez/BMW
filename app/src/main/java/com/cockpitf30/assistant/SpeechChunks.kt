@@ -8,6 +8,9 @@ package com.cockpitf30.assistant
 object SpeechChunks {
     const val MAX = 200
 
+    /** Silencio que hay que añadir para que una pista con [buffer] muestras de búfer empiece a sonar habiendo escrito solo [written]. */
+    fun padFrames(written: Long, buffer: Int): Int = if (written in 1 until buffer) (buffer - written).toInt() else 0
+
     fun split(text: String, max: Int = MAX): List<String> {
         val clean = text.replace(Regex("\\s+"), " ").trim()
         if (clean.isEmpty()) return emptyList()

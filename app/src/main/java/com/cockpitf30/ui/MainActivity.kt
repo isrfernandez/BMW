@@ -183,6 +183,12 @@ class MainActivity : ComponentActivity() {
         }
         // Teclas propias de la radio que se han enseñado: pasan a ser la tecla estándar.
         val event = IDriveInput.translate(raw)
+        // Con la intro en pantalla, OK o Atrás la saltan (y no hacen nada más: ni al repetirse ni al soltar).
+        if (event.action == KeyEvent.ACTION_DOWN && (IDriveInput.isCenter(event.keyCode) || event.keyCode == KeyEvent.KEYCODE_BACK) &&
+            com.cockpitf30.ui.components.Startup.skip()) {
+            swallowKey = raw.keyCode
+            return true
+        }
         if (event.keyCode == KeyEvent.KEYCODE_BACK && raw.keyCode != KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) onBackPressedDispatcher.onBackPressed()
             return true

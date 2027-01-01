@@ -162,6 +162,11 @@ class AppSettings(context: Context) {
         get() = prefs.getInt("wake_sensitivity", 1)
         set(value) = prefs.edit().putInt("wake_sensitivity", value.coerceIn(0, 2)).apply()
 
+    /** «¡Silencio, Athoox!»: sigue mudo aunque se apague la radio, hasta que lo despierten. */
+    var assistantHushed: Boolean
+        get() = prefs.getBoolean("assistant_hushed", false)
+        set(value) = prefs.edit().putBoolean("assistant_hushed", value).apply()
+
     /** Tras responder, seguir escuchando unos segundos sin «Hola Athos» (conversación seguida). */
     var assistantFollowUp: Boolean
         get() = prefs.getBoolean("assistant_follow_up", true)

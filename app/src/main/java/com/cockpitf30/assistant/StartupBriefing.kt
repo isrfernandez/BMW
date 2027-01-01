@@ -57,6 +57,7 @@ object StartupBriefing {
 
     /** Lo dice ya (botón «Probar ahora» de Ajustes). */
     fun speak(ctx: Context) {
+        if (Silence.total.value) { VoiceAssistant.note("Briefing omitido: en silencio total"); over.value = true; return }
         val s = AppSettings(ctx)
         val text = Briefing.text(input(ctx))
         VoiceAssistant.note("Briefing: se dice")

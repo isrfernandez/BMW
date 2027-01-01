@@ -83,7 +83,7 @@ object DriverMemory {
         return null
     }
 
-    private val RESERVED = setOf(Command.Cancel, Command.No, Command.Yes, Command.Quiet, Command.Pause, Command.Another)
+    private val RESERVED = setOf(Command.Cancel, Command.No, Command.Yes, Command.Quiet, Command.Hush, Command.Unsilence, Command.Pause, Command.Another)
 }
 
 /**

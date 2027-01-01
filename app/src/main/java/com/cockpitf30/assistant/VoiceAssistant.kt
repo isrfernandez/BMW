@@ -190,6 +190,8 @@ object VoiceAssistant {
     private const val BARGE_STABLE_MS = 700L
     /** Lo mismo para una orden de corte inconfundible («cancela», «detente»…), buscada en todo lo transcrito. */
     private const val STRONG_STABLE_MS = 200L
+    /** Tras cortarlo con «silencio», cuánto se espera a oír su nombre detrás. */
+    private const val NAME_AFTER_MS = 1_800L
     /** Letras hacia atrás que pueden volver como eco (el eco llega con 1-3 s de retraso, ~14 letras/s). */
     private const val RECENT_ECHO_CHARS = 110
     /** Pausa entre frases de una explicación larga: sin su voz sonando se te oye limpio («para», «cancela»). */
@@ -206,6 +208,8 @@ object VoiceAssistant {
     private const val MAPS_AFTER_MS = 1_200L
     /** Cola del altavoz tras el último audio (latencia de salida de la radio). */
     private const val TAIL_MS = 120L
+    /** Sin avanzar la pista de su voz este tiempo, se da por atascada (con Bluetooth tarda algo en arrancar). */
+    private const val TRACK_STUCK_MS = 3_000L
     /** Reintentos de Google en un mismo turno (fallos al abrirse, o ruido sin palabras). */
     private const val GOOGLE_RETRIES = 2
 
@@ -567,7 +571,10 @@ object VoiceAssistant {
         if (!aecLogged) { aecLogged = true; logState("cancelador de eco del sistema: " + if (echo?.enabled == true) "sí" else "no (la voz encima se confunde con su eco)") }
         // Dos reconocedores: uno restringido a la frase de activación (mucho más fiable que buscarla en
         // texto libre, porque el modelo no conoce «BMW») y otro libre para la orden.
-        val wakeRec = Recognizer(m, RATE.toFloat(), VoiceCommands.WAKE_GRAMMAR).apply { setWords(true) }
+        // En silencio total cambia de frases: solo atiende a las que lo despiertan.
+        fun wakeRecognizer(hushed: Boolean) = Recognizer(m, RATE.toFloat(), if (hushed) VoiceCommands.AWAKE_GRAMMAR else VoiceCommands.WAKE_GRAMMAR).apply { setWords(true) }
+        var hushed = Silence.total.value
+        var wakeRec = wakeRecognizer(hushed)
         val cmdRec = Recognizer(m, RATE.toFloat())
         // Huella de voz (si alguien la ha enseñado): quién dice «Hola Athoox» y quién da la orden.
         // Mientras habla la radio solo se escucha «Hola Athos», para poder interrumpirla
@@ -594,18 +601,22 @@ object VoiceAssistant {
         /** Lo último que oyó (bloques de 100 ms), para no perder el principio al cortarla. */
         val preroll = ArrayDeque<ShortArray>()
         val gate = WakeGate()
+        /** «Silencio» ya lo ha cortado; hasta esta hora se mira si detrás venía su nombre (botón del pánico). */
+        var nameUntil = 0L
+        /** Lo último que se ha oído, escrito por el reconocedor libre. */
+        fun reheard(blocks: Int): String {
+            val said = StringBuilder()
+            freeRec.reset()
+            for (b in preroll.toList().takeLast(blocks)) if (freeRec.acceptWaveForm(b, b.size)) said.append(JSONObject(freeRec.result).optString("text")).append(' ')
+            said.append(JSONObject(freeRec.finalResult).optString("text"))
+            freeRec.reset()
+            return said.toString().trim()
+        }
         /** Un nombre dudoso se repasa con el reconocedor libre antes de darse por llamado. */
         fun calledMe(name: String, trailing: Boolean): Boolean {
             if (settings().wakeSensitivity >= 2 || !WakeGate.doubtful(name)) return true
             val t0 = System.currentTimeMillis()
-            val said = StringBuilder()
-            freeRec.reset()
-            for (b in preroll.toList().takeLast(if (trailing) CHECK_LONG_BLOCKS else CHECK_BLOCKS)) {
-                if (freeRec.acceptWaveForm(b, b.size)) said.append(JSONObject(freeRec.result).optString("text")).append(' ')
-            }
-            said.append(JSONObject(freeRec.finalResult).optString("text"))
-            freeRec.reset()
-            val heard = said.toString().trim()
+            val heard = reheard(if (trailing) CHECK_LONG_BLOCKS else CHECK_BLOCKS)
             val now = System.currentTimeMillis()
             return gate.accept(heard, now).also { ok -> logState("«$name» repasado en ${now - t0} ms: sonaba «${heard.takeLast(50)}» → " + if (ok) "me llamas" else "no es a mí") }
         }
@@ -653,8 +664,20 @@ object VoiceAssistant {
                     if (kotlin.math.abs(lvl - shown) >= 0.04f || (lvl == 0f && shown != 0f)) _state.update { it.copy(level = lvl) }
                 }
                 if (resetRecognizer) {
-                    resetRecognizer = false; wakeRec.reset(); cmdRec.reset(); bargeRec.reset(); freeRec.reset(); lastPartial = ""
+                    resetRecognizer = false; wakeRec.reset(); cmdRec.reset(); lastPartial = ""
+                    if (nameUntil == 0L) { bargeRec.reset(); freeRec.reset() }
                     utterance.clear(); speaking = false
+                }
+                if (hushed != Silence.total.value) { hushed = !hushed; wakeRec.close(); wakeRec = wakeRecognizer(hushed); lastPartial = "" }
+                if (nameUntil != 0L) {
+                    // «Silencio…» ya lo ha cortado: si detrás dice «…Athoox», no es solo esta frase, es el botón del pánico.
+                    val closed = JSONObject(if (bargeRec.acceptWaveForm(buf, n)) bargeRec.result else bargeRec.partialResult).let { it.optString("text").ifBlank { it.optString("partial") } }
+                    val free = JSONObject(if (freeRec.acceptWaveForm(buf, n)) freeRec.result else freeRec.partialResult).let { it.optString("text").ifBlank { it.optString("partial") } }
+                    val named = VoiceCommands.hushes(closed) || VoiceCommands.hushes(free)
+                    if (named || muted || now > nameUntil) {
+                        nameUntil = 0L; bargeRec.reset(); freeRec.reset()
+                        if (named) withContext(Dispatchers.Main) { safely("silencio total") { panic(app, "«$free» mientras hablaba") } }
+                    }
                 }
                 // Por si no llega el aviso de fin de la voz: nunca más de 30 s sordo.
                 // Una explicación larga (con la voz TARS, lenta) pasa de 30 s: solo se da por perdido si ya no suena.
@@ -690,12 +713,21 @@ object VoiceAssistant {
                     // El parcial libre crece sin parar mientras suena la voz: se reinicia de vez en cuando.
                     if (fRaw.length > 120) freeRec.reset()
                     if (gFinal && wakeHit == null) bargeRec.reset()
+                    // «¡Silencio, Athoox!» encima de su voz: la lista cerrada lo oye mejor que el libre, y con la frase ya entera
+                    // no hay que esperar a que diga su nombre después.
+                    if ((VoiceCommands.hushes(fRaw) || gFinal && VoiceCommands.hushes(gRaw) && confidence(gJson) >= HUSH_OVER_CONF) && !saysItNow("silencio")) {
+                        bargeHit = null; checkUntil = 0L; nameUntil = 0L
+                        bargeRec.reset(); freeRec.reset()
+                        withContext(Dispatchers.Main) { safely("silencio total") { panic(app, "«${gRaw.takeLast(30)}» mientras hablaba; libre: «${fRaw.takeLast(30)}»") } }
+                        continue
+                    }
                     val hit = wakeHit ?: wordHit
                     if (hit != bargeHit) { bargeHit = hit; bargeSince = now }
                     val stableMs = if (wakeHit == null && strong != null) STRONG_STABLE_MS else BARGE_STABLE_MS
                     if (hit != null && (gFinal && wakeHit != null || fFinal && wordHit != null || now - bargeSince >= stableMs)) {
                         bargeHit = null; checkUntil = 0L
-                        bargeRec.reset(); freeRec.reset()
+                        // Tras «silencio» se sigue oyendo la misma frase, por si acaba en su nombre.
+                        if (hit == "silencio") nameUntil = now + NAME_AFTER_MS else { bargeRec.reset(); freeRec.reset() }
                         val ratio = voiceOverEcho(echoLevels).second
                         _state.update { it.copy(lastText = "(hablando) $hit") }
                         withContext(Dispatchers.Main) { safely("interrupción") { logState("oído mientras habla: «$hit» (micro ${"%.1f".format(ratio)}× su eco; libre: «${fRaw.takeLast(40)}»)"); onBargeIn(hit) } }
@@ -763,6 +795,13 @@ object VoiceAssistant {
                             utterance.append(clean)
                             utteranceAt = now
                             if (listenUntil > 0) listenUntil = maxOf(listenUntil, now + END_SILENCE_UNSURE_MS + 1_000)
+                        } else if (hushed && VoiceCommands.awakes(clean) || !hushed && VoiceCommands.hushes(clean)) {
+                            val conf = confidence(json)
+                            val t0 = System.currentTimeMillis()
+                            val heard = if (conf < 0.5) "" else reheard(CHECK_LONG_BLOCKS)
+                            val sure = VoiceCommands.meantIt(hushed, conf, heard)
+                            logState("«$clean» (confianza ${"%.2f".format(conf)}; repasado en ${System.currentTimeMillis() - t0} ms, sonaba «${heard.takeLast(40)}») → " + if (sure) (if (hushed) "despierto" else "silencio total") else "no es a mí")
+                            if (sure) withContext(Dispatchers.Main) { safely("silencio total") { if (hushed) awaken(app, "«$clean»") else panic(app, "«$clean»") } }
                         } else if (wakeAccepted(json, clean, settings().wakeSensitivity)) {
                             // ¿Ha seguido hablando tras «Hola Athoox» sin esperar al pitido? (palabras [unk] detrás del nombre)
                             val trailing = text.substringAfterLast(clean.substringAfterLast(' '), "")
@@ -875,6 +914,12 @@ object VoiceAssistant {
         return ok
     }
 
+    /** Confianza media de las palabras de verdad de la frase (sin los [unk]). */
+    private fun confidence(json: JSONObject): Double {
+        val words = json.optJSONArray("result") ?: return 1.0
+        return (0 until words.length()).map { words.getJSONObject(it) }.filter { it.optString("word") != "[unk]" }.map { it.optDouble("conf", 1.0) }.ifEmpty { listOf(1.0) }.average()
+    }
+
     /** ¿Están las últimas palabras (la orden [hit]) reconocidas con confianza alta? */
     private fun bargeConfident(json: JSONObject, hit: String): Boolean {
         val words = json.optJSONArray("result") ?: return true
@@ -918,6 +963,7 @@ object VoiceAssistant {
         when (_state.value.phase) {
             AssistantPhase.WAITING -> {
                 val rest = VoiceCommands.afterWakeWord(text) ?: return
+                if (Silence.total.value) { showHushed(); return }
                 // «Hola Athoox, rendimiento» de un tirón: solo las órdenes rápidas de pantalla (una palabra,
                 // que el modelo pequeño no confunde). Lo demás lo escucha Google tras el pitido: antes se
                 // ejecutaba lo que hubiera entendido Vosk, que a menudo era otra cosa.
@@ -1014,6 +1060,7 @@ object VoiceAssistant {
 
     private fun wake() {
         if (demoHold) return
+        if (Silence.total.value) { showHushed(); return }
         ignoredInFollowUp = 0
         val spoke = spokeAfterWake
         spokeAfterWake = false
@@ -1050,6 +1097,7 @@ object VoiceAssistant {
     fun tap(context: Context) {
         app = context.applicationContext
         if (demoHold) { logState("demo: toque ignorado (no escucho durante la demo)"); return }
+        if (Silence.total.value && settings().assistantEnabled) { showHushed(); return }
         when (_state.value.phase) {
             AssistantPhase.WAITING, AssistantPhase.ANSWERING -> {
                 noteCut("tocaste el asistente")
@@ -1274,6 +1322,7 @@ object VoiceAssistant {
                 }
                 // Conversación seguida: ha oído algo sin palabras (ruido, la cola de su voz) y queda tiempo.
                 if (followUp && lastPartial == null && error == SpeechRecognizer.ERROR_NO_MATCH && left() > 1_500 && attempt < GOOGLE_RETRIES) {
+                    heardBeganAt = 0L
                     again("sin palabras", fresh = false, ms = left(), cue = true)
                     return
                 }
@@ -1374,7 +1423,30 @@ object VoiceAssistant {
     /** Estamos contestando dentro de una conversación seguida: cambia el «no te he entendido» por charla. */
     @Volatile private var replyingInFollowUp = false
 
+    /** «Umm…» en plena charla: la conversación sigue como estaba (la respuesta que venga de camino, también). */
+    private fun keepThread(text: String, listen: Boolean) {
+        logState("seguida: «${text.take(20)}» no es una frase, sigue la charla")
+        // Ya está contestando: no se le quita la palabra.
+        if (_state.value.phase == AssistantPhase.ANSWERING) return
+        val rest = pausedText?.takeIf { autoResume }
+        autoResume = false
+        listenUntil = 0
+        followUp = false
+        heardBeganAt = 0L
+        _state.update { it.copy(heard = null, followUp = false, paused = false) }
+        if (rest != null) { pausedText = null; echoRef.falseAlarm(); say(rest); return }
+        val thinking = chatInFlight != null
+        if (listen && settings().assistantFollowUp && canListen() && (thinking || ignoredInFollowUp < 3)) {
+            if (!thinking) ignoredInFollowUp++
+            val ms = if (thinking) CHAT_WAIT_MS else maxOf(followMs(), ASKED_MS)
+            if (useGoogle()) listenWithGoogle(followUp = true, timeoutMs = ms, cue = !thinking) else listenFollowUp(ms, paused = false)
+        } else if (_state.value.phase == AssistantPhase.LISTENING) set(if (VoiceModel.isReady(app)) AssistantPhase.WAITING else AssistantPhase.NO_MODEL)
+    }
+
     private fun execute(text: String, inFollowUp: Boolean = false, listen: Boolean = true) {
+        // Antes que nada: ni una pregunta a medias ni el juego se quedan con «¡silencio, Athoox!».
+        if (VoiceCommands.hushes(text)) { panic(app, "«${text.take(30)}»"); return }
+        if (inFollowUp && !Quiz.playing && Talk.isHesitation(text, chatInFlight != null)) { keepThread(text, listen); return }
         val wasAuto = autoResume
         autoResume = false
         listenUntil = 0
@@ -1462,6 +1534,7 @@ object VoiceAssistant {
         lastActivityAt = now
         // 1.0.105: charla con Gemini (sigue el hilo), en vez de una frase hecha.
         if (ChatBrain.wants(command, words, inFollowUp) && chatWithGemini(text, command, now, listen, question)) return
+        chatInFlight = null
         val quick = command is Command.Open && VoiceCommands.quick(text) != null
         val denied = command is Command.Open && command.screen == Screen.DIAGNOSTICS && !com.cockpitf30.system.Profiles.current(app).capi
         var reply = perform(command, now)
@@ -1520,7 +1593,8 @@ object VoiceAssistant {
         val before = chatInFlight?.takeIf { now - it.second < JOIN_MS }
         val said = Talk.join(before?.first, text)
         if (before != null) logState("charla: junto «${before.first.take(25)}» + «${text.take(25)}»")
-        chatInFlight = said to now
+        val flight = said to now
+        chatInFlight = flight
         val who = speaker.current(passengers(now), now)
         val prompt = ChatBrain.prompt(said, conversation.recent(now), humor(), Personality.userName, passengers = passengers(),
             answering = question ?: chatQuestion.takeIf { before != null }, trip = tripContext(copilotSnapshot(now)),
@@ -1538,11 +1612,13 @@ object VoiceAssistant {
                 val started = System.currentTimeMillis()
                 // 1.0.115: si tarda, dice algo corto («Mmm, déjame pensar») y el panel sigue a la vista. 1.0.120: más
                 // tarde (2,6 s) y nunca mientras sigues hablando: antes te pisaba si encadenabas otra frase.
+                var fillerId: String? = null
                 val filler = launch {
                     delay(THINK_FILLER_MS)
                     if (seq == hushSeq && mine == thinkingId && quietListening() && settings().assistantSpeaks) {
                         stopThinkListen()
                         say(Personality.recent.choose(Talk.THINKING) ?: Talk.THINKING.first(), plain = true)
+                        fillerId = replyId
                         _state.update { it.copy(thinking = true) }
                     }
                 }
@@ -1559,12 +1635,16 @@ object VoiceAssistant {
                 // Si está diciendo algo (el «mmm» o un radar), la respuesta espera: antes se tiraba. Y si estás
                 // hablando (añades algo), también: lo tuyo llegará y se contestará todo junto.
                 var w = 0L
-                while (seq == hushSeq && mine == thinkingId && w < ANNOUNCE_WAIT_MS &&
-                    (_state.value.phase == AssistantPhase.ANSWERING || (_state.value.phase == AssistantPhase.LISTENING && !quietListening()))) { delay(80); w += 80 }
+                // 1.0.144: al «mmm» se le espera poco. Si se atasca (pasó con «Mmm…»), la respuesta le pasa por encima.
+                fun fillerStuck() = _state.value.phase == AssistantPhase.ANSWERING && fillerId == replyId &&
+                    System.currentTimeMillis() - (if (voicedAt > 0L) voicedAt else speechStartedAt) > FILLER_MAX_MS
+                while (seq == hushSeq && mine == thinkingId && w < ANNOUNCE_WAIT_MS && !fillerStuck() &&
+                    (_state.value.phase == AssistantPhase.ANSWERING || _state.value.phase == AssistantPhase.LOADING || (_state.value.phase == AssistantPhase.LISTENING && !quietListening()))) { delay(80); w += 80 }
                 if (seq != hushSeq || mine != thinkingId) return@launch
                 // Nadie habla: se cierra la escucha de mientras pensaba y contesta.
                 if (_state.value.phase == AssistantPhase.LISTENING) stopThinkListen()
-                if (!idle()) { logState("charla descartada (ocupado: ${_state.value.phase})"); return@launch }
+                if (fillerStuck()) logState("«${_state.value.reply}» no terminaba: contesto igual")
+                else if (!idle()) { logState("charla descartada (ocupado: ${_state.value.phase})"); return@launch }
                 chatInFlight = null
                 if (answer == null && (question != null || command is Command.Unknown || command == Command.Chat("chat.answer"))) { sayNoAnswer(said, command); return@launch }
                 val at = System.currentTimeMillis()
@@ -1581,7 +1661,9 @@ object VoiceAssistant {
                     else -> maxOf(followMs(), ASKED_MS)
                 })
             } finally {
-                if (mine == thinkingId) { _state.update { it.copy(thinking = false) }; if (chatInFlight?.first == said) chatInFlight = null }
+                if (mine == thinkingId) _state.update { it.copy(thinking = false) }
+                // También si otra orden la dejó atrás: se quedaba «esperando respuesta» y cualquier ruido contaba como charla.
+                if (chatInFlight === flight) chatInFlight = null
             }
         }
         return true
@@ -1636,7 +1718,8 @@ object VoiceAssistant {
     private fun quietListening(): Boolean {
         val s = _state.value
         return s.phase == AssistantPhase.WAITING || s.phase == AssistantPhase.NO_MODEL ||
-            (s.phase == AssistantPhase.LISTENING && s.heard.isNullOrBlank() && heardBeganAt == 0L)
+            // Un ruido que no se convierte en palabras no es que sigas hablando: la respuesta esperaba hasta 9 s por él.
+            (s.phase == AssistantPhase.LISTENING && s.heard.isNullOrBlank() && (heardBeganAt == 0L || System.currentTimeMillis() - heardBeganAt > NOISE_MS))
     }
 
     /** Cierra la escucha de mientras pensaba (vuelve Vosk a la espera de «Athoox»). */
@@ -1660,6 +1743,10 @@ object VoiceAssistant {
         ))
     }
     private const val THINK_FILLER_MS = 2_600L
+    /** Empezó a oírse algo y en este tiempo no ha salido ni una palabra. */
+    private const val NOISE_MS = 2_500L
+    /** Lo más que se espera a que acabe esa frase corta cuando la respuesta ya está. */
+    private const val FILLER_MAX_MS = 6_000L
     /** Frases seguidas: lo que dices mientras piensa la anterior se junta con ella. */
     private const val JOIN_MS = 15_000L
     /** Pausa que deja Google antes de dar la frase por acabada, en plena charla. */
@@ -1903,6 +1990,8 @@ object VoiceAssistant {
      * no se está escuchando al conductor en ese momento.
      */
     fun announce(text: String, urgent: Boolean = false, important: Boolean = urgent, onSaid: (() -> Unit)? = null) {
+        // El botón del pánico calla también los radares y los peligros: esos quedan solo en pantalla.
+        if (Silence.total.value) { if (important) logState("en silencio total, solo en pantalla: «${text.take(40)}»"); return }
         // En silencio («desconecta», «cállate media hora») solo se dice lo importante (radares, peligros).
         if (!important && Silence.active()) return
         // En una llamada por el móvil, lo mismo: no se mete en la conversación.
@@ -2133,8 +2222,64 @@ object VoiceAssistant {
 
     /** Contexto para avisar sin pantalla (radares desde el servicio). */
     fun attach(context: Context) {
-        if (!::app.isInitialized) app = context.applicationContext
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        // El silencio total no se acaba por apagar la radio: solo si lo despiertan.
+        if (settings().assistantHushed) Silence.hush(true)
     }
+
+    // ---------------------------------------------------------------- botón del pánico
+
+    /**
+     * «¡Silencio, Athoox!» (o el botón «Silencio»): se calla en el acto, tira lo que tuviera pendiente y no vuelve a decir
+     * nada ni a atender órdenes hasta [awaken]. No contesta: se ve en pantalla.
+     */
+    fun panic(context: Context, why: String) {
+        if (!::app.isInitialized) app = context.applicationContext
+        if (Silence.total.value) return
+        noteCut("silencio total")
+        Silence.hush(true)
+        settings().assistantHushed = true
+        hush("silencio total ($why)")
+        thinkingId++
+        autoResume = false
+        pausedText = null
+        listenAfterReply = 0
+        listenUntil = 0
+        followUp = false
+        conversation.ask(null, System.currentTimeMillis())
+        runAfterSpeech()
+        unmuteJob?.cancel()
+        stopGoogle()
+        stopSpeaking()
+        SpeechPulse.speaking(false)
+        muted = false
+        resetRecognizer = true
+        lastSpeechEndAt = System.currentTimeMillis()
+        val phase = _state.value.phase
+        if (phase == AssistantPhase.ANSWERING || phase == AssistantPhase.LISTENING) set(if (audioJob?.isActive == true) AssistantPhase.WAITING else AssistantPhase.NO_MODEL)
+        showHushed()
+        refresh()
+    }
+
+    /** «Despierta, Athoox», «ya puedes volver, Athoox» (o el botón «Despertar»). */
+    fun awaken(context: Context, why: String) {
+        if (!::app.isInitialized) app = context.applicationContext
+        if (!Silence.total.value) return
+        Silence.hush(false)
+        settings().assistantHushed = false
+        copilotSnoozeUntil = 0
+        lastActivityAt = System.currentTimeMillis()
+        logState("fin del silencio total ($why)")
+        say(Silence.backReply(true))
+    }
+
+    /** Enseña unos segundos cómo despertarlo, sin decirlo. */
+    private fun showHushed() {
+        val now = System.currentTimeMillis()
+        _state.update { it.copy(heard = null, reply = Silence.HINT, replyAt = now, replyUntil = now + HINT_MS, engine = null, followUp = false, paused = false, thinking = false, speaking = false, voiced = false, readFrom = 0, readTo = 0) }
+    }
+    private const val HINT_MS = 7_000L
 
     /**
      * Arranca el motor de voz al encender (mientras se ve la imagen de inicio) y le hace sintetizar
@@ -2289,7 +2434,7 @@ object VoiceAssistant {
 
     fun announceIfFree(text: String, important: Boolean = false): Boolean {
         // En silencio, lo que no es importante se da por dicho (el aviso se ve igual en pantalla).
-        if (!important && Silence.active()) return true
+        if (Silence.total.value || !important && Silence.active()) return true
         val phase = _state.value.phase
         if (phase == AssistantPhase.LISTENING || phase == AssistantPhase.ANSWERING) return false
         announce(text, important = important)
@@ -2535,6 +2680,7 @@ object VoiceAssistant {
             copilotSnoozeUntil = Silence.until.value
             Asimov.obey()?.let { "$it Me callo media hora, salvo avisos importantes." } ?: Silence.quietReply(m)
         }
+        Command.Hush -> { panic(app, "orden"); "" }
         is Command.Shutdown -> {
             val m = Silence.start(c.minutes ?: Silence.DEFAULT_MIN, now)
             copilotSnoozeUntil = Silence.until.value
@@ -2927,6 +3073,8 @@ object VoiceAssistant {
         // En la demo lleva la partida el guion.
         if (!Quiz.playing || demoHold) return
         val now = System.currentTimeMillis()
+        // En silencio total se puede jugar tocando: sin repetir la pregunta ni ponerse en pausa por no oír nada.
+        if (Silence.total.value && hushSeq == quizHush) return
         // Mandarla callar («para», tocar la tarjeta del asistente) pausa el juego sin decir nada más.
         if (hushSeq != quizHush) { Quiz.game.value = g.copy(paused = true); conversation.ask(null, now); logState("juego en pausa: la has mandado callar"); return }
         val phase = _state.value.phase
@@ -3055,6 +3203,7 @@ object VoiceAssistant {
     private var silenceEndSeen = 0L
 
     private fun copilotTick(force: Boolean) {
+        if (Silence.total.value) return
         val st = settings()
         val phase = _state.value.phase
         val now = System.currentTimeMillis()
@@ -3477,6 +3626,8 @@ object VoiceAssistant {
     @Volatile private var speechOffsets: List<Int> = emptyList()
     @Volatile private var lastChunkId: String? = null
     private var speechStartedAt = 0L
+    /** Desde cuándo suena de verdad; 0 si aún no. */
+    private var voicedAt = 0L
     private var speechEstimateMs = 0L
     /** Cómo acabó la última frase (Diagnóstico): para ver si se corta y por qué. */
     @Volatile var lastSpeechEnd: String? = null; private set
@@ -3766,7 +3917,7 @@ object VoiceAssistant {
      */
     @Volatile private var hushSeq = 0
 
-    private fun hush(why: String) { hushSeq++; _state.update { it.copy(thinking = false) }; logState("callado: $why") }
+    private fun hush(why: String) { hushSeq++; chatInFlight = null; _state.update { it.copy(thinking = false) }; logState("callado: $why") }
 
     /** Lo último que dijo (para no tomar su eco por una orden). */
     private var lastSaid = ""
@@ -3779,6 +3930,8 @@ object VoiceAssistant {
 
     /** [plain]: sin el aviso de que ha cambiado la voz (radares, el «mmm» mientras piensa). */
     private fun say(phrase: String, listenAfter: Long = 0L, plain: Boolean = false) {
+        // Por aquí pasa todo lo que dice: en silencio total no sale nada, lo pida quien lo pida.
+        if (Silence.total.value) { logState("en silencio total, no digo «${phrase.take(30)}»"); runAfterSpeech(); return }
         replyPlain = plain || Quiz.playing
         refreshNetVoice()
         val text = (if (replyPlain) null else voiceNotice())?.let { "$it $phrase" } ?: phrase
@@ -3807,6 +3960,7 @@ object VoiceAssistant {
         val chunks = written.map { it.replace("Athoox", "Átox") }
         lastChunkId = "$replyId#${chunks.size - 1}"
         speechStartedAt = System.currentTimeMillis()
+        voicedAt = 0L
         speechEstimateMs = text.length * 75L
         val t = tts
         if (t != null && ttsReady && settings().assistantSpeaks && chunks.isNotEmpty()) {
@@ -4011,11 +4165,22 @@ object VoiceAssistant {
         }
     }
 
-    /** Espera a que el AudioTrack haya sonado [frames] muestras (o se pare). */
+    /**
+     * Espera a que el AudioTrack haya sonado [frames] muestras (o se pare). La pista no empieza hasta tener su búfer lleno
+     * (~0,5 s): una frase más corta («Mmm…») no sonaba nunca y se quedaba en pantalla un minuto. Se rellena con silencio.
+     */
     private suspend fun waitPlayed(track: AudioTrack, frames: Long) {
+        val pad = SpeechChunks.padFrames(frames, runCatching { track.bufferSizeInFrames }.getOrDefault(0))
+        if (pad > 0) withContext(Dispatchers.IO) { runCatching { track.write(ShortArray(pad), 0, pad) } }
         var w = 0L
-        while (w < 60_000L && player === track &&
-            runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING && (track.playbackHeadPosition.toLong() and 0xffffffffL) < frames }.getOrDefault(false)) {
+        var head = -1L
+        var movedAt = 0L
+        while (w < 60_000L && player === track && runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false)) {
+            val h = runCatching { track.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(frames)
+            if (h >= frames) break
+            if (h != head) { head = h; movedAt = w }
+            // Por si la pista se queda parada por otra cosa: no se espera a un audio que no avanza.
+            if (w - movedAt >= TRACK_STUCK_MS) { logState("la voz no avanza ($h de $frames muestras): la doy por dicha"); break }
             delay(40); w += 40
         }
         // Lo que aún está en el altavoz (la cabeza de lectura va por delante de lo que se oye).
@@ -4132,6 +4297,8 @@ object VoiceAssistant {
     }
     /** Cuánto se baja, cuánto rato escucha así y cuánto espera para volver a sospechar. */
     private const val CHECK_VOLUME = 0.15f
+    /** Lo segura que ha de estar la lista cerrada para callarlo del todo mientras habla. */
+    private const val HUSH_OVER_CONF = 0.75
     private const val CHECK_MS = 1_800L
     private const val CHECK_REST_MS = 4_000L
 
@@ -4243,6 +4410,7 @@ object VoiceAssistant {
      */
     private fun markSpeechStarted() {
         val now = System.currentTimeMillis()
+        voicedAt = now
         if (!_state.value.voiced && now - speechStartedAt > 1_500) logState("la voz ha tardado ${now - speechStartedAt} ms en salir")
         _state.update { it.copy(replyUntil = maxOf(it.replyUntil, now + MIN_SHOWN_MS), voiced = true) }
     }

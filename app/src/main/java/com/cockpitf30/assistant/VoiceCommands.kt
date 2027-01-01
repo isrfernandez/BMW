@@ -122,6 +122,8 @@ sealed interface Command {
      * hora» (sin sermón): silencio de [minutes] (null = lo de siempre) salvo avisos importantes.
      */
     data class Shutdown(val minutes: Int?, val law: Boolean = true) : Command
+    /** «¡Silencio, Athoox!»: mudo del todo hasta «despierta, Athoox» (ver [Silence.total]). */
+    data object Hush : Command
     /** «Vuelve», «despierta», «ya puedes hablar»: se acaba el silencio. */
     data object Unsilence : Command
     /** «¿Estás ahí?», «¿me oyes?». */
@@ -197,8 +199,72 @@ object VoiceCommands {
         // 1.0.50: otra vez solo con «hola» delante. El nombre suelto (1.0.28–1.0.49) o no se oía o
         // saltaba sin querer: la gramática cerrada mete cualquier sonido parecido en «atos».
         "hola athos", "hola atos", "hola a tos", "ola atos", "ola a tos", "oye atos", "oye a tos",
-        "hola actos", "hola altos", "hola a dos", "ola a dos", "hola datos", "hola gatos", "hola patos", "hola atox", "[unk]",
+        "hola actos", "hola altos", "hola a dos", "ola a dos", "hola datos", "hola gatos", "hola patos", "hola atox",
+        // 1.0.142, el botón del pánico: «¡silencio, Athoox!», sin saludo. «Silencio» a secas está para que no acabe en su nombre.
+        "silencio atos", "silencio a tos", "silencio a dos", "silencio datos", "silencio patos", "silencio", "[unk]",
     ).joinToString(",", "[", "]") { "\"$it\"" }
+
+    /** En silencio total solo se escucha esto: las dos frases que lo despiertan y «hola Athoox», para enseñar cómo se hace. */
+    val AWAKE_GRAMMAR: String = listOf(
+        "despierta atos", "despierta a tos", "despierta a dos", "despierta datos", "despierta patos", "despierta",
+        "ya puedes volver atos", "ya puedes volver a tos", "ya puedes volver a dos", "ya puedes volver datos", "ya puedes volver patos",
+        "ya puedes volver", "puedes volver",
+        "hola atos", "hola a tos", "hola a dos", "hola datos", "hola patos", "hola", "[unk]",
+    ).joinToString(",", "[", "]") { "\"$it\"" }
+
+    /** Lo que escriben los reconocedores libres cuando oyen «Athoox»: «a todos», «atrox», «auto», «tos»… */
+    private val NAME_LIKE = Regex("^(?:h?a|au|o)?[td]r?[ou](?:do|[ckx])?[sx]?$|^a?2$")
+
+    private fun isName(words: List<String>): Boolean =
+        words.size in 1..2 && words.joinToString("").let { it in NAME_FORMS || NAME_LIKE.matches(it) }
+
+    private fun spoken(text: String) = normalize(text.replace("[unk]", " ")).split(' ').filter { it.isNotEmpty() && it != "unk" }
+
+    /** «¡Silencio, Athoox!» (o «silencio total», «botón del pánico»): callarse del todo ([Silence.total]). */
+    fun hushes(text: String): Boolean {
+        val words = spoken(text)
+        val t = words.joinToString(" ")
+        if (Regex("\\bsilencio (?:total|absoluto)\\b|\\b(?:boton|modo) (?:del? )?panico\\b").containsMatchIn(t)) return true
+        val at = words.lastIndexOf("silencio")
+        return at >= 0 && isName(words.drop(at + 1).filterNot { it == "ya" })
+    }
+
+    /** «Despierta, Athoox», «ya puedes volver, Athoox»: lo único que acaba con el silencio total. Sin su nombre no vale. */
+    fun awakes(text: String): Boolean {
+        val words = spoken(text)
+        val at = words.indexOfLast { it == "despierta" || it == "despiertate" || it == "volver" }
+        if (at < 0 || words[at] == "volver" && words.getOrNull(at - 1) != "puedes") return false
+        return isName(words.drop(at + 1).filterNot { it == "ya" })
+    }
+
+    /** Con una de estas detrás, la frase sigue por otro lado («despierta a los niños», «puedes volver a casa»). */
+    private val NOT_NAME = setOf("el", "la", "los", "las", "un", "una", "del", "de", "en", "mi", "mis", "me", "te", "se", "que", "cuando",
+        "casa", "ninos", "llamar", "hombre", "favor", "por")
+
+    /**
+     * Lo que ha escrito el reconocedor libre ([free]) detrás de la palabra clave: true si ahí acaba la frase o queda algo corto
+     * que puede ser su nombre («a todos», «atrás», «tours»…); false si sigue con otra cosa; null si la palabra ni aparece.
+     */
+    private fun endsInName(free: String, awake: Boolean): Boolean? {
+        val words = spoken(free)
+        val at = words.indexOfLast { if (awake) Regex("^d[ei]s?p[ie]+r.*|^volver$|^vuelve$").matches(it) else it.startsWith("silencio") }
+        if (at < 0) return null
+        val rest = words.drop(at + 1).let { if (it.firstOrNull() == "ya") it.drop(1) else it }
+        if (rest.sumOf { it.length } > 7 || rest.any { it in NOT_NAME } || "al" in rest.dropLast(1)) return false
+        // «Despierta tu ex» es él; «despierta a tu hijo», no.
+        return rest.zipWithNext().none { (a, b) -> (a == "tu" || a == "su") && b.length >= 4 }
+    }
+
+    /**
+     * La lista cerrada mete en sus frases lo que se les parece («hay que guardar silencio a toda costa»): antes de callarse o de
+     * despertar ([awake]) se compara con lo que escribe el libre. Para despertar basta con estar muy seguro si el libre no se
+     * ha enterado, porque no hay otra forma de que vuelva hablándole. Medido con el modelo de la radio (30-12-2026).
+     */
+    fun meantIt(awake: Boolean, confidence: Double, free: String): Boolean = when (endsInName(free, awake)) {
+        true -> confidence >= 0.5
+        null -> awake && confidence >= 0.85
+        false -> false
+    }
 
     /** Palabras para cortar al asistente mientras habla. */
     /** Cortar y callarse. */
@@ -868,6 +934,8 @@ object VoiceCommands {
     private fun silence(t: String, has: (Array<out String>) -> Boolean): Command? {
         fun h(vararg k: String) = has(k)
         val t2 = t.removePrefix("athoox ").removePrefix("oye ").removeSuffix(" por favor").trim()
+        if (hushes(t2)) return Command.Hush
+        if (awakes(t2)) return Command.Unsilence
         if (Regex("^(?:hola )?(?:estas ahi|sigues ahi|me oyes|me escuchas|estas despierto|estas despierta|estas conmigo|hay alguien|sigues conmigo)$").matches(t2)) return Command.Presence
         if (Regex("^(?:vuelve|vuelve ya|despierta|despiertate|enciendete|conectate|reconectate|ya puedes hablar|puedes hablar|puedes volver a hablar|habla otra vez|vuelve a hablar|fin del silencio|quita el silencio|sal del silencio|se acabo el silencio|ya esta bien de silencio|te echo de menos)$").matches(t2)) return Command.Unsilence
         // Que se apague o se desconecte él: no la radio, el Bluetooth, la pantalla, el copiloto…

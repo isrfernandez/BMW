@@ -10,6 +10,9 @@ import kotlin.random.Random
  * Lo que sí hace es callarse un rato: nada de copiloto, turismo, resúmenes ni saludos, pero los
  * avisos importantes (radares, seguridad, viento, descanso) se siguen diciendo. Si le hablas,
  * contesta igual. Se acaba solo o con «vuelve», «despierta», «ya puedes hablar».
+ *
+ * Aparte está el botón del pánico (1.0.142), [total]: «¡silencio, Athoox!». Ahí no dice nada de nada, ni los radares (que se
+ * siguen viendo), ni atiende órdenes, y no se acaba solo: hay que decirle «despierta, Athoox» o «ya puedes volver, Athoox».
  */
 object Silence {
     const val DEFAULT_MIN = 30
@@ -20,13 +23,23 @@ object Silence {
     /** Hasta cuándo está callado (0 = no lo está). */
     val until: StateFlow<Long> = _until
 
+    private val _total = MutableStateFlow(false)
+    /** «¡Silencio, Athoox!»: mudo del todo hasta que lo despierten. */
+    val total: StateFlow<Boolean> = _total
+
+    /** Entra ([on]) o sale del silencio total; el silencio con hora, si lo había, deja de contar. */
+    fun hush(on: Boolean) { _total.value = on; _until.value = 0L }
+
+    /** Lo que se enseña en pantalla mientras dura (no se dice). */
+    const val HINT = "En silencio. Para que vuelva, di «despierta, Athoox»"
+
     private fun pick(lines: List<String>, random: Random) = Personality.recent.choose(lines, random) ?: lines.first()
 
-    fun active(now: Long = System.currentTimeMillis()) = _until.value > now
+    fun active(now: Long = System.currentTimeMillis()) = _total.value || _until.value > now
 
     /** Minutos que le quedan (redondeando hacia arriba), 0 si no está callado. */
     fun minutesLeft(now: Long = System.currentTimeMillis()): Int =
-        if (!active(now)) 0 else (((_until.value - now) + 59_999L) / 60_000L).toInt()
+        if (_until.value <= now) 0 else (((_until.value - now) + 59_999L) / 60_000L).toInt()
 
     fun start(minutes: Int, now: Long = System.currentTimeMillis()): Int {
         val m = minutes.coerceIn(MIN_MIN, MAX_MIN)

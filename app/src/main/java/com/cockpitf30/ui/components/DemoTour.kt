@@ -430,7 +430,7 @@ object DemoTour {
                 Startup.replay.value++
                 withTimeoutOrNull(3_000) { Startup.replaying.first { it } }
                 blackout = 0f
-                withTimeoutOrNull(25_000) { Startup.replaying.first { !it } }
+                withTimeoutOrNull(32_000) { Startup.replaying.first { !it } }
                 delay(INTRO_REVEAL_MS)
                 preparing = false
                 var left = totalSeconds * 1000L
