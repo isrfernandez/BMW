@@ -49,6 +49,9 @@ class Conversation {
     /** Lo último que se ha dicho en voz alta (para «repite»). */
     val lastReply: String? get() = turns.lastOrNull()?.reply
 
+    /** Lo que ha preguntado y aún se puede contestar. */
+    fun open(now: Long): Pending? = pending?.takeIf { now - pendingAt < CONTEXT_MS }
+
     fun ask(p: Pending?, now: Long) {
         pending = p
         pendingAt = now

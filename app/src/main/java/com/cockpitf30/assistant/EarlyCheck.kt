@@ -11,6 +11,8 @@ import java.util.concurrent.Executors
  * notaba). Ahora se empieza en cuanto se oye el «hola», en otro hilo y a la vez que se confirma el nombre: al acabar la
  * frase casi todo está hecho.
  *
+ * 1.0.147: lo mismo con «silencio, Athoox» y «despierta, Athoox», que repasaban 4 s.
+ *
  * El reconocedor no admite dos hilos a la vez: fuera de aquí solo se puede usar con [active] en false ([finish] y [stop] esperan
  * a que el hilo termine con él).
  */

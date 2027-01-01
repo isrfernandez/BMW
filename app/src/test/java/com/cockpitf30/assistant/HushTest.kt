@@ -3,6 +3,7 @@ package com.cockpitf30.assistant
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,6 +64,39 @@ class HushTest {
         // El libre no se ha enterado de nada: manda lo segura que esté la lista cerrada.
         assertTrue(VoiceCommands.meantIt(true, 0.9, "es cierto"))
         assertFalse(VoiceCommands.meantIt(true, 0.7, "es cierto"))
+    }
+
+    @Test fun `se empieza a repasar con la primera palabra que lo llama`() {
+        for (s in listOf("hola", "[unk] hola a", "silencio", "silencio a")) assertTrue(s, VoiceCommands.mayCall(s, hushed = false))
+        for (s in listOf("despierta", "ya puedes", "puedes volver a")) assertTrue(s, VoiceCommands.mayCall(s, hushed = true))
+        for (s in listOf("", "[unk]", "despierta")) assertFalse(s, VoiceCommands.mayCall(s, hushed = false))
+        for (s in listOf("", "[unk]", "hola", "ya")) assertFalse(s, VoiceCommands.mayCall(s, hushed = true))
+    }
+
+    @Test fun `solo se oye otra vez si el libre no se ha enterado`() {
+        assertTrue(VoiceCommands.settled(false, 0.7, "silencio a todos"))
+        assertTrue(VoiceCommands.settled(false, 0.7, "hay que guardar silencio a toda costa"))
+        assertFalse(VoiceCommands.settled(false, 0.95, "el servicio a todos"))
+        assertFalse(VoiceCommands.settled(true, 0.7, "es cierto"))
+        // Para despertar ya basta con lo segura que está la lista cerrada.
+        assertTrue(VoiceCommands.settled(true, 0.9, "es cierto"))
+    }
+
+    @Test fun `al despertar sigue donde estaba, si no ha pasado mucho`() {
+        val ask = Pending.Confirm(Command.Joke)
+        val p = SleepPoint("y luego a la derecha.", ask, 1_000)
+        assertEquals("y luego a la derecha.", p.rest(1_000 + 9 * 60_000))
+        assertEquals(ask, p.pending(1_000 + 60_000))
+        // Un «sí» media hora después no puede ser la respuesta a aquello.
+        assertNull(p.pending(1_000 + 3 * 60_000))
+        assertNull(p.rest(1_000 + 11 * 60_000))
+        assertNull(SleepPoint(null, null, 1_000).rest(1_001))
+    }
+
+    @Test fun `al despertar se ve que escucha y por donde se sigue`() {
+        assertEquals("Te escucho", Silence.awakeHint(false, null))
+        assertTrue(Silence.awakeHint(true, null).contains("«sigue»"))
+        assertEquals("Te escucho. ¿Te llevo?", Silence.awakeHint(true, "¿Te llevo?"))
     }
 
     @Test fun `el silencio total no caduca y anula al que tenia hora`() {

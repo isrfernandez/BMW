@@ -15,8 +15,8 @@ android {
         // Las unidades TopWay/ZQ suelen venir con Android 10–13.
         minSdk = 26
         targetSdk = 34
-        versionCode = 284
-        versionName = "1.0.146"
+        versionCode = 285
+        versionName = "1.0.147"
         // Vosk trae su librería nativa para cada arquitectura (~9 MB cada una). Solo la de 64 bits: la radio (k62v1_64) y la
         // tablet (Redmi Pad 2 Pro) lo son, y la de 32 ocupaba 2,9 MB del APK (1.0.141). Un aparato de 32 bits no podría
         // instalarla: habría que volver a añadir "armeabi-v7a". La de x86_64 (emulador del PC), solo en la de depuración.

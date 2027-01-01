@@ -266,6 +266,13 @@ object VoiceCommands {
         false -> false
     }
 
+    /** Con lo que ha escrito el libre ya basta para [meantIt]; si no (ni aparece la palabra clave), hay que oírlo otra vez. */
+    fun settled(awake: Boolean, confidence: Double, free: String): Boolean = endsInName(free, awake) != null || awake && confidence >= 0.85
+
+    /** Lo que se va oyendo ([text]) quizá acabe siendo para él: se empieza a repasar ya ([EarlyCheck]). */
+    fun mayCall(text: String, hushed: Boolean): Boolean =
+        if (hushed) spoken(text).any { it == "despierta" || it == "puedes" || it == "volver" } else saidHello(text) || "silencio" in spoken(text)
+
     /** Palabras para cortar al asistente mientras habla. */
     /** Cortar y callarse. */
     private val STOP_WORDS = listOf("para", "para ya", "detente", "cancela", "cancelar", "cancélalo", "cancela ya", "silencio", "calla", "callate", "cállate", "basta", "vale ya", "stop",

@@ -33,6 +33,16 @@ object Silence {
     /** Lo que se enseña en pantalla mientras dura (no se dice). */
     const val HINT = "En silencio. Para que vuelva, di «despierta, Athoox»"
 
+    /**
+     * Al despertar no dice nada: abre el micrófono y se ve esto. [resumes]: se quedó a medias de algo; [question]: lo que había
+     * preguntado.
+     */
+    fun awakeHint(resumes: Boolean, question: String?): String = when {
+        question != null -> "Te escucho. $question"
+        resumes -> "Te escucho. Di «sigue» y continúo por donde iba"
+        else -> "Te escucho"
+    }
+
     private fun pick(lines: List<String>, random: Random) = Personality.recent.choose(lines, random) ?: lines.first()
 
     fun active(now: Long = System.currentTimeMillis()) = _total.value || _until.value > now
@@ -127,4 +137,15 @@ object Silence {
             "Presente. No tengo otro sitio al que ir.",
             "Claro. Mientras el coche esté encendido, yo también.",
         ), random)
+}
+
+/**
+ * Dónde estaba cuando lo mandaron callar del todo: al despertar sigue ahí, si no ha pasado mucho. [text]: lo que le quedaba por
+ * decir; [question]: lo que había preguntado.
+ */
+internal class SleepPoint(private val text: String?, private val question: Pending?, private val at: Long) {
+    fun rest(now: Long): String? = text?.takeIf { now - at < REST_MS }
+    fun pending(now: Long): Pending? = question?.takeIf { now - at < Conversation.CONTEXT_MS }
+
+    companion object { const val REST_MS = 10 * 60_000L }
 }
