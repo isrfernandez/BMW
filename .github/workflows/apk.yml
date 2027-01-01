@@ -1,0 +1,142 @@
+# Pruebas y APK firmada con la clave propia, sin depender del PC.
+# - Cada subida a develop o feature/*: pruebas y APK firmada (en el resumen de la ejecución).
+# - Cada etiqueta de versión (v1.0.146): además, la APK se publica en Releases.
+# La clave está en los secretos del repositorio (ver README › Firma), nunca en Git.
+name: APK
+
+on:
+  push:
+    branches: [develop, 'feature/**']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  pruebas:
+    name: Pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Pruebas unitarias
+        run: ./gradlew testDebugUnitTest --continue --console=plain
+      - name: Guardar el informe si fallan
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: informe-pruebas
+          path: app/build/reports/tests/
+          retention-days: 7
+
+  apk:
+    name: APK firmada
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      firmada: ${{ steps.clave.outputs.firmada }}
+      version: ${{ steps.comprobar.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Preparar la clave
+        id: clave
+        env:
+          KEYSTORE_B64: ${{ secrets.ATHOOX_KEYSTORE_B64 }}
+          PROPERTIES_B64: ${{ secrets.ATHOOX_PROPERTIES_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$PROPERTIES_B64" ]; then
+            echo "::warning::Sin APK: faltan los secretos ATHOOX_KEYSTORE_B64 y ATHOOX_PROPERTIES_B64 (README › Firma)."
+            echo "firmada=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          # -i: PowerShell añade saltos de línea de Windows al enviar el texto.
+          printf '%s' "$KEYSTORE_B64" | base64 -di > keystore/release.keystore
+          printf '%s' "$PROPERTIES_B64" | base64 -di > keystore/release.properties
+          echo "firmada=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v6
+        if: steps.clave.outputs.firmada == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Compilar la release
+        if: steps.clave.outputs.firmada == 'true'
+        run: ./gradlew assembleRelease --console=plain
+
+      - name: Borrar la clave
+        if: always()
+        run: rm -f keystore/release.keystore keystore/release.properties
+
+      - name: Comprobar firma y versión
+        id: comprobar
+        if: steps.clave.outputs.firmada == 'true'
+        env:
+          # Huella pública de la clave propia (CN=Cockpit F30). Con otra, Android no deja instalar encima.
+          HUELLA: 018cc3fe4761cf183e1d96eb1824834ed59743af505dbce99599534180907cb9
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          FIRMA=$("$BT/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p')
+          if [ "$FIRMA" != "$HUELLA" ]; then
+            echo "::error::La APK no lleva la clave propia (huella: ${FIRMA:-ninguna}). No se publica."
+            exit 1
+          fi
+          DATOS=$("$BT/aapt2" dump badging "$APK" | sed -n '1p')
+          VERSION=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$DATOS")
+          CODIGO=$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<< "$DATOS")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::La etiqueta $GITHUB_REF_NAME no coincide con la versión $VERSION de la app."
+            exit 1
+          fi
+          mkdir salida
+          cp "$APK" "salida/athoox-v$VERSION.apk"
+          gzip -c app/build/outputs/mapping/release/mapping.txt > "salida/mapping-$VERSION.txt.gz"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "**Athoox $VERSION ($CODIGO)**, firmada con la clave propia: se instala encima de la anterior." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar la APK
+        if: steps.clave.outputs.firmada == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: athoox-${{ steps.comprobar.outputs.version }}
+          path: salida/
+          retention-days: 3
+
+  publicar:
+    name: Publicar en Releases
+    needs: [pruebas, apk]
+    if: github.ref_type == 'tag' && needs.apk.outputs.firmada == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: athoox-${{ needs.apk.outputs.version }}
+          path: salida
+      - name: Crear la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" salida/* --verify-tag --prerelease \
+            --title "Athoox $GITHUB_REF_NAME" \
+            --notes "Firmada con la clave propia: se instala encima de la versión anterior sin perder datos."
