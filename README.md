@@ -94,7 +94,7 @@ keystore/release.properties   # storePassword, keyAlias, keyPassword
 
 Estos ficheros **no están en el repositorio** (`.gitignore`) y hay que copiarlos a mano. Si faltan, la release se firma con la clave de depuración y Play Protect bloquea la instalación. La clave de depuración (`keystore/debug.keystore`) sí está en el repo, para que todas las APK de depuración se instalen unas encima de otras.
 
-**Firma en GitHub (sin el PC).** `.github/workflows/apk.yml` pasa las pruebas y firma la APK en cada subida a `develop` o `feature/*`; con una etiqueta de versión (`v1.0.146`) la publica además en *Releases*. Antes de entregarla comprueba que lleva la clave propia. Necesita dos secretos en *Settings › Secrets and variables › Actions*, que se guardan una sola vez desde el PC (PowerShell, en la carpeta del proyecto):
+**Firma en GitHub (sin el PC).** `.github/workflows/apk.yml` pasa las pruebas y firma la APK en cada subida a `develop` o `feature/*`; con una etiqueta de versión (`v1.0.146`) la publica además en *Releases*. Antes de entregarla comprueba que lleva la clave propia. Sin etiqueta, la APK se descarga durante 3 días desde la página de la ejecución (*Actions › APK › Artifacts*, con la sesión de GitHub iniciada; es un `.zip` con la APK dentro). Necesita dos secretos en *Settings › Secrets and variables › Actions*, que se guardan una sola vez desde el PC (PowerShell, en la carpeta del proyecto):
 
 ```powershell
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\keystore\release.keystore")) | gh secret set ATHOOX_KEYSTORE_B64 --repo isrfernandez/BMW
