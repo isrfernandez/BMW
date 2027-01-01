@@ -28,8 +28,11 @@ class WakeGateTest {
     @Test
     fun `si repite enseguida es que lo estaba llamando`() {
         val g = WakeGate()
+        assertFalse(g.insists(9_000))
         assertFalse(g.accept("ahora patos", 10_000))
+        assertTrue(g.insists(13_000))
         assertTrue(g.accept("ahora patos", 13_000))
+        assertFalse(g.insists(13_500))
         // Aceptado: la cuenta empieza de cero, y pasado un rato tampoco vale.
         assertFalse(g.accept("ahora patos", 14_000))
         assertFalse(g.accept("ahora patos", 14_000 + WakeGate.INSIST_MS + 1))

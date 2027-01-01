@@ -13,11 +13,13 @@ class WakeGate {
 
     /** [free]: lo que el reconocedor libre ha entendido en el mismo audio. Quien repite enseguida es que lo estaba llamando. */
     fun accept(free: String, now: Long): Boolean {
-        val again = rejectedAt != 0L && now - rejectedAt in 1..INSIST_MS
-        val ok = again || sounds(free)
+        val ok = insists(now) || sounds(free)
         rejectedAt = if (ok) 0L else now
         return ok
     }
+
+    /** Se le acaba de decir que no: si llama otra vez, vale sin mirar nada más. */
+    fun insists(now: Long): Boolean = rejectedAt != 0L && now - rejectedAt in 1..INSIST_MS
 
     companion object {
         /** Insistir antes de esto vale como llamada, suene como suene. */

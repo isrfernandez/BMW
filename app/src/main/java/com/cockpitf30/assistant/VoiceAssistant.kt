@@ -601,11 +601,20 @@ object VoiceAssistant {
         /** Lo último que oyó (bloques de 100 ms), para no perder el principio al cortarla. */
         val preroll = ArrayDeque<ShortArray>()
         val gate = WakeGate()
+        // 1.0.146: el repaso de un nombre dudoso empieza con el «hola», en otro hilo, en vez de al acabar la frase.
+        val early = EarlyCheck(object : EarlyCheck.Ear {
+            override fun reset() = freeRec.reset()
+            override fun hear(block: ShortArray) = if (freeRec.acceptWaveForm(block, block.size)) JSONObject(freeRec.result).optString("text") else null
+            override fun finish(): String = JSONObject(freeRec.finalResult).optString("text")
+        })
+        /** El parcial lleva un «hola»: quizá lo estén llamando. */
+        var hello = false
         /** «Silencio» ya lo ha cortado; hasta esta hora se mira si detrás venía su nombre (botón del pánico). */
         var nameUntil = 0L
         /** Lo último que se ha oído, escrito por el reconocedor libre. */
         fun reheard(blocks: Int): String {
             val said = StringBuilder()
+            early.stop()
             freeRec.reset()
             for (b in preroll.toList().takeLast(blocks)) if (freeRec.acceptWaveForm(b, b.size)) said.append(JSONObject(freeRec.result).optString("text")).append(' ')
             said.append(JSONObject(freeRec.finalResult).optString("text"))
@@ -616,9 +625,12 @@ object VoiceAssistant {
         fun calledMe(name: String, trailing: Boolean): Boolean {
             if (settings().wakeSensitivity >= 2 || !WakeGate.doubtful(name)) return true
             val t0 = System.currentTimeMillis()
-            val heard = reheard(if (trailing) CHECK_LONG_BLOCKS else CHECK_BLOCKS)
+            val ahead = early.finish()
+            // Si el adelantado no lo ve claro, se oye otra vez con más de lo de antes: descartaba llamadas de verdad.
+            val enough = ahead != null && (WakeGate.sounds(ahead) || gate.insists(t0))
+            val heard = if (enough) ahead!! else reheard(if (trailing) CHECK_LONG_BLOCKS else CHECK_BLOCKS)
             val now = System.currentTimeMillis()
-            return gate.accept(heard, now).also { ok -> logState("«$name» repasado en ${now - t0} ms: sonaba «${heard.takeLast(50)}» → " + if (ok) "me llamas" else "no es a mí") }
+            return gate.accept(heard, now).also { ok -> logState("«$name» repasado en ${now - t0} ms${if (enough) " (adelantado)" else if (ahead != null) " (segunda vuelta)" else ""}: sonaba «${heard.takeLast(50)}» → " + if (ok) "me llamas" else "no es a mí") }
         }
         try {
             audio.startRecording()
@@ -644,7 +656,10 @@ object VoiceAssistant {
                 }
                 badReads = 0
                 val now = System.currentTimeMillis()
-                if (n == buf.size) { preroll.addLast(buf.copyOf()); while (preroll.size > CHECK_LONG_BLOCKS) preroll.removeFirst() }
+                if (n == buf.size) {
+                    preroll.addLast(buf.copyOf()); while (preroll.size > CHECK_LONG_BLOCKS) preroll.removeFirst()
+                    early.feed(preroll.last())
+                }
                 // Ceros exactos durante mucho rato (sin estar callado) = el micrófono se ha quedado mudo.
                 var allZero = true
                 for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
@@ -664,12 +679,14 @@ object VoiceAssistant {
                     if (kotlin.math.abs(lvl - shown) >= 0.04f || (lvl == 0f && shown != 0f)) _state.update { it.copy(level = lvl) }
                 }
                 if (resetRecognizer) {
+                    early.stop(); hello = false
                     resetRecognizer = false; wakeRec.reset(); cmdRec.reset(); lastPartial = ""
                     if (nameUntil == 0L) { bargeRec.reset(); freeRec.reset() }
                     utterance.clear(); speaking = false
                 }
                 if (hushed != Silence.total.value) { hushed = !hushed; wakeRec.close(); wakeRec = wakeRecognizer(hushed); lastPartial = "" }
                 if (nameUntil != 0L) {
+                    early.stop(); hello = false
                     // «Silencio…» ya lo ha cortado: si detrás dice «…Athoox», no es solo esta frase, es el botón del pánico.
                     val closed = JSONObject(if (bargeRec.acceptWaveForm(buf, n)) bargeRec.result else bargeRec.partialResult).let { it.optString("text").ifBlank { it.optString("partial") } }
                     val free = JSONObject(if (freeRec.acceptWaveForm(buf, n)) freeRec.result else freeRec.partialResult).let { it.optString("text").ifBlank { it.optString("partial") } }
@@ -684,6 +701,8 @@ object VoiceAssistant {
                 if (muted) { if (mutedSince == 0L) mutedSince = now else if (now - mutedSince > 30_000 && (now - mutedSince > 180_000 || !stillTalking())) { muted = false; resetRecognizer = true } }
                 else { mutedSince = 0L; if (checkUntil != 0L) { checkUntil = 0L; duckVoice(false) } }
                 if (muted) {
+                    // Mientras habla, el reconocedor libre hace falta para oírte encima.
+                    early.stop(); hello = false
                     // El eco conocido aprende también durante la gracia (lo que suena frente a lo que oye).
                     // Con la voz bajada no se aprende: se creería que los altavoces suenan menos.
                     val overRef = if (checkUntil != 0L) false else echoRef.mic(buf, n, now)
@@ -767,6 +786,7 @@ object VoiceAssistant {
                 if (wantCmd != usingCmd) {
                     usingCmd = wantCmd
                     (if (wantCmd) cmdRec else wakeRec).reset()
+                    early.stop(); hello = false
                     lastPartial = ""
                     utterance.clear(); speaking = false
                 }
@@ -812,6 +832,7 @@ object VoiceAssistant {
                             }
                         }
                     }
+                    early.stop(); hello = false
                 } else {
                     val partial = JSONObject(rec.partialResult).optString("partial")
                     if (partial != lastPartial) {
@@ -821,6 +842,10 @@ object VoiceAssistant {
                         val clean = partial.replace("[unk]", "").trim()
                         speaking = clean.isNotBlank()
                         if (speaking) utteranceAt = now
+                        val greeted = !usingCmd && VoiceCommands.saidHello(clean)
+                        if (greeted && !hello && settings().wakeSensitivity < 2) early.start(preroll.toList().takeLast(EarlyCheck.BEFORE_BLOCKS))
+                        else if (!greeted) early.stop()
+                        hello = greeted
                         val shown = listOf(utterance.toString(), clean).filter { it.isNotBlank() }.joinToString(" ")
                         if (shown.isNotBlank()) withContext(Dispatchers.Main) { safely("onPartial") { onPartial(shown) } }
                     } else if (!usingCmd && partial.isNotBlank() && now - partialAt >= WAKE_EARLY_MS &&
@@ -835,6 +860,7 @@ object VoiceAssistant {
                             logState("«$clean» aceptado sin esperar al fin de frase (${_state.value.lastText?.substringAfterLast('(')}")
                             withContext(Dispatchers.Main) { safely("onFinal") { onFinal(clean) } }
                         }
+                        early.stop(); hello = false
                     }
                 }
                 // Terminó de hablar: se entiende la frase entera.
@@ -860,10 +886,10 @@ object VoiceAssistant {
             runCatching { audio.stop() }
             runCatching { echo?.release() }
             audio.release()
+            early.close { freeRec.close() }
             wakeRec.close()
             cmdRec.close()
             bargeRec.close()
-            freeRec.close()
         }
     }
 
