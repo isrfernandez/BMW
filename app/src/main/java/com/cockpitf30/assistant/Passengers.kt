@@ -19,6 +19,13 @@ object Passengers {
 
     /** [moved]: última vez que el coche se movió con ellos dentro (0 = aún no). */
     data class Session(val names: List<String> = emptyList(), val since: Long = 0, val moved: Long = 0) {
+        /**
+         * 1.0.148: ¿son de otro viaje? [tripStart]: cuándo empezó el de ahora. Al arrancar al día siguiente el coche ya se
+         * estaba moviendo cuando se miraba, y ese movimiento se apuntaba como si siguieran dentro: no se iban nunca.
+         */
+        fun fromOtherTrip(tripStart: Long?) = names.isNotEmpty() && tripStart != null &&
+            (if (moved > 0) tripStart - moved > TRIP_GAP_MS else tripStart - since > WAIT_START_MS)
+
         fun over(now: Long) = names.isEmpty() || (if (moved > 0) now - moved > TRIP_GAP_MS else now - since > WAIT_START_MS)
         fun save() = if (names.isEmpty()) null else "$since|$moved|${names.joinToString(",")}"
     }

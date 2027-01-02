@@ -34,7 +34,7 @@ internal object Talk {
      * cerraba la conversación, «mi primer coche fue un Clio» abría el iDrive y «me gustaría ir a Japón» ponía la ruta.
      */
     fun isAnswer(t: String, c: Command): Boolean {
-        if (t.isBlank() || VoiceCommands.isRealQuestion(t) || ORDER.containsMatchIn(t)) return false
+        if (t.isBlank() || VoiceCommands.isRealQuestion(t) || ORDER.containsMatchIn(t) || VoiceCommands.setsDestination(t)) return false
         return when (c) {
             Command.Yes, Command.No, Command.Another, Command.GoThere, Command.Music, is Command.RadioPlay,
             is Command.Navigate, is Command.Stays, is Command.WeatherDay, is Command.WeatherAt, is Command.InfoAbout, is Command.Call -> true

@@ -62,6 +62,21 @@ object DestinationProgress {
     val state: StateFlow<DestinationProgressState> = _state.asStateFlow()
 
     private var job: Job? = null
+    private val stay = DestinationStay()
+    private var touchedAt = 0L
+    private var touchedNear = false
+
+    /** Sigue hacia el destino, o ya ha llegado y lleva un rato aparcado (entonces se quita). */
+    private fun follow(context: Context, scope: CoroutineScope, dest: com.cockpitf30.weather.Place, pos: GeoPoint?, moving: Boolean) {
+        val now = System.currentTimeMillis()
+        if (stay.step(dest, pos?.let { RouteTracker.distance(it, GeoPoint(dest.lat, dest.lon)) }, moving, now)) {
+            com.cockpitf30.assistant.VoiceAssistant.note("destino cumplido (${dest.name}): lo quito")
+            scope.launch { RouteWeather.setDestination(context, null) }
+        } else if (moving && (now - touchedAt > 60_000 || stay.near != touchedNear)) {
+            touchedAt = now; touchedNear = stay.near
+            RouteWeather.touch(context, stay.near, now)
+        }
+    }
 
     /** Ruta por carretera actual. */
     private class Road(val dest: GeoPoint, val points: List<GeoPoint>, val cum: DoubleArray, val durationS: Double) {
@@ -84,24 +99,30 @@ object DestinationProgress {
                 val now = SystemClock.elapsedRealtime()
                 val dt = (now - last) / 1000.0
                 last = now
-                runCatching { tick(scope, now, dt) }
+                runCatching { tick(context.applicationContext, scope, now, dt) }
             }
         }
     }
 
     fun stop() { job?.cancel(); job = null }
 
-    private fun tick(scope: CoroutineScope, now: Long, dt: Double) {
+    private fun tick(context: Context, scope: CoroutineScope, now: Long, dt: Double) {
         val maps = MapsGuidanceState.current.value
-        val dest = RouteWeather.state.value.destination
+        val rw = RouteWeather.state.value
+        val dest = rw.destination
+        val here = RouteTracker.state.value.let { r -> r.position?.takeIf { r.live } }
+        if (dest != null && !RouteWeather.demo)
+            follow(context, scope, dest, here, (VehicleRepository.state.value.speedKmh ?: RouteTracker.state.value.fix?.speedKmh?.roundToInt() ?: 0) >= 5)
         val parsed = maps?.let { parseMaps(it.eta) ?: parseMaps(listOfNotNull(it.title, it.text, it.eta).joinToString(" · ")) }
         if (parsed != null && System.currentTimeMillis() - maps.at < 5 * 60_000) {
-            _state.value = DestinationProgressState(dest?.name, parsed.first, parsed.second, ProgressSource.MAPS)
+            // Maps puede ir a otro sitio (una gasolinera, una ruta puesta a mano): entonces esos kilómetros no llevan el nombre del destino.
+            val name = if (dest == null || here == null || Destinations.sameTrip(parsed.first, RouteTracker.distance(here, GeoPoint(dest.lat, dest.lon)) / 1000.0)) rw.name else null
+            _state.value = DestinationProgressState(name, parsed.first, parsed.second, ProgressSource.MAPS)
             return
         }
         if (dest == null) {
             road = null
-            if (_state.value.remainingKm != null) _state.value = DestinationProgressState()
+            if (_state.value.remainingKm != null || _state.value.name != rw.wanted) _state.value = DestinationProgressState(rw.wanted)
             return
         }
         val target = GeoPoint(dest.lat, dest.lon)

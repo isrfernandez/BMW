@@ -110,8 +110,18 @@ object TripComputer {
     /** Cierra [cur]: pasa a «último viaje» y entra en el histórico. */
     private fun finishing(s: TripsState, cur: Trip, now: Long): TripsState {
         val done = TripMath.finish(cur)
+        if (!s.demo) learnFuel(done, s.tankLiters)
         val history = if (s.demo) s.history else TripHistory.add(s.history, TripRecord.from(done, s.tankLiters), now)
         return s.copy(current = null, last = done, history = history)
+    }
+
+    /** El depósito corrige el cálculo del consumo, viaje a viaje (ver [FuelCal]). */
+    private fun learnFuel(done: Trip, tankLiters: Float) {
+        if (!::settings.isInitialized) return
+        val old = FuelCal.load(settings.fuelCal)
+        val new = old.add(done, tankLiters)
+        settings.fuelCal = new.save()
+        if (new.factor != old.factor) logSummary("consumo calculado: corrección ${"%.2f".format(old.factor)} → ${"%.2f".format(new.factor)}")
     }
 
     /**
@@ -179,6 +189,7 @@ object TripComputer {
         // La radio estuvo apagada (o parada) demasiado tiempo: aquel viaje terminó.
         if (current != null && TripMath.isOver(current, now)) {
             last = TripMath.finish(current)
+            learnFuel(last, settings.tankLiters)
             history = TripHistory.add(history, TripRecord.from(last, settings.tankLiters), now)
             current = null
             // La radio se apagó con el motor antes de poder enseñar el resumen: se enseña ahora.
@@ -203,14 +214,14 @@ object TripComputer {
         // Sin velocidad del CAN, la del propio GPS; si tampoco la da, la distancia entre posiciones.
         val speed = vs.speedKmh ?: gps.speedKmh
         val input = TripInput(now, speed, if (speed == null) gps.meters else 0.0, vs.fuelLevel, vs.avgConsumption,
-            if (demo) null else com.cockpitf30.vehicle.telemetry.Telemetry.goodAltitude())
+            if (demo) null else com.cockpitf30.vehicle.telemetry.Telemetry.goodAltitude(), vs.rpm)
         val s = _state.value
         val cur = s.current
         val here = RouteTracker.state.value.let { r -> r.position?.takeIf { r.live || demo } }
         val next = when {
             cur == null && TripMath.isMoving(input) -> {
                 engineSeen = false; engineOffSince = 0L
-                s.copy(current = TripMath.begin(input).copy(startLat = here?.lat, startLon = here?.lon, endLat = here?.lat, endLon = here?.lon))
+                s.copy(current = TripMath.begin(input, FuelCal.load(settings.fuelCal).factor).copy(startLat = here?.lat, startLon = here?.lon, endLat = here?.lat, endLon = here?.lon))
             }
             cur == null -> s
             TripMath.isOver(cur, now) -> finishing(s, cur, now)

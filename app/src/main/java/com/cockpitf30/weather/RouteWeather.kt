@@ -48,7 +48,12 @@ data class RouteWeatherState(
      * si no se ha pedido ir a ningún sitio, no se habla del trayecto anterior.
      */
     val requested: Boolean = false,
-)
+    /** Se ha pedido ir a este sitio y aún no se sabe dónde está (sin conexión, o no es una ciudad): de momento, solo su nombre. */
+    val wanted: String? = null,
+) {
+    /** Cómo se llama el sitio al que vamos, o null. */
+    val name: String? get() = destination?.name ?: wanted
+}
 
 /**
  * Tiempo a lo largo de la ruta con Open-Meteo. Con destino elegido, en puntos repartidos por la
@@ -89,19 +94,45 @@ object RouteWeather {
     private var lastAt: GeoPoint? = null
     private var lastBearing = 0f
 
-    fun load(context: Context) {
-        val p = context.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
+    private fun android.content.SharedPreferences.Editor.forget() =
+        remove("route_dest_name").remove("route_dest_region").remove("route_dest_lat").remove("route_dest_lon").remove("route_dest_at").remove("route_dest_near")
+
+    /** El destino que quedó puesto, si sigue siendo de este viaje (1.0.148: antes valía para siempre, aunque ya se hubiera llegado). */
+    fun load(context: Context, now: Long = System.currentTimeMillis()) {
+        val s = real ?: _state.value
+        if (s.name != null) return
+        val p = prefs(context)
         val name = p.getString("route_dest_name", null) ?: return
+        val at = p.getLong("route_dest_at", 0L)
+        val near = p.getBoolean("route_dest_near", false)
+        if (com.cockpitf30.nav.Destinations.stale(now, at, near)) { p.edit().forget().apply(); return }
         val dest = Place(name, p.getString("route_dest_region", null), null, p.getFloat("route_dest_lat", 0f).toDouble(), p.getFloat("route_dest_lon", 0f).toDouble())
-        edit { it.copy(destination = dest) }
+        edit { it.copy(destination = dest, requested = !near && now - at < com.cockpitf30.nav.Destinations.RESUME_MS) }
     }
 
+    /** Seguimos yendo hacia él (o ya estamos al lado): se apunta para saber, al arrancar otro día, si aún vale. */
+    fun touch(context: Context, near: Boolean, now: Long = System.currentTimeMillis()) {
+        if (real == null && _state.value.destination != null) prefs(context).edit().putLong("route_dest_at", now).putBoolean("route_dest_near", near).apply()
+    }
+
+    val demo: Boolean get() = real != null
+
+    /** Se pide ir a [name]: el destino de antes se quita ya, se encuentre o no dónde está este. */
+    fun request(context: Context, name: String) {
+        prefs(context).edit().forget().apply()
+        edit { it.copy(destination = null, wanted = name, points = emptyList(), summary = null, requested = true) }
+    }
+
+    /** Lo que se está buscando ahora (null si ya se encontró, se quitó o se pidió otra cosa). */
+    fun wanted(): String? = (real ?: _state.value).wanted
+
     suspend fun setDestination(context: Context, place: Place?) {
-        val e = context.getSharedPreferences("cockpit", Context.MODE_PRIVATE).edit()
-        if (place == null) e.remove("route_dest_name") else e.putString("route_dest_name", place.name).putString("route_dest_region", place.region)
-            .putFloat("route_dest_lat", place.lat.toFloat()).putFloat("route_dest_lon", place.lon.toFloat())
+        val e = prefs(context).edit().forget()
+        if (place != null) e.putString("route_dest_name", place.name).putString("route_dest_region", place.region)
+            .putFloat("route_dest_lat", place.lat.toFloat()).putFloat("route_dest_lon", place.lon.toFloat()).putLong("route_dest_at", System.currentTimeMillis())
         e.apply()
-        edit { it.copy(destination = place, points = emptyList(), requested = place != null) }
+        edit { it.copy(destination = place, wanted = null, points = emptyList(), summary = null, requested = place != null) }
         refresh(context, force = true)
     }
 
@@ -125,6 +156,12 @@ object RouteWeather {
         val speedKmh = (route.fix?.speedKmh ?: 0f).coerceAtLeast(70f).coerceAtMost(110f)
         val plan = plan(here, route.bearing, s.destination)
         val result = withContext(Dispatchers.IO) { runCatching { fetch(plan, speedKmh, s.destination) } }
+        // Mientras se consultaba se ha pedido ir a otro sitio: esto era el tiempo hacia el de antes.
+        if ((real ?: _state.value).destination != s.destination) {
+            edit { it.copy(loading = false) }
+            if (real == null) refresh(context, force = true)
+            return
+        }
         result.onSuccess { pts ->
             lastAt = here; lastBearing = route.bearing
             edit { it.copy(points = pts, loading = false, error = null, updatedAt = System.currentTimeMillis(), summary = summarize(pts)) }

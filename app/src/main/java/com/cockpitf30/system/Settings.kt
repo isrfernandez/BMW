@@ -362,6 +362,11 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_TRIP_LAST, null)
         set(value) = prefs.edit().putString(KEY_TRIP_LAST, value).apply()
 
+    /** Corrección aprendida del consumo calculado ([com.cockpitf30.vehicle.trip.FuelCal]). */
+    var fuelCal: String?
+        get() = prefs.getString("fuel_cal", null)
+        set(value) = prefs.edit().putString("fuel_cal", value).apply()
+
     /** Capacidad del depósito para estimar el consumo: 57 l (F30 diésel). */
     var tankLiters: Float
         get() = prefs.getFloat(KEY_TANK, 57f)

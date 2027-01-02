@@ -89,8 +89,8 @@ fun TripScreen() {
                     note = when {
                         trip == null -> null
                         trip.consumptionFromCar -> "Ordenador de a bordo"
-                        cons != null -> "Estimado por el depósito"
-                        else -> "Necesita más km o datos del CAN"
+                        cons != null -> "Calculado: marcha y depósito"
+                        else -> "Necesita unos km más"
                     },
                     accent = Color(0xFFFFB74D),
                 )

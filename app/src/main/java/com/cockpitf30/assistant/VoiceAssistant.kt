@@ -24,6 +24,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.cockpitf30.fuel.FuelRepository
+import com.cockpitf30.nav.Destinations
 import com.cockpitf30.fuel.FuelStations
 import com.cockpitf30.nav.RouteTracker
 import com.cockpitf30.system.AppSettings
@@ -395,6 +396,7 @@ object VoiceAssistant {
         loadMemory(app)
         refresh()
         startCopilot()
+        watchEars()
         // El reconocedor de Google se prepara ya (conectarse a su servicio tarda): así el pitido tras
         // «Hola Athoox» suena antes.
         scope.launch {
@@ -424,6 +426,7 @@ object VoiceAssistant {
         copilotJob?.cancel()
         copilotJob = null
         arrivalJob?.cancel()
+        earJob?.cancel()
         stopAudio()
         dropRecognizer()
         stopSpeaking()
@@ -545,6 +548,55 @@ object VoiceAssistant {
         audioJob = null
     }
 
+    // ---------------------------------------------------------------- que nunca se quede sordo (ver [EarWatch])
+
+    private var earJob: Job? = null
+    /** Desde cuándo graba el micrófono continuo y cuándo le llegó sonido por última vez (0 = nada). */
+    @Volatile private var micOpenAt = 0L
+    @Volatile private var micSoundAt = 0L
+
+    private fun watchEars() {
+        if (earJob?.isActive == true) return
+        val watch = EarWatch()
+        earJob = scope.launch {
+            while (isActive) {
+                delay(EarWatch.EVERY_MS)
+                runCatching { checkEars(watch) }.onFailure { Log.w(TAG, "Vigilante del micrófono", it) }
+            }
+        }
+    }
+
+    private fun checkEars(watch: EarWatch) {
+        val should = resumed && !demoHold && settings().assistantEnabled && com.cockpitf30.ui.components.Startup.splashDone.value &&
+            deferJob?.isActive != true && hasMic() && VoiceModel.isReady(app)
+        val now = System.currentTimeMillis()
+        when (watch.step(EarWatch.Ears(should, if (google != null) googleAskedAt else 0L, audioJob?.isActive == true, micOpenAt, micSoundAt), now)) {
+            EarWatch.Fix.CLOSE_GOOGLE -> {
+                logState("la escucha de Google se había quedado abierta: la cierro")
+                followUp = false
+                dropRecognizer()
+                if (_state.value.phase == AssistantPhase.LISTENING) _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, engine = null, followUp = false, paused = false) }
+                backToVosk()
+            }
+            EarWatch.Fix.OPEN_MIC -> {
+                logState("nadie tenía el micrófono (${_state.value.phase}): lo abro")
+                when (_state.value.phase) {
+                    AssistantPhase.ANSWERING -> startAudio(quiet = true)
+                    AssistantPhase.LISTENING -> { followUp = false; listenUntil = 0; _state.update { it.copy(phase = AssistantPhase.WAITING, heard = null, engine = null, followUp = false, paused = false) }; startAudio(quiet = true) }
+                    AssistantPhase.WAITING -> startAudio(quiet = true)
+                    else -> startAudio()
+                }
+            }
+            EarWatch.Fix.REOPEN_MIC -> {
+                // Si lo retiene el servicio de Google, al desconectarlo lo suelta.
+                logState("no me llega sonido (${micReport().first}): abro el micrófono otra vez")
+                if (google == null) dropRecognizer()
+                startAudio(quiet = true)
+            }
+            null -> Unit
+        }
+    }
+
     private var aecLogged = false
     /** Lo mínimo que da Google (−2,12 dB) es silencio digital; con algo de ruido ya pasa de aquí. */
     private const val SILENT_DB = -1.9f
@@ -555,6 +607,7 @@ object VoiceAssistant {
 
     @SuppressLint("MissingPermission") // Se comprueba en refresh().
     private suspend fun listen(m: Model, onAudio: () -> Unit) {
+        micOpenAt = 0L
         val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         fun open(source: Int) = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, RATE))
             .takeIf { it.state == AudioRecord.STATE_INITIALIZED }
@@ -652,6 +705,7 @@ object VoiceAssistant {
             // Justo después de usar el reconocedor de Google el micrófono puede seguir ocupado unos
             // instantes: antes esto paraba Vosk para siempre (no se podía cortar ni seguir hablando).
             if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw MicLost("el micrófono está ocupado")
+            micOpenAt = System.currentTimeMillis()
             withContext(Dispatchers.Main) { if (_state.value.phase == AssistantPhase.LOADING) set(AssistantPhase.WAITING) }
             val buf = ShortArray(RATE / 10) // 100 ms
             var lastPartial = ""
@@ -678,7 +732,7 @@ object VoiceAssistant {
                 // Ceros exactos durante mucho rato (sin estar callado) = el micrófono se ha quedado mudo.
                 var allZero = true
                 for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
-                if (!allZero) { silentSince = 0L; if (!heardSomething) { heardSomething = true; onAudio() } }
+                if (!allZero) { silentSince = 0L; micSoundAt = now; if (!heardSomething) { heardSomething = true; onAudio() } }
                 else if (!muted) {
                     // Solo esperando «Hola Athos»: en plena conversación no se reabre (cortaba la frase).
                     // Windows/el emulador dan ceros exactos en silencio, así que se espera bastante.
@@ -1266,6 +1320,10 @@ object VoiceAssistant {
         var partialAt = 0L
         val loud = Loudness()
         var closing = false
+        /** Cuándo empezó a oír algo y cuándo dijo que se había acabado; [gaveUp]: Google no contesta y se cierra desde aquí. */
+        var beganAt = 0L
+        var endedAt = 0L
+        var gaveUp = false
         val askedAt = System.currentTimeMillis()
         // La ventana de la conversación seguida cuenta desde que Google ya graba (tarda en abrirse).
         var readyAt = askedAt
@@ -1302,7 +1360,7 @@ object VoiceAssistant {
                 }
                 // Había una pregunta en el aire y se te oyó hablar: antes se iba sin decir nada. Se pide repetir una vez.
                 // (No mientras piensa la respuesta: ahí un ruido no merece «¿me lo repites?».)
-                followUp && started && !repeatAsked && !Quiz.playing && settings().assistantFollowUp && chatInFlight == null &&
+                followUp && started && !gaveUp && !repeatAsked && !Quiz.playing && settings().assistantFollowUp && chatInFlight == null &&
                     (conversation.pending == Pending.Reply || conversation.pending is Pending.Confirm) -> {
                     repeatAsked = true
                     logState("seguida: hablaste y no se entendió; pide repetir")
@@ -1341,6 +1399,7 @@ object VoiceAssistant {
             override fun onReadyForSpeech(params: Bundle?) = onReady()
             override fun onBeginningOfSpeech() {
                 onReady(); started = true
+                if (beganAt == 0L) beganAt = System.currentTimeMillis()
                 if (heardBeganAt == 0L && live()) heardBeganAt = System.currentTimeMillis()
             }
             override fun onRmsChanged(rmsdB: Float) {
@@ -1352,7 +1411,7 @@ object VoiceAssistant {
                 if (kotlin.math.abs(l - _state.value.level) >= 0.04f) _state.update { it.copy(level = l) }
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { endedAt = System.currentTimeMillis() }
             override fun onError(error: Int) {
                 if (!live()) return
                 val now = System.currentTimeMillis()
@@ -1434,8 +1493,13 @@ object VoiceAssistant {
             // Desde que graba (como mucho se esperan 3 s a que se abra).
             var w = 0L
             while (!ready && w < 3_000 && live()) { delay(100); w += 100 }
-            delay(timeoutMs + 1_000)
-            if (live() && !started) finish(null, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            val from = if (ready) readyAt else System.currentTimeMillis()
+            // 1.0.148: también si ha oído un ruido y luego no dice nada más. Antes se quedaba esperando para siempre, sordo.
+            while (live() && !GoogleWait.over(System.currentTimeMillis(), from, timeoutMs, beganAt, partialAt, endedAt)) delay(250)
+            if (!live()) return@launch
+            gaveUp = started || partials > 0
+            if (gaveUp) { logState("Google oyó algo y no contesta: cierro yo la escucha"); dropRecognizerLater() }
+            finish(null, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         }
     }
 
@@ -2590,30 +2654,18 @@ object VoiceAssistant {
                 com.cockpitf30.ui.theme.DayTheme.AUTO -> "Modo diurno automático"
             }
         }
-        is Command.Navigate -> {
-            // Un sitio que solo existe a miles de kilómetros casi siempre es algo mal entendido: se pregunta.
-            val far = if (c.sure) null else scope.async { farAway(c.destination) }
-            val seq = hushSeq
-            afterSpeaking {
-                scope.launch {
-                    val km = far?.let { kotlinx.coroutines.withTimeoutOrNull(2_500) { it.await() } }
-                    if (km == null) navigateTo(c.destination)
-                    else if (seq == hushSeq) {
-                        logState("destino «${c.destination}» a $km km: se pregunta antes")
-                        conversation.ask(Pending.Confirm(Command.Navigate(c.destination, sure = true)), System.currentTimeMillis())
-                        say("El ${c.destination.replaceFirstChar { it.uppercase() }} que encuentro está a unos ${km / 100 * 100} kilómetros. ¿Vamos igualmente?", listenAfter = ASKED_MS)
-                    }
-                }
+        is Command.Navigate -> if (Destinations.isHome(c.destination)) goHome() else goTo(c)
+        Command.WhereTo -> com.cockpitf30.weather.RouteWeather.state.value.name.let { name ->
+            when {
+                name == null && com.cockpitf30.nav.DestinationProgress.state.value.source == com.cockpitf30.nav.ProgressSource.MAPS ->
+                    "Maps nos lleva a algún sitio, pero no me dice a cuál. ${com.cockpitf30.nav.DestinationProgress.spoken().orEmpty()}."
+                name == null -> "No tengo ningún destino puesto. Dime: vamos a, y el sitio."
+                else -> "Vamos a $name." + (com.cockpitf30.nav.DestinationProgress.spoken()?.let { " $it." } ?: "")
             }
-            // La ruta pedida queda fijada también en «Radares y rutas» (tiempo en ruta hasta el destino).
-            // El geocodificador es a nivel de ciudad: solo se fija si el resultado casa con lo pedido, para
-            // no anunciar el tiempo de un sitio distinto al que Google Maps lleva de verdad.
-            scope.launch {
-                runCatching { com.cockpitf30.weather.WeatherRepository.search(c.destination) }.getOrNull()?.firstOrNull()
-                    ?.takeIf { placeMatchesQuery(it.name, c.destination) && (c.sure || distanceKm(it) < FAR_KM) }
-                    ?.let { com.cockpitf30.weather.RouteWeather.setDestination(app, it) }
-            }
-            joke("Vamos a ${c.destination}", "nav")
+        }
+        Command.ClearDestination -> com.cockpitf30.weather.RouteWeather.state.value.name.let { name ->
+            scope.launch { com.cockpitf30.weather.RouteWeather.setDestination(app, null) }
+            if (name == null) "No tenía ningún destino puesto." else "Hecho, ya no vamos a $name."
         }
         Command.Music -> { afterSpeaking { openMusic(app) }; joke("Abro la música", "music") }
         Command.Maps -> { afterSpeaking { openMaps(app) }; joke("Abro el mapa", "maps") }
@@ -2900,31 +2952,59 @@ object VoiceAssistant {
         return "Miro qué hay por aquí, un segundo."
     }
 
+    /** «Vamos a Sevilla». */
+    private fun goTo(c: Command.Navigate): String {
+        // Un sitio que solo existe a miles de kilómetros casi siempre es algo mal entendido: se pregunta.
+        val look = scope.async { runCatching { Destinations.find(app, c.destination, c.sure) } }
+        val seq = hushSeq
+        afterSpeaking {
+            scope.launch {
+                val km = kotlinx.coroutines.withTimeoutOrNull(2_500) { look.await() }?.getOrNull()?.farKm
+                if (km == null) { headTo(c.destination, c.sure, look); navigateTo(c.destination) }
+                else if (seq == hushSeq) {
+                    logState("destino «${c.destination}» a $km km: se pregunta antes")
+                    conversation.ask(Pending.Confirm(Command.Navigate(c.destination, sure = true)), System.currentTimeMillis())
+                    say("El ${c.destination.replaceFirstChar { it.uppercase() }} que encuentro está a unos ${km / 100 * 100} kilómetros. ¿Vamos igualmente?", listenAfter = ASKED_MS)
+                }
+            }
+        }
+        return joke("Vamos a ${c.destination}", "nav")
+    }
+
+    /** «Vamos a casa»: a la guardada (o aprendida); Maps recibe el punto exacto y no la palabra «casa». */
+    private fun goHome(): String {
+        val home = Destinations.home(app)
+        if (home != null) {
+            scope.launch { com.cockpitf30.weather.RouteWeather.setDestination(app, home) }
+            afterSpeaking { navigateTo("%.6f,%.6f".format(java.util.Locale.US, home.lat, home.lon)) }
+            return joke("Vamos a casa", "nav")
+        }
+        com.cockpitf30.weather.RouteWeather.request(app, "casa")
+        afterSpeaking { navigateTo("casa") }
+        return "Vamos a casa. Aún no sé dónde está: cuando lleguemos, dime, esta es mi casa, y la próxima vez ya lo sabré."
+    }
+
     /**
-     * ¿El sitio geocodificado [place] se parece a lo que se pidió [query]? Comparte alguna palabra
-     * significativa (≥4 letras). Evita fijar en «Radares y rutas» una ciudad que no es la pedida
-     * cuando se pide una dirección o un POI que el geocodificador de ciudades no encuentra bien.
+     * El destino, también en «Radares y ruta», el copiloto y lo que falta. El de antes se quita ya; el nuevo se pone en cuanto
+     * se sabe dónde está y, sin conexión, se vuelve a buscar un rato.
      */
-    /** Más lejos que esto no se va en coche sin preguntar (de Cádiz a Helsinki hay unos 3600 km en línea recta). */
-    private const val FAR_KM = 3_000
-
-    private fun distanceKm(p: com.cockpitf30.weather.Place): Int {
-        val pos = RouteTracker.state.value.position ?: return 0
-        return (RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(p.lat, p.lon)) / 1000.0).toInt()
-    }
-
-    /** Kilómetros al sitio más cercano que se llama así, si todos están lejísimos; null si no, o si no se sabe. */
-    private suspend fun farAway(q: String): Int? {
-        val named = runCatching { WeatherRepository.search(q) }.getOrNull().orEmpty().filter { VoiceCommands.normalize(it.name) == VoiceCommands.normalize(q) }
-        return named.minOfOrNull { distanceKm(it) }?.takeIf { it >= FAR_KM }
-    }
-
-    private fun placeMatchesQuery(place: String, query: String): Boolean {
-        fun words(s: String) = VoiceCommands.normalize(s).split(' ').filter { it.length >= 4 }.toSet()
-        val q = words(query)
-        if (q.isEmpty()) return true
-        val p = words(place)
-        return q.any { it in p }
+    private fun headTo(name: String, sure: Boolean, look: kotlinx.coroutines.Deferred<Result<Destinations.Found>>) {
+        val weather = com.cockpitf30.weather.RouteWeather
+        val shown = name.replaceFirstChar { it.uppercase() }
+        weather.request(app, shown)
+        scope.launch {
+            var got = look.await()
+            var tries = 0
+            while (got.isFailure && tries++ < 30) {
+                delay(20_000)
+                if (weather.wanted() != shown) return@launch
+                got = runCatching { Destinations.find(app, name, sure) }
+            }
+            if (weather.wanted() != shown) return@launch
+            val place = got.getOrNull()?.place
+            logState("destino «$shown»: " + (place?.let { "${it.name}${it.region?.let { r -> " ($r)" } ?: ""}" } ?: "solo sé el nombre${got.exceptionOrNull()?.let { e -> " (${e.javaClass.simpleName})" } ?: ""}"))
+            if (place != null) weather.setDestination(app, place)
+        }
     }
 
     private fun navigateTo(q: String) {
@@ -3228,8 +3308,10 @@ object VoiceAssistant {
 
     /** Los que van en el coche ahora (vacío si el viaje en que se dijeron ya terminó). */
     private fun passengers(now: Long = System.currentTimeMillis()): List<String> {
-        val s = Passengers.moved(passengerSession(), TripComputer.state.value.current?.lastMoveMillis)
-        if (s.names.isNotEmpty() && s.over(now)) { savePassengers(Passengers.Session()); logState("acompañantes olvidados: el viaje terminó") ; return emptyList() }
+        val trip = TripComputer.state.value.current
+        // Primero se mira si son de otro viaje; solo si no, lo que se mueve el coche cuenta como que siguen dentro.
+        val s = passengerSession().let { if (it.fromOtherTrip(trip?.startMillis)) it else Passengers.moved(it, trip?.lastMoveMillis) }
+        if (s.names.isNotEmpty() && (s.over(now) || s.fromOtherTrip(trip?.startMillis))) { savePassengers(Passengers.Session()); logState("acompañantes olvidados: el viaje terminó") ; return emptyList() }
         // Se guarda como mucho una vez por minuto mientras se mueve.
         if (s.moved - passengerSession().moved >= 60_000L || (s.moved > 0 && passengerSession().moved == 0L)) savePassengers(s)
         return s.names
@@ -3413,7 +3495,9 @@ object VoiceAssistant {
         // Lo que falta por carretera (dato real de Google Maps si está navegando), no la línea recta
         // desde una posición que puede ser vieja. Maps manda: su kilometraje es exacto, así que se usa
         // siempre que exista; solo si no hay navegación en vivo se estima con la línea recta al destino.
-        val progress = com.cockpitf30.nav.DestinationProgress.state.value
+        val progress = com.cockpitf30.nav.DestinationProgress.state.value.let {
+            if (rw.requested || it.source == com.cockpitf30.nav.ProgressSource.MAPS) it else com.cockpitf30.nav.DestinationProgressState()
+        }
         val destKm = progress.remainingKm
             ?: if (dest != null && pos != null && route.fix?.let { android.os.SystemClock.elapsedRealtime() - it.elapsedMs < 30_000 } == true)
                 RouteTracker.distance(pos, com.cockpitf30.nav.GeoPoint(dest.lat, dest.lon)) * 1.25 / 1000.0 else null

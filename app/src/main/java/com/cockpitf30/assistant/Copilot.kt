@@ -121,8 +121,10 @@ object Copilot {
         },
         Topic("consumption", false, 30) { s ->
             val c = s.avgConsumption ?: return@Topic null
+            // Con pocos kilómetros la media aún no dice nada.
+            if ((s.tripKm ?: 0.0) < 20) return@Topic null
             val v = "%.1f".format(java.util.Locale("es", "ES"), c).replace(",0", "")
-            CopilotLine("consumption", "Vamos con un consumo medio de $v litros a los cien.")
+            CopilotLine("consumption", "Vamos con un consumo medio de unos $v litros a los cien.")
         },
         Topic("weather", false, 40) { s ->
             val text = s.weatherText ?: return@Topic null

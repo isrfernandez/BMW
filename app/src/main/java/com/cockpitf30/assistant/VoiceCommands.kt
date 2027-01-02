@@ -54,6 +54,9 @@ sealed interface Command {
     data object Another : Command
     /** «Llévame», «vamos allí»: al último sitio del que se ha hablado. */
     data object GoThere : Command
+    /** «¿A dónde vamos?» y «quita el destino». */
+    data object WhereTo : Command
+    data object ClearDestination : Command
     /** «¿Cuánto cuesta?», «¿a qué precio?»: de la última gasolinera. */
     data object Price : Command
     /** El tiempo de otro día: 1 = mañana, 2 = pasado mañana. */
@@ -524,6 +527,7 @@ object VoiceCommands {
         // «cancela» suelto, que solo corta al asistente.
         if (has("cierra", "cerrar", "cierralo", "sal de", "salir de", "quita", "quitame", "termina", "terminar", "finaliza", "acaba", "deten la", "para la", "cancela la", "cancela el", "cancelar la") &&
             has("mapa", "maps", "navegacion", "navegador", "ruta", "gps")) return Command.CloseMaps
+        destination(t, text)?.let { return it }
         if (t in setOf("intro", "la intro", "presentacion", "la presentacion") ||
             (has("intro", "presentacion") && has("muestra", "muestrame", "pon", "ponme", "ver", "ensena", "ensename", "reproduce", "repite", "otra vez", "quiero"))) return Command.Intro
         if (t in setOf("pausa", "haz una pausa")) return Command.Pause
@@ -842,7 +846,7 @@ object VoiceCommands {
         "intentarlo", "verlo", "hacerlo", "ello", "mas", "peor", "mejor", "tope", "medias", "dar", "decirle", "celebrar", "celebrarlo", "reir", "reirnos", "pensar", "mirar",
     )
     private val PASSENGER_ADD = Regex("^(?:ahora |hoy )?(?:tambien (?:viene|vienen|va|van|me acompa[nñ]an?|se sube|se suben)|se sube|se suben|se ha subido|se han subido|se une|se unen|recogemos a|hemos recogido a|sube tambien) (?:conmigo |con nosotros )?(?:a )?(.+)$")
-    private val PASSENGER_GONE2 = Regex("^(?:aqui |ahora |ya )?(?:se bajan?|se ha bajado|se han bajado|se quedan?|dejamos a|dejo a|hemos dejado a|he dejado a|adios a|despide a|despidete de) (?:aqui |ya )?(?:a )?(.+?)(?: aqui| ya| del coche)?$")
+    private val PASSENGER_GONE2 = Regex("^(?:aqui |ahora |ya )?(?:se bajan?|se ha bajado|se han bajado|se quedan?|dejamos a|dejo a|hemos dejado a|he dejado a|(?:di(?:le|les)? |decir )?adios a|despide a|despidete de|despidamonos de|ya no vienen?) (?:aqui |ya )?(?:a )?(.+?)(?: aqui| ya| del coche)?$")
     /** Nombres compuestos corrientes: los demás, uno a uno (Google no escribe las pausas entre nombres). */
     private val COMPOUND = setOf(
         "jose luis", "jose antonio", "jose manuel", "jose maria", "jose miguel", "jose carlos", "jose ramon", "jose angel", "jose ignacio", "jose javier", "jose francisco", "jose juan", "jose vicente", "jose enrique",
@@ -863,23 +867,72 @@ object VoiceCommands {
         Regex("^(?:hoy |ahora )?(.+) (?:viene|vienen|va|van|viaja|viajan) (?:hoy )?conmigo$"),
     )
     private val NO_NAME_PASSENGER = Regex("^(?:hoy )?(?:llevo|tengo|voy con|viajo con|viene conmigo) (?:a )?(?:un |una |mi )?(?:acompa[nñ]antes?|compa[nñ]ia|pasajer[oa])$")
-    private val PASSENGER_GONE = Regex("^(?:ya )?(.+?) (?:ya )?(?:se ha bajado|se han bajado|se baja|se bajan|se queda aqui|se quedan aqui)(?: del coche| aqui| ya)?$")
+    private val PASSENGER_GONE = Regex("^(?:ya )?(.+?) (?:ya )?(?:se ha bajado|se han bajado|se baja|se bajan|se queda aqui|se quedan aqui|ya no vienen?|ya no van? conmigo|ya no estan? en el coche)(?: del coche| aqui| ya| conmigo)?$")
     private val ALONE = Regex("^(?:ya |ahora )?(?:voy|viajo|estoy|me he quedado|me quedo) (?:ya )?sol[oa]$|^ya no (?:llevo|tengo|hay) (?:a )?(?:ningun )?(?:acompa[nñ]antes?|pasajer[oa]s?|compa[nñ]ia)$")
+    /** «Despídete de ellos», «adiós a todos», «ya se han bajado los dos». */
+    private val EVERYONE = setOf("todos", "todas", "ellos", "ellas", "el", "ella", "los dos", "las dos", "los tres", "las tres", "los cuatro", "los demas", "la familia", "los chicos", "las chicas", "los ninos", "los niños")
+    private val ALL_GONE = Regex("^ya (?:se han (?:ido|marchado|bajado)|no estan|no vienen)(?: ya)?(?: (?:todos|todas|ellos|ellas|los dos|las dos|los tres|las tres|mis acompa[nñ]antes))?$")
     private val WHO_COMES = Regex("^(?:quien|quienes) (?:es|son|viene|vienen|va|van|viaja|viajan) (?:conmigo|mis? acompa[nñ]antes?)$|^como se llaman? mis? acompa[nñ]antes?$")
     /** «Voy con prisa», «viene conmigo alguien»: no son nombres. */
     private val NOT_PASSENGER = setOf("prisa", "prisas", "sueno", "sueño", "hambre", "sed", "calor", "frio", "retraso", "tiempo", "cuidado", "ganas", "miedo", "calma",
         "alguien", "nadie", "gente", "amigos", "ninos", "niños", "mi", "mis", "unos", "unas", "los", "las", "todo", "todos", "ella", "ellos", "cadenas", "remolque", "poca", "poco", "mucha", "mucho", "quien", "quienes", "sin", "con", "a", "en", "por")
 
+    // ---------------------------------------------------------------- a dónde vamos (1.0.148)
+
+    private const val TO = "(?: (?:a la|a los|a las|al|a|para|pa|hacia|hasta|rumbo a|camino de))+"
+    /** «Nuestro destino es casa», «el destino ahora es ir a Sevilla». */
+    private val DEST_IS = Regex("^(?:(?:no|que|ahora|hoy|entonces|pues|oye) )*(?:el |mi |nuestro |tu )?(?:nuevo |proximo |siguiente )?destino (?:nuevo )?(?:de hoy |de ahora |ahora mismo |ahora )?(?:es|sera|va a ser) (?:ahora )?(?:ir |volver |llegar )?(?:a |al |en )?(.+)$")
+    /** «Cambia el destino a Sevilla», «pon como destino mi casa», «destino Sevilla». */
+    private val DEST_SET = Regex("^(?:(?:ahora|oye|pues|entonces) )*(?:(?:cambia|cambiame|cambiar|cambiamos|pon|ponme|poner|fija|marca|elige|actualiza|establece|modifica|corrige)(?: (?:el|de|como|nuestro|mi))* )?(?:nuevo )?destino(?: nuevo)?(?:(?: (?:a|al|en|por|para|hacia|hasta))+)? (.+)$")
+    /** «Volvemos a casa», «vamos de vuelta a casa», «voy a Sevilla», «vamos de Chipiona a Sevilla». */
+    private val GOING = Regex("^(?:(?:ahora|hoy|ya|venga|pues|bueno|entonces|que|nos|me|mejor|oye|quiero|queremos|tengo que|tenemos que|hay que) )*(?:vamos|vamonos|voy|volvemos|volver|vuelvo|volvamos|regresamos|regresar|regreso|tiramos|tira|llevame|llevanos|guiame|navega|rumbo|camino|de camino|de vuelta|vuelta|ir|irnos|irme)(?: (?:directos?|ahora|ya|otra vez|de nuevo))*(?: (?:de|desde) .+?)?$TO (.+)$")
+    private val NOT_THERE = Regex("^(?:(?:que|pero|oye) )*(?:ya )?no (?:vamos|voy)$TO (.+?)(?:(?: sino)?(?: que)?(?: ahora)?(?: (?:vamos|nos vamos|voy|volvemos|sino))$TO (.+))?$")
+    private val CLEAR_DEST = Regex("^(?:(?:quita|quitame|borra|cancela|anula|elimina|olvida|olvidate del?)(?: (?:el|nuestro|mi))* destino(?: (?:ya|por favor|actual))?|sin destino|no (?:tenemos|hay|llevamos|tengo|vamos a ningun) (?:destino|sitio))$")
+    private val WHERE_TO = Regex("^(?:(?:oye|y|sabes|dime|recuerdame) )*(?:(?:a donde|adonde|donde|hacia donde|para donde) (?:vamos|voy|nos dirigimos|nos llevas|estamos yendo)(?: ahora| hoy)?|(?:cual es )?(?:el |mi |nuestro )?destino(?: actual| ahora| de hoy)?|(?:cual|que) (?:es|tenemos|tienes|llevamos|hay)(?: puesto)?(?: de| como)?(?: el| mi| nuestro)? destino(?: puesto| actual| ahora| de hoy)?|que destino (?:es|tenemos|tienes|llevamos|hay)(?: puesto)?)$")
+    /** «Parar», «comerlo»: es hacer algo, no un sitio. */
+    private val VERB = Regex("^[a-zñ]+(?:ar|er|ir)(?:me|te|se|nos|lo|la|los|las|le|les)?$")
+
+    private fun toPlace(said: String): String = said.substringBefore(" no a ").substringBefore(" no es ")
+        .replace(Regex("^(?:la |el |los |las )"), "").replace(Regex(" (?:por favor|ahora|ahora mismo|ya)$"), "").trim()
+
+    private fun destination(t: String, raw: String): Command? {
+        if (WHERE_TO.matches(t)) return Command.WhereTo
+        if (CLEAR_DEST.matches(t)) return Command.ClearDestination
+        fun go(said: String): Command? {
+            if (com.cockpitf30.nav.Destinations.isHome(said)) return Command.Navigate("casa")
+            val d = toPlace(said)
+            return if (d.isEmpty() || d.substringBefore(' ') in NOT_PLACES || d.startsWith("gasolinera")) null else Command.Navigate(d)
+        }
+        NOT_THERE.find(t)?.let { m ->
+            m.groupValues[2].takeIf { it.isNotBlank() }?.let { s -> return go(s) }
+            val first = toPlace(m.groupValues[1]).substringBefore(' ')
+            return if (first in NOT_PLACES || VERB.matches(first) && !properNoun(first, raw)) null else Command.ClearDestination
+        }
+        (DEST_IS.find(t) ?: DEST_SET.find(t))?.let { m ->
+            val first = toPlace(m.groupValues[1]).substringBefore(' ')
+            return if (VERB.matches(first) && !properNoun(first, raw)) null else go(m.groupValues[1])
+        }
+        // «Voy a…» lo mismo es un sitio que otra cosa: solo si es casa o Google lo ha escrito como nombre propio.
+        return GOING.find(t)?.groupValues?.get(1)?.takeIf { com.cockpitf30.nav.Destinations.isHome(it) || properNoun(toPlace(it).substringBefore(' '), raw) }?.let(::go)
+    }
+
+    /** «Nuestro destino es casa», «volvemos a casa»: cambiar el destino es una orden, aunque hubiera una pregunta de charla en el aire. */
+    internal fun setsDestination(t: String) = DEST_IS.matches(t) || DEST_SET.matches(t) || NOT_THERE.matches(t) ||
+        // «Ir a casa», a secas, es lo que se contesta a «¿qué vas a hacer?».
+        !t.startsWith("ir ") && !t.startsWith("volver ") && GOING.find(t)?.groupValues?.get(1)?.let(com.cockpitf30.nav.Destinations::isHome) == true
+
+    private fun properNoun(word: String, raw: String) = word.isNotEmpty() && raw.trim().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.drop(1).any { it.first().isUpperCase() && normalize(it) == word }
+
     /** Acompañantes de este viaje. [raw]: la frase tal cual, para recuperar las tildes del nombre. */
     private fun passenger(t: String, raw: String): Command? {
         if (WHO_COMES.matches(t)) return Command.AskPassengers
-        if (ALONE.matches(t)) return Command.PassengerLeft(emptyList())
+        if (ALONE.matches(t) || ALL_GONE.matches(t)) return Command.PassengerLeft(emptyList())
         if (NO_NAME_PASSENGER.matches(t)) return Command.Passenger(emptyList())
         // Las comas separan nombres («Marta, Luis y Ana») y al normalizar se pierden.
         val commas = normalize(raw.replace(",", " y "))
         (PASSENGER_GONE.find(commas) ?: PASSENGER_GONE2.find(commas))?.let { m ->
             val who = m.groupValues[1]
-            if (Regex("^(?:mis? |el |la |los |las )?(?:acompa[nñ]antes?|pasajer[oa]s?)$").matches(who) || who == "todos") return Command.PassengerLeft(emptyList())
+            if (Regex("^(?:mis? |el |la |los |las )?(?:acompa[nñ]antes?|pasajer[oa]s?)$").matches(who) || who in EVERYONE) return Command.PassengerLeft(emptyList())
             passengerNames(who, raw)?.let { return Command.PassengerLeft(it) }
         }
         PASSENGER_ADD.find(commas)?.let { passengerNames(it.groupValues[1], raw) }?.let { return Command.Passenger(it, add = true) }

@@ -40,6 +40,14 @@ data class Trip(
     val altMaxM: Float? = null,
     val altMaxAt: Long? = null,
     val altMinM: Float? = null,
+    /** Litros calculados segundo a segundo ([FuelModel]), sin corregir; [modelFactor], la corrección aprendida del depósito. */
+    val modelLiters: Double = 0.0,
+    val modelFactor: Double = 1.0,
+    /** Velocidad suavizada: la del coche va de 1 en 1 km/h y sus saltos parecerían acelerones. */
+    val modelKmh: Double = 0.0,
+    /** Lo más bajo que ha estado el depósito y si luego ha subido (se ha repostado: ya no dice lo que se ha gastado). */
+    val fuelLow: Float? = null,
+    val refuelled: Boolean = false,
 ) {
     val endMillis: Long get() = if (finished) lastMoveMillis else lastMillis
     val durationMillis: Long get() = (endMillis - startMillis).coerceAtLeast(0)
@@ -58,23 +66,27 @@ data class Trip(
             return if (maxSpeedKmh > 0) minOf(avg, maxSpeedKmh) else avg
         }
 
-    /** Litros gastados según el nivel del depósito, si ha bajado algo. */
-    fun fuelUsedLiters(tankLiters: Float): Float? {
+    /** Litros que ha bajado el depósito (el coche los manda de uno en uno); null si no se sabe o se ha repostado. */
+    fun tankDrop(tankLiters: Float): Double? {
         val a = fuelStart ?: return null
         val b = fuelNow ?: return null
-        val used = (a - b) * tankLiters
-        return used.takeIf { it > 0f }
+        return if (refuelled) null else (a - b).toDouble() * tankLiters
     }
 
     /**
-     * Consumo medio en l/100 km: el del coche si lo manda; si no, estimado por lo que ha bajado
-     * el depósito (el aforador es poco preciso, así que solo a partir de [TripMath.MIN_KM_FOR_FUEL] km).
+     * Consumo medio en l/100 km: el del coche si lo manda; si no, el calculado, corregido con lo que ha bajado el depósito
+     * ([FuelModel.fuse]). En un viaje sin cálculo (guardado por una versión anterior) solo queda el depósito, y hace falta
+     * mucho recorrido para que su redondeo no engañe.
      */
     fun avgConsumption(tankLiters: Float): Float? {
         carConsumption?.let { return it }
-        if (distanceKm < TripMath.MIN_KM_FOR_FUEL) return null
-        val used = fuelUsedLiters(tankLiters) ?: return null
-        return (used / distanceKm.toFloat() * 100f).takeIf { it in 1f..40f }
+        val drop = tankDrop(tankLiters)
+        val liters = when {
+            modelLiters > 0 -> if (distanceKm < TripMath.MIN_KM_FOR_FUEL) return null else FuelModel.fuse(modelLiters * modelFactor, drop)
+            drop == null || distanceKm < TripMath.MIN_KM_TANK_ONLY -> return null
+            else -> drop
+        }
+        return (liters / distanceKm * 100).toFloat().takeIf { it in 1f..40f }
     }
 
     val consumptionFromCar: Boolean get() = carConsumption != null
@@ -97,6 +109,7 @@ data class Trip(
         startLat?.let { put("sla", it) }; startLon?.let { put("slo", it) }
         endLat?.let { put("ela", it) }; endLon?.let { put("elo", it) }
         altMaxM?.let { put("altMax", it.toDouble()) }; altMaxAt?.let { put("altMaxAt", it) }; altMinM?.let { put("altMin", it.toDouble()) }
+        put("mL", modelLiters); put("mF", modelFactor); put("mV", modelKmh); fuelLow?.let { put("fuelLow", it.toDouble()) }; put("refuel", refuelled)
     }.toString()
 
     companion object {
@@ -126,6 +139,8 @@ data class Trip(
                     altMaxM = if (o.has("altMax")) o.getDouble("altMax").toFloat() else null,
                     altMaxAt = if (o.has("altMaxAt")) o.getLong("altMaxAt") else null,
                     altMinM = if (o.has("altMin")) o.getDouble("altMin").toFloat() else null,
+                    modelLiters = o.optDouble("mL", 0.0), modelFactor = o.optDouble("mF", 1.0), modelKmh = o.optDouble("mV", 0.0),
+                    fuelLow = if (o.has("fuelLow")) o.getDouble("fuelLow").toFloat() else null, refuelled = o.optBoolean("refuel"),
                 )
             }.getOrNull()
         }
@@ -142,6 +157,8 @@ data class TripInput(
     val carConsumption: Float? = null,
     /** Metros sobre el nivel del mar, si se saben bien. */
     val altitudeM: Float? = null,
+    /** Vueltas del motor, si se saben (0 = parado). */
+    val rpm: Int? = null,
 )
 
 /** Cálculo puro del viaje, sin Android, para poder probarlo. */
@@ -153,18 +170,26 @@ object TripMath {
     const val MOVING_KMH = 3
     const val FIRST_SAMPLE_MS = 15_000L
     const val MAX_SAMPLES = 240
-    const val MIN_KM_FOR_FUEL = 15.0
+    const val MIN_KM_FOR_FUEL = 5.0
+    /** Solo con el depósito: un litro de más o de menos tiene que pesar poco. */
+    const val MIN_KM_TANK_ONLY = 150.0
+    /** El depósito ha subido esto (unos 3 litros): se ha repostado. Menos es el gasóleo moviéndose. */
+    private const val REFUEL = 0.055f
+    private const val SMOOTH_S = 3.0
     /** Velocidad que un F30 no supera: tope para lo que se deduce del GPS. */
     const val MAX_KMH = 260
 
     fun isMoving(input: TripInput) = (input.speedKmh ?: 0) >= MOVING_KMH || (input.speedKmh == null && input.gpsMeters > 3.0)
 
     /** Empieza un viaje nuevo en este instante. */
-    fun begin(input: TripInput) = Trip(
+    fun begin(input: TripInput, modelFactor: Double = 1.0) = Trip(
         startMillis = input.now,
         fuelStart = input.fuelLevel,
         fuelNow = input.fuelLevel,
+        fuelLow = input.fuelLevel,
         carConsumption = input.carConsumption,
+        modelFactor = modelFactor,
+        modelKmh = (input.speedKmh ?: 0).toDouble(),
     )
 
     /** true si el viaje ya debería darse por terminado. */
@@ -193,6 +218,15 @@ object TripMath {
             bucketSum = trip.bucketSum + shownSpeed * dt,
             bucketMs = trip.bucketMs + dt,
         )
+        if (dt > 0) {
+            val s = dt / 1000.0
+            val kmh = t.modelKmh + (shownSpeed - t.modelKmh) * (s / (SMOOTH_S + s))
+            t = t.copy(modelKmh = kmh, modelLiters = t.modelLiters + FuelModel.litersPerHour(kmh, (kmh - t.modelKmh) / 3.6 / s, input.rpm) * s / 3600)
+        }
+        input.fuelLevel?.let { f ->
+            val low = minOf(t.fuelLow ?: f, f)
+            t = t.copy(fuelLow = low, refuelled = t.refuelled || f - low > REFUEL)
+        }
         input.altitudeM?.let { a ->
             if (t.altMaxM.let { it == null || a > it }) t = t.copy(altMaxM = a, altMaxAt = input.now)
             if (t.altMinM.let { it == null || a < it }) t = t.copy(altMinM = a)

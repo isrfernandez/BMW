@@ -55,6 +55,32 @@ class PassengersTest {
         assertTrue(Passengers.remove(s, emptyList()).names.isEmpty())
     }
 
+    /** Lo del coche: se despidió de ellos y al arrancar al día siguiente seguían «dentro». */
+    @Test fun noPasanDeUnViajeAlSiguiente() {
+        val ayer = 1_000 * min
+        var s = Passengers.moved(Passengers.set(Passengers.Session(), listOf("Marta", "Luis"), ayer), ayer + 40 * min)
+        assertFalse("mismo viaje", s.fromOtherTrip(ayer - 5 * min))
+        assertFalse("sin viaje en marcha no se sabe", s.fromOtherTrip(null))
+        assertFalse("parada corta", s.fromOtherTrip(ayer + 48 * min))
+        val hoy = ayer + 20 * 60 * min
+        assertTrue(s.fromOtherTrip(hoy))
+        // El coche ya se está moviendo cuando se mira: antes eso bastaba para darlos por presentes.
+        assertFalse(Passengers.moved(s, hoy + min).over(hoy + min))
+        // Dichos antes de arrancar: valen para el viaje que empieza enseguida, no para el de mañana.
+        s = Passengers.set(Passengers.Session(), listOf("Ana"), ayer)
+        assertFalse(s.fromOtherTrip(ayer + 10 * min))
+        assertTrue(s.fromOtherTrip(hoy))
+        assertFalse(Passengers.Session().fromOtherTrip(hoy))
+    }
+
+    @Test fun despedirseDeTodos() {
+        for (t in listOf("despídete de ellos", "despídete de mis acompañantes", "di adiós a todos", "ya se han ido", "ya se han ido todos", "ya se han bajado los dos", "se bajan todos", "ya no están"))
+            assertEquals(t, Command.PassengerLeft(emptyList()), VoiceCommands.parse(t))
+        assertEquals(Command.PassengerLeft(listOf("Marta")), VoiceCommands.parse("despídete de Marta"))
+        assertEquals(Command.PassengerLeft(listOf("Marta")), VoiceCommands.parse("Marta ya no viene"))
+        for (t in listOf("el GPS ya no va", "se ha ido la cobertura", "ya no está la canción")) assertFalse(t, VoiceCommands.parse(t) is Command.PassengerLeft)
+    }
+
     @Test fun preguntaElNombreSiNoLoDices() {
         for (t in listOf("Marta", "se llama Marta", "mi acompañante es Marta")) {
             val c = Conversation()

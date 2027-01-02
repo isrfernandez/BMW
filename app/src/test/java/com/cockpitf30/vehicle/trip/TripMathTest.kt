@@ -67,11 +67,12 @@ class TripMathTest {
         assertEquals(60_000L, done.durationMillis)
     }
 
+    /** Un viaje guardado por una versión anterior solo tiene el depósito: hace falta mucho recorrido (ver [FuelModelTest]). */
     @Test
     fun consumptionFromFuelLevelOnlyAfterEnoughKm() {
-        val short = drive(0, 60, 60, fuel = 0.5f).copy(fuelNow = 0.45f)
-        assertNull(short.avgConsumption(60f))
-        val long = drive(0, 1800, 100, fuel = 0.5f).copy(fuelNow = 0.45f) // 50 km, 3 l
+        val short = Trip(startMillis = 0, distanceM = 30_000.0, fuelStart = 0.5f, fuelNow = 0.46f)
+        assertNull(short.avgConsumption(57f))
+        val long = Trip(startMillis = 0, distanceM = 200_000.0, fuelStart = 0.5f, fuelNow = 0.3f)
         assertEquals(6.0f, long.avgConsumption(60f)!!, 0.01f)
     }
 

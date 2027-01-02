@@ -154,13 +154,13 @@ fun RouteScreen() {
                 Column(Modifier.weight(1f).fillMaxHeight().glassPanel(16.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PanelTitle("Tiempo en ruta", trailing = {
                         Text(
-                            route.destination?.let { d -> "Hasta ${d.name}" + (com.cockpitf30.nav.DestinationProgress.short(progress)?.let { " · $it" } ?: "") }
+                            route.name?.let { n -> "Hasta $n" + (com.cockpitf30.nav.DestinationProgress.short(progress)?.let { " · $it" } ?: "") }
                                 ?: "Hacia donde vas (10, 25 y 50 km)",
                             style = MaterialTheme.typography.labelMedium, color = Cockpit.TextDim,
                         )
                     })
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FocusTile(onClick = { choose(null) }, selected = route.destination == null, modifier = Modifier.width(220.dp).height(64.dp)) {
+                        FocusTile(onClick = { choose(null) }, selected = route.name == null, modifier = Modifier.width(220.dp).height(64.dp)) {
                             Text("Sin destino", style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.Center))
                         }
                         OutlinedTextField(
